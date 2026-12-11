@@ -83,6 +83,27 @@ cadtestbench evaluate baselines/CADCodeVerify/Abstract --partition abstract
 
 Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
 
+### Expected results
+
+Evaluating every baseline in `baselines/` with the pinned environment gives the results below. **IR** is the share of samples whose model fails to run (lower is better), **RS** the requirement score and **PR** the share of samples that pass all of their cadtests (both higher is better).
+
+| Method | Planner | Detailed IR ↓ | Detailed RS ↑ | Detailed PR ↑ | Abstract IR ↓ | Abstract RS ↑ | Abstract PR ↑ |
+|---|---|---|---|---|---|---|---|
+| CadCodeVerify | GPT-4.1 | 0.025 | 0.795 | 0.410 | 0.040 | 0.880 | 0.630 |
+| 10-shots | GPT-5.2 | 0.175 | 0.718 | 0.465 | 0.210 | 0.742 | 0.580 |
+| Skilled | GPT-5.2 | 0.190 | 0.688 | 0.430 | 0.180 | 0.766 | 0.600 |
+| ReAct | DeepSeek-V3 | 0.035 | 0.752 | 0.370 | 0.010 | 0.816 | 0.390 |
+| ReAct | Qwen3-Coder-480B | 0.025 | 0.793 | 0.425 | 0.010 | 0.881 | 0.605 |
+| ReAct | GPT-5.2 | 0.000 | 0.835 | 0.480 | 0.010 | 0.921 | 0.700 |
+| ReAct + Image | GPT-5.2 | 0.025 | 0.822 | 0.485 | 0.005 | 0.916 | 0.695 |
+| 10-shots | Claude-4.6-Sonnet | 0.155 | 0.744 | 0.510 | 0.110 | 0.835 | 0.645 |
+| Skilled | Claude-4.6-Sonnet | 0.185 | 0.727 | 0.505 | 0.130 | 0.810 | 0.640 |
+| ReAct | Claude-4.6-Sonnet | 0.000 | 0.874 | 0.580 | 0.000 | 0.929 | 0.715 |
+| CADTests | GPT-5.2 | 0.020 | 0.824 | 0.500 | 0.020 | 0.922 | 0.720 |
+| CADTests + Log | GPT-5.2 | 0.015 | 0.852 | 0.515 | 0.020 | 0.921 | 0.700 |
+| CADTests | Claude-4.6-Sonnet | 0.005 | 0.882 | 0.590 | 0.000 | 0.953 | 0.765 |
+| CADTests + Log | Claude-4.6-Sonnet | 0.000 | 0.897 | 0.625 | 0.000 | 0.962 | 0.810 |
+
 ## Usage
 
 To evaluate a Text-to-CAD method with CADTestBench, load the benchmark prompts from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)), then produce your method’s outputs in the directory layout described below.
