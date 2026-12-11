@@ -87,22 +87,32 @@ Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](htt
 
 Evaluating every baseline in `baselines/` with the pinned environment gives the results below. **IR** is the share of samples whose model fails to run (lower is better), **RS** the requirement score and **PR** the share of samples that pass all of their cadtests (both higher is better).
 
-| Method | Planner | Detailed IR ↓ | Detailed RS ↑ | Detailed PR ↑ | Abstract IR ↓ | Abstract RS ↑ | Abstract PR ↑ |
-|---|---|---|---|---|---|---|---|
-| CadCodeVerify | GPT-4.1 | 0.025 | 0.795 | 0.410 | 0.040 | 0.880 | 0.630 |
-| 10-shots | GPT-5.2 | 0.175 | 0.718 | 0.465 | 0.210 | 0.742 | 0.580 |
-| Skilled | GPT-5.2 | 0.190 | 0.688 | 0.430 | 0.180 | 0.766 | 0.600 |
-| ReAct | DeepSeek-V3 | 0.035 | 0.752 | 0.370 | 0.010 | 0.816 | 0.390 |
-| ReAct | Qwen3-Coder-480B | 0.025 | 0.793 | 0.425 | 0.010 | 0.881 | 0.605 |
-| ReAct | GPT-5.2 | 0.000 | 0.835 | 0.480 | 0.010 | 0.921 | 0.700 |
-| ReAct + Image | GPT-5.2 | 0.025 | 0.822 | 0.485 | 0.005 | 0.916 | 0.695 |
-| 10-shots | Claude-4.6-Sonnet | 0.155 | 0.744 | 0.510 | 0.110 | 0.835 | 0.645 |
-| Skilled | Claude-4.6-Sonnet | 0.185 | 0.727 | 0.505 | 0.130 | 0.810 | 0.640 |
-| ReAct | Claude-4.6-Sonnet | 0.000 | 0.874 | 0.580 | 0.000 | 0.929 | 0.715 |
-| CADTests | GPT-5.2 | 0.020 | 0.824 | 0.500 | 0.020 | 0.922 | 0.720 |
-| CADTests + Log | GPT-5.2 | 0.015 | 0.852 | 0.515 | 0.020 | 0.921 | 0.700 |
-| CADTests | Claude-4.6-Sonnet | 0.005 | 0.882 | 0.590 | 0.000 | 0.953 | 0.765 |
-| CADTests + Log | Claude-4.6-Sonnet | 0.000 | 0.897 | 0.625 | 0.000 | 0.962 | 0.810 |
+<table>
+<thead>
+<tr><th rowspan="2" align="left">Method</th><th rowspan="2" align="left">Planner</th><th colspan="3">Detailed</th><th colspan="3">Abstract</th></tr>
+<tr><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th></tr>
+</thead>
+<tbody>
+<tr><td colspan="8"><i>Train-free baselines</i></td></tr>
+<tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.795</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.630</td></tr>
+<tr><td>10-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.742</td><td align="center">0.580</td></tr>
+<tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.766</td><td align="center">0.600</td></tr>
+<tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.816</td><td align="center">0.390</td></tr>
+<tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.881</td><td align="center">0.605</td></tr>
+<tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.835</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.822</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.916</td><td align="center">0.695</td></tr>
+<tr><td>10-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.835</td><td align="center">0.645</td></tr>
+<tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.640</td></tr>
+<tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.715</td></tr>
+<tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
+<tr><td>CADTests</td><td>GPT-5.2</td><td align="center">0.020</td><td align="center">0.824</td><td align="center">0.500</td><td align="center">0.020</td><td align="center">0.922</td><td align="center">0.720</td></tr>
+<tr><td>CADTests + Log</td><td>GPT-5.2</td><td align="center">0.015</td><td align="center">0.852</td><td align="center">0.515</td><td align="center">0.020</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>CADTests</td><td>Claude-4.6-Sonnet</td><td align="center">0.005</td><td align="center">0.882</td><td align="center">0.590</td><td align="center"><b>0.000</b></td><td align="center">0.953</td><td align="center">0.765</td></tr>
+<tr><td>CADTests + Log</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center"><b>0.897</b></td><td align="center"><b>0.625</b></td><td align="center"><b>0.000</b></td><td align="center"><b>0.962</b></td><td align="center"><b>0.810</b></td></tr>
+</tbody>
+</table>
+
+Best result in each column in bold.
 
 ## Usage
 
