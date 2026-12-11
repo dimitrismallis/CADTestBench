@@ -1,14 +1,24 @@
+<div align="center">
+
 # Text-to-CAD Evaluation with CADTests
 
-### [Dimitrios Mallis](https://dimitrismallis.github.io/), [Marco Wang](https://marcowang.tech/), [Ahmet Serdar Karadeniz](https://askaradeniz.github.io/), [Elisa Ricci](https://eliricci.eu/), [Anis Kacem](https://www.uni.lu/en/person/NTAwMzU1NDVfX0FuaXMgS0FDRU0=/), [Djamila Aouada](https://www.uni.lu/snt-en/people/djamila-aouada/)
+**NeurIPS 2026 · Evaluations & Datasets Track**
 
-This repository contains the CADTestBench, the first test-based benchmark for Text-to-CAD, along with code for evaluating any Text-to-CAD method against CADTestBench and for computing dataset metrics.
+[Dimitrios Mallis](https://dimitrismallis.github.io/)<sup>1</sup>, [Marco Wang](https://marcowang.tech/)<sup>1</sup>, [Ahmet Serdar Karadeniz](https://askaradeniz.github.io/)<sup>1</sup>, [Elisa Ricci](https://eliricci.eu/)<sup>2,3</sup>, [Anis Kacem](https://www.uni.lu/en/person/NTAwMzU1NDVfX0FuaXMgS0FDRU0=/)<sup>1</sup>, [Djamila Aouada](https://www.uni.lu/snt-en/people/djamila-aouada/)<sup>1</sup>
 
-CADTestBench is described on the paper:
+<sup>1</sup>SnT, University of Luxembourg &nbsp;&nbsp; <sup>2</sup>University of Trento &nbsp;&nbsp; <sup>3</sup>Fondazione Bruno Kessler
 
-> __Text-to-CAD Evaluation with CADTests__.
+[![Project Page](https://img.shields.io/badge/Project-Page-1f6feb)](https://dimitrismallis.github.io/cadtests/)
+[![arXiv](https://img.shields.io/badge/arXiv-2605.07807-b31b1b)](https://arxiv.org/abs/2605.07807)
+[![Hugging Face Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-ffd21e)](https://huggingface.co/datasets/dimitrismallis/CADTestBench)
+[![OpenReview](https://img.shields.io/badge/OpenReview-NeurIPS%202026-8c1b13)](https://openreview.net/forum?id=LITtdZUzkt)
+[![Demo](https://img.shields.io/badge/Demo-Viewer-2ea44f)](https://cadtestbench-viewer.vercel.app/)
+[![Poster](https://img.shields.io/badge/Poster-PDF-6e7781)](https://dimitrismallis.github.io/assets/pdf/CADTestsPoster.pdf)
+[![Slides](https://img.shields.io/badge/Slides-PDF-6e7781)](https://neurips.cc/media/neurips-2026/Slides/139514.pdf)
 
-The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)).
+</div>
+
+This repository contains CADTestBench, the first test-based benchmark for Text-to-CAD, and the code to evaluate any Text-to-CAD method on it. The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)).
 
 ## News
 
@@ -178,11 +188,11 @@ MIT — see [`LICENSE`](LICENSE).
 
 If you find this work useful for your research, please cite our paper:
 
-```
-@article{mallis2026cadtests,
+```bibtex
+@inproceedings{mallis2026cadtests,
   title={Text-to-CAD Evaluation with CADTests},
   author={Dimitrios Mallis and Marco Wang and Ahmet Serdar Karadeniz and Elisa Ricci and Anis Kacem and Djamila Aouada},
-  journal={arXiv preprint arXiv:2605.07807},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
   year={2026}
 }
 ```
