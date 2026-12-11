@@ -17,7 +17,7 @@ The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADT
 CADTestBench replaces geometric-similarity metrics (e.g., Chamfer Distance) with executable software tests that directly verify whether a generated CAD model satisfies the geometric and topological requirements of its prompt. Each prompt is paired with a suite of **CADTests** — Python predicates over the generated B-rep — and a model is correct only if it passes every test.
 
 
-![CADTest Overview](assets/teaser_fig.png)
+![CADTest Overview](assets/teaser.svg)
 
 ### Why test-based evaluation?
 
@@ -57,9 +57,15 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 [![CADTestBench Viewer — paper baselines and per-sample cadtests](assets/CADTestBenchViewer.png)](https://cadtestbench-viewer.vercel.app/)
 
-## Run Paper Baselines
+## Paper Baselines
 
-The repo includes the generated models of every code-generating baseline in the paper's main results table, on both splits, under `baselines/{method}/{planner}/{split}`:
+We release the generated models of every code-generating baseline in the paper's main results table, so that the paper's results can be reproduced and new methods compared against them. There are 14 method and planner combinations, each on both splits: 5,600 samples in all. Each sample has a folder with the text prompt (`prompt.txt`) and, where the method produced one, the CadQuery code generated from it (`gpt_generated.py`):
+
+```
+baselines/{method}/{planner}/{split}/generated_models/{sample_id}/
+├── prompt.txt
+└── gpt_generated.py
+```
 
 | Method | Planner | Folder |
 |---|---|---|
@@ -71,9 +77,9 @@ The repo includes the generated models of every code-generating baseline in the 
 | CADTests | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests/{planner}/` |
 | CADTests + Log | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests_Log/{planner}/` |
 
-Text2CAD is not included: it outputs STEP files rather than CadQuery code. For 13 samples (8 abstract, 5 detailed) CadCodeVerify produced no model; those folders hold only `prompt.txt` and are scored as invalid, as in the paper.
+## Run Paper Baselines
 
-Evaluate any of them from the project root, after `pip install -e .`, for example:
+Evaluate any of the baselines from the project root, after `pip install -e .`, for example:
 
 ```bash
 cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
@@ -83,9 +89,15 @@ cadtestbench evaluate baselines/CADCodeVerify/Abstract --partition abstract
 
 Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
 
-### Expected results
+## Paper Baseline Results
 
-Evaluating every baseline in `baselines/` with the pinned environment gives the results below. **IR** is the share of samples whose model fails to run (lower is better), **RS** the requirement score and **PR** the share of samples that pass all of their cadtests (both higher is better).
+To evaluate every baseline above on both splits and print the results table, run from the project root:
+
+```bash
+python scripts/run_all_baselines.py
+```
+
+The script runs the same `cadtestbench evaluate` command on each folder, 4 at a time by default (`--jobs N` to change; each run needs about 0.5 GB of memory), and passes `--dataset`, `--eval-root` and `--limit` through. With the pinned environment it gives the results below; IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
 <table>
 <thead>
@@ -93,7 +105,7 @@ Evaluating every baseline in `baselines/` with the pinned environment gives the 
 <tr><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th></tr>
 </thead>
 <tbody>
-<tr><td colspan="8"><i>Train-free baselines</i></td></tr>
+<tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
 <tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.795</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.630</td></tr>
 <tr><td>10-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.742</td><td align="center">0.580</td></tr>
 <tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.766</td><td align="center">0.600</td></tr>
@@ -178,17 +190,11 @@ Inspect runs in **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)
 
 ## The `cadtest` metrics
 
-For each sample, `cadtest`:
+For each sample, the generated model is run and each of the sample's cadtests is checked against the resulting CadQuery object in memory, not against the exported mesh. Each split reports three metrics:
 
-1. Loads the cadtest suite for the sample from the configured Hugging Face dataset.
-2. Executes the generated model code.
-3. Runs each cadtest against the live CadQuery object.
-4. Combines results to compute reported metrics.
-
-
-## Hugging Face
-
-CADTestBench is loaded from **[dimitrismallis/CADTestBench](https://huggingface.co/datasets/dimitrismallis/CADTestBench)** by default.
+- **IR — invalid ratio (lower is better).** The share of samples whose model fails to run: it raises an error, produces no model, or exceeds the per-sample time or memory limit. All cadtests of such a sample count as failed.
+- **RS — requirement score (higher is better).** Cadtests are grouped by the requirement of the prompt they check, and a requirement is met only if all of its cadtests pass. A sample scores the fraction of its requirements that are met; RS is the average over all samples, with a sample whose model fails to run scoring 0.
+- **PR — pass rate (higher is better).** The share of samples that pass every one of their cadtests.
 
 ## License
 
