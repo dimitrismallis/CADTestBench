@@ -59,13 +59,26 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Run Paper Baselines
 
-The repo includes two of the paper's baselines, each on the abstract and detailed splits: **ReAct** with GPT-5.2 and **CADTests** with Claude 4.6 Sonnet. Folders follow `baselines/{method}/{planner}/{split}`. From the project root, after `pip install -e .`, run:
+The repo includes the generated models of every code-generating baseline in the paper's main results table, on both splits, under `baselines/{method}/{planner}/{split}`:
+
+| Method | Planner | Folder |
+|---|---|---|
+| CadCodeVerify | GPT-4.1 | `baselines/CADCodeVerify/` |
+| 10-shots | GPT-5.2 · Claude-4.6-Sonnet | `baselines/10-shots/{planner}/` |
+| Skilled | GPT-5.2 · Claude-4.6-Sonnet | `baselines/Skilled/{planner}/` |
+| ReAct | DeepSeek-V3 · Qwen3-Coder-480B · GPT-5.2 · Claude-4.6-Sonnet | `baselines/React/{planner}/` |
+| ReAct + Image | GPT-5.2 | `baselines/React_Image/GPT-5.2/` |
+| CADTests | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests/{planner}/` |
+| CADTests + Log | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests_Log/{planner}/` |
+
+Text2CAD is not included: it outputs STEP files rather than CadQuery code. For 13 samples (8 abstract, 5 detailed) CadCodeVerify produced no model; those folders hold only `prompt.txt` and are scored as invalid, as in the paper.
+
+Evaluate any of them from the project root, after `pip install -e .`, for example:
 
 ```bash
 cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
-cadtestbench evaluate baselines/React/GPT-5.2/Detailed --partition detailed
-cadtestbench evaluate baselines/CADTests/Claude-4.6-Sonnet/Abstract --partition abstract
 cadtestbench evaluate baselines/CADTests/Claude-4.6-Sonnet/Detailed --partition detailed
+cadtestbench evaluate baselines/CADCodeVerify/Abstract --partition abstract
 ```
 
 Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
