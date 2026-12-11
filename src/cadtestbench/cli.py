@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+from .constants import default_sample_max_memory_mb, default_sample_timeout_s
 from .loaders import CADTestBenchLoader
 from .runner import EvaluationRunner
 
@@ -14,6 +15,8 @@ _CADTEST_TOPLEVEL_KWARGS = (
     "legacy_code_filename",
     "generated_code_subdir",
     "strict_generated_code",
+    "sample_timeout",
+    "sample_max_memory_mb",
 )
 
 _DEFAULT_HUB_DATASET = "dimitrismallis/CADTestBench"
@@ -83,6 +86,16 @@ def _normalize_evaluate_config(args: argparse.Namespace) -> argparse.Namespace:
     return args
 
 
+def _non_negative_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number, got {value!r}") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0 (0 disables the limit), got {value}")
+    return number
+
+
 def _create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cadtestbench",
@@ -149,6 +162,27 @@ Examples:
         "--sample-ids",
         nargs="+",
         help="Specific sample IDs to evaluate.",
+    )
+    eval_parser.add_argument(
+        "--sample-timeout",
+        type=_non_negative_float,
+        default=default_sample_timeout_s,
+        metavar="SECONDS",
+        help=(
+            "Wall-clock limit per sample (model + cadtests); a sample over the limit "
+            "is scored as invalid. Default: %(default)g. Use 0 to disable."
+        ),
+    )
+    eval_parser.add_argument(
+        "--sample-max-memory-mb",
+        type=_non_negative_float,
+        default=default_sample_max_memory_mb,
+        metavar="MB",
+        help=(
+            "Memory limit per sample (resident memory, checked once a second); a "
+            "sample over the limit is scored as invalid. Default: %(default)g. "
+            "Use 0 to disable."
+        ),
     )
 
     return parser

@@ -39,7 +39,7 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 
 Use a **dedicated virtual environment** for this repo so CadQuery and its dependencies.
 
-Requires **Python 3.10+**. From the repository root:
+Requires **Python 3.11+**. From the repository root:
 
 ```bash
 python3 -m venv cadtestenv
@@ -47,6 +47,8 @@ source cadtestenv/bin/activate
 pip install --upgrade pip setuptools wheel
 pip install -e . --timeout 120 --retries 10
 ```
+
+CadQuery is pinned to **`cadquery==2.8.0`** with **`cadquery-ocp==7.9.3.1.1`**. Scores depend on the OpenCascade version: other releases build a few models differently, which changes some baselines' scores by a sample or two. Install into a fresh environment so these exact versions are used.
 
 
 ## Quick Start in Browser
@@ -103,7 +105,9 @@ final_result = create_cad()
 cadtestbench evaluate path/to/method --partition abstract
 ```
 
-More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root` — see `cadtestbench evaluate --help`.
+More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root`, `--sample-timeout`, `--sample-max-memory-mb` — see `cadtestbench evaluate --help`.
+
+- **Per-sample limits** — each sample (model + cadtests) runs in a forked child process with a 20 s time limit and a 2048 MB memory limit (resident memory, checked once a second). A sample that exceeds a limit, for example an OpenCascade operation that never returns, or whose process dies without a result, is scored as invalid with all its cadtests failed, the same as a model that raises an error. Set either flag to `0` to disable that limit; with both at `0`, or on platforms without `fork` (Windows), samples run in-process without limits.
 
 ```bash
 cadtestbench evaluate path/to/method --partition detailed --limit 10
