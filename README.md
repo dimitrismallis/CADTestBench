@@ -10,6 +10,10 @@ CADTestBench is described on the paper:
 
 The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)).
 
+## News
+
+- **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
+
 ## CADTestBench
 
 **A test-based benchmark for Text-to-CAD evaluation.**
@@ -59,45 +63,15 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Paper Baselines
 
-We release the generated models of every code-generating baseline in the paper's main results table, so that the paper's results can be reproduced and new methods compared against them. There are 14 method and planner combinations, each on both splits: 5,600 samples in all. Each sample has a folder with the text prompt (`prompt.txt`) and, where the method produced one, the CadQuery code generated from it (`gpt_generated.py`):
-
-```
-baselines/{method}/{planner}/{split}/generated_models/{sample_id}/
-├── prompt.txt
-└── gpt_generated.py
-```
-
-| Method | Planner | Folder |
-|---|---|---|
-| CadCodeVerify | GPT-4.1 | `baselines/CADCodeVerify/` |
-| 10-shots | GPT-5.2 · Claude-4.6-Sonnet | `baselines/10-shots/{planner}/` |
-| Skilled | GPT-5.2 · Claude-4.6-Sonnet | `baselines/Skilled/{planner}/` |
-| ReAct | DeepSeek-V3 · Qwen3-Coder-480B · GPT-5.2 · Claude-4.6-Sonnet | `baselines/React/{planner}/` |
-| ReAct + Image | GPT-5.2 | `baselines/React_Image/GPT-5.2/` |
-| CADTests | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests/{planner}/` |
-| CADTests + Log | GPT-5.2 · Claude-4.6-Sonnet | `baselines/CADTests_Log/{planner}/` |
-
-## Run Paper Baselines
-
-Evaluate any of the baselines from the project root, after `pip install -e .`, for example:
+[`baselines/`](baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
 
 ```bash
+# one baseline, one split
 cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
-cadtestbench evaluate baselines/CADTests/Claude-4.6-Sonnet/Detailed --partition detailed
-cadtestbench evaluate baselines/CADCodeVerify/Abstract --partition abstract
-```
 
-Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
-
-## Paper Baseline Results
-
-To evaluate every baseline above on both splits and print the results table, run from the project root:
-
-```bash
+# every baseline, both splits; prints the table below
 python scripts/run_all_baselines.py
 ```
-
-The script runs the same `cadtestbench evaluate` command on each folder, 4 at a time by default (`--jobs N` to change; each run needs about 0.5 GB of memory), and passes `--dataset`, `--eval-root` and `--limit` through. With the pinned environment it gives the results below; IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
 <table>
 <thead>
@@ -124,13 +98,13 @@ The script runs the same `cadtestbench evaluate` command on each folder, 4 at a 
 </tbody>
 </table>
 
-Best result in each column in bold.
+Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
-## Usage
+## Evaluate Your Generated Models with CADTestBench
 
 To evaluate a Text-to-CAD method with CADTestBench, load the benchmark prompts from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)), then produce your method’s outputs in the directory layout described below.
 
-### Method Result layout (generated models)
+### Generated models layout
 
 Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benchmark sample id is a folder:
 
@@ -153,7 +127,7 @@ def create_cad() -> cq.Workplane:
 final_result = create_cad()
 ```
 
-### Evaluation
+### Run the evaluation
 
 - **Partition** — **`--partition` is required:** `abstract` or `detailed`.
 
@@ -169,7 +143,7 @@ More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root`
 cadtestbench evaluate path/to/method --partition detailed --limit 10
 ```
 
-## Evaluation output
+### Evaluation output
 
 Each run is written under `eval_root` (default `{project_root}/eval`) in a timestamped folder:
 
