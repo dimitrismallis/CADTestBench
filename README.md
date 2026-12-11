@@ -59,13 +59,13 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Run Paper Baselines
 
-The repo includes four paper baselines (GPT-5.2 and Claude 4.6 Sonnet, abstract and detailed splits). From the project root, after `pip install -e .`, run:
+The repo includes two of the paper's baselines, each on the abstract and detailed splits: **ReAct** with GPT-5.2 and **CADTests** with Claude 4.6 Sonnet. Folders follow `baselines/{method}/{planner}/{split}`. From the project root, after `pip install -e .`, run:
 
 ```bash
-cadtestbench evaluate baselines/GPT-5.2/Abstract --partition abstract
-cadtestbench evaluate baselines/GPT-5.2/Detailed --partition detailed
-cadtestbench evaluate baselines/Claude-4.6-Sonnet/Abstract --partition abstract
-cadtestbench evaluate baselines/Claude-4.6-Sonnet/Detailed --partition detailed
+cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
+cadtestbench evaluate baselines/React/GPT-5.2/Detailed --partition detailed
+cadtestbench evaluate baselines/CADTests/Claude-4.6-Sonnet/Abstract --partition abstract
+cadtestbench evaluate baselines/CADTests/Claude-4.6-Sonnet/Detailed --partition detailed
 ```
 
 Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
