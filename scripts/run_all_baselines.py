@@ -31,13 +31,13 @@ SPLITS = ("Detailed", "Abstract")
 SECTIONS = [
     ("Train-free baselines", [
         ("CadCodeVerify", "GPT-4.1", "CADCodeVerify"),
-        ("10-shots", "GPT-5.2", "10-shots/GPT-5.2"),
+        ("5-shots", "GPT-5.2", "5-shots/GPT-5.2"),
         ("Skilled", "GPT-5.2", "Skilled/GPT-5.2"),
         ("ReAct", "DeepSeek-V3", "React/DeepSeek-V3"),
         ("ReAct", "Qwen3-Coder-480B", "React/Qwen3-Coder-480B"),
         ("ReAct", "GPT-5.2", "React/GPT-5.2"),
         ("ReAct + Image", "GPT-5.2", "React_Image/GPT-5.2"),
-        ("10-shots", "Claude-4.6-Sonnet", "10-shots/Claude-4.6-Sonnet"),
+        ("5-shots", "Claude-4.6-Sonnet", "5-shots/Claude-4.6-Sonnet"),
         ("Skilled", "Claude-4.6-Sonnet", "Skilled/Claude-4.6-Sonnet"),
         ("ReAct", "Claude-4.6-Sonnet", "React/Claude-4.6-Sonnet"),
     ]),

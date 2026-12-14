@@ -108,13 +108,13 @@ python scripts/run_all_baselines.py
 <tbody>
 <tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
 <tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.794</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.635</td></tr>
-<tr><td>10-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
+<tr><td>5-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
 <tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.767</td><td align="center">0.605</td></tr>
 <tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.817</td><td align="center">0.395</td></tr>
 <tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.882</td><td align="center">0.610</td></tr>
 <tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.834</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.922</td><td align="center">0.705</td></tr>
 <tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.821</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.917</td><td align="center">0.700</td></tr>
-<tr><td>10-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
+<tr><td>5-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
 <tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.645</td></tr>
 <tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.720</td></tr>
 <tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
@@ -131,16 +131,30 @@ Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 h
 
 ### Regenerate the baselines
 
-[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines above (10-shots, Skilled, ReAct, CADTests, CADTests + Log), with the paper's prompts and settings. It writes the same layout as `results/paper_baselines/`:
+[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines of the table: 5-shots, Skilled, ReAct, CADTests and CADTests + Log, with the paper's system prompts and skill files. It reads the prompts from the dataset and writes the same layout as `results/paper_baselines/`, so the output goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and are not included.
 
 ```bash
 pip install -e '.[baselines]'
-export OPENAI_API_KEY=...
+export OPENAI_API_KEY=...        # gpt-*
+export ANTHROPIC_API_KEY=...     # claude-*
+export NEBIUS_API_KEY=...        # org/model names, e.g. deepseek-ai/DeepSeek-V3-0324
+
+# try 3 samples, then score them
 cadtestbench-generate React gpt-5.2 --partition abstract --limit 3
 cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
+
+# a full split, 4 samples at a time
+cadtestbench-generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
 ```
 
-See [`src/baselines/README.md`](src/baselines/README.md) for the methods, settings and caveats.
+Methods are `5-shots`, `Skilled`, `React`, `CADTests` and `CADTests_Log`. The model is any name the provider accepts; the provider is taken from the name, or set with `--provider`. The models of the table:
+
+| Planner | Model |
+|---|---|
+| GPT-5.2 | `gpt-5.2` |
+| Claude-4.6-Sonnet | `claude-sonnet-4-6` |
+| DeepSeek-V3 | `deepseek-ai/DeepSeek-V3-0324` |
+| Qwen3-Coder-480B | `Qwen/Qwen3-Coder-480B-A35B-Instruct` |
 
 ## Evaluate Your Generated Models with CADTestBench
 

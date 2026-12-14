@@ -1,7 +1,4 @@
-"""10-shots: worked CadQuery examples in the system prompt, then the request.
-
-Note: despite the name used in the paper, the system prompt holds 5 examples.
-"""
+"""5-shots: five worked CadQuery examples in the system prompt, then the request."""
 from __future__ import annotations
 
 from ..single_shot import SingleShotMethod
@@ -139,8 +136,8 @@ final_result = create_cad()
 """
 
 
-class TenShots(SingleShotMethod):
-    name = "10-shots"
+class FiveShots(SingleShotMethod):
+    name = "5-shots"
 
     def build_messages(self, prompt: str) -> list[tuple[str, str]]:
         return [("system", SYSTEM_PROMPT), ("user", prompt)]
