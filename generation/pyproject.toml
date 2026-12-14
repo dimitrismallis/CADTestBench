@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cadtestbench-generation"
+version = "0.1.0"
+description = "Regenerate the code-generating baselines of the CADTestBench paper."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+# cadtestbench is the repository root: install both with
+#   pip install -e . -e ./generation
+dependencies = [
+    "cadtestbench",
+    "langchain-core>=0.3",
+    "langchain-openai>=0.3",
+    "langchain-anthropic>=0.3",
+    "langchain-nebius>=0.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+cadtestbench-generate = "cadtestbench_generation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cadtestbench_generation = ["skills/*.md"]
