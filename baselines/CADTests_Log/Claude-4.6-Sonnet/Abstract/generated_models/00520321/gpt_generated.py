@@ -6,122 +6,150 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        length = 40.0    # prism length
-        width  = 20.0    # prism width (length = 2 * width)
-        height = 10.0    # prism height
+        length = 40.0   # box length (X)
+        width  = 20.0   # box width (Y), length = 2 * width
+        height = 10.0   # box height (Z)
     
-        # Cylinders: 1/4th the size of the rectangular prism
-        # Diameter = 1/4 of length = 10mm, radius = 5mm
-        # Height = 1/4 of prism height = 2.5mm
-        cyl_radius = (length / 4) / 2   # diameter = 10, radius = 5
-        cyl_height = height / 4          # 2.5mm
+        # Cylinder dimensions: 1/4th the size of the rectangular prism
+        # Interpret as: cylinder diameter = width/2 = 10 (1/4 of length)
+        # cylinder height = height/4 = 2.5
+        cyl_radius = width / 4.0    # = 5.0  (diameter = 10 = length/4)
+        cyl_height = height / 2.0   # = 5.0  (visible stud height)
     
-        # Symmetric offset along length axis: place cylinders at ±(length/4) from center
-        cyl_offset = length / 4          # 10mm from center along X
+        # Spacing: two cylinders symmetric about center along length axis
+        # Place at x = ±(length/4) = ±10
+        cyl_offset_x = length / 4.0  # = 10.0
     
-        # --- Step 1: Create the rectangular prism (centered at origin) ---
-        # Prism spans Z from -height/2 to +height/2, i.e., -5 to +5
-        prism = cq.Workplane("XY").box(length, width, height)
+        # --- Step 1: Rectangular prism (base block) ---
+        base = cq.Workplane("XY").box(length, width, height)
     
-        # --- Step 2: Create two cylinders hanging below the prism bottom ---
-        # Prism bottom face is at Z = -height/2 = -5
-        # Place workplane at Z = -height/2, extrude downward (negative Z)
-        # Cylinder spans from Z = -height/2 down to Z = -height/2 - cyl_height
-        # i.e., from -5 to -7.5
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = length * width * height
+        face_count = base.faces().size()
+        print(f"[Step 1 - Base Box] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Box] Expected:    x={length:.2f}, y={width:.2f}, z={height:.2f}")
+        print(f"[Step 1 - Base Box] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Base Box] Faces: {face_count} (expected: 6 for a box)")
+        print(f"[Step 1 - Base Box] Length == 2*Width: {abs(bb.xlen - 2*bb.ylen) < 0.01}")
+        print(f"[Step 1 - Base Box] {'PASS' if abs(bb.xlen - length) < 0.01 and abs(bb.ylen - width) < 0.01 and abs(bb.zlen - height) < 0.01 else 'MISMATCH: dimensions wrong'}")
     
-        # Left cylinder (at -cyl_offset along X, centered in Y)
-        cyl_left = (
-            cq.Workplane(cq.Plane(origin=(-cyl_offset, 0, -height / 2),
-                                   xDir=(1, 0, 0),
-                                   normal=(0, 0, -1)))  # normal pointing down
+        # --- Step 2: Add first cylinder (stud) at (-cyl_offset_x, 0) on top face ---
+        # We'll build both cylinders by working on the top face
+        # Use .union() approach: create cylinders separately and union them
+    
+        # Cylinder 1: at x = -cyl_offset_x, y = 0, sitting on top of base (z = height/2 to height/2 + cyl_height)
+        cyl1 = (
+            cq.Workplane("XY")
+            .workplane(offset=height / 2.0)   # top of base box (box is centered at z=0, so top is at z=height/2)
+            .center(-cyl_offset_x, 0)
             .circle(cyl_radius)
             .extrude(cyl_height)
         )
     
-        # Right cylinder (at +cyl_offset along X, centered in Y)
-        cyl_right = (
-            cq.Workplane(cq.Plane(origin=(cyl_offset, 0, -height / 2),
-                                   xDir=(1, 0, 0),
-                                   normal=(0, 0, -1)))  # normal pointing down
+        # --- Debug: Step 2 ---
+        bb1 = cyl1.val().BoundingBox()
+        vol1 = cyl1.val().Volume()
+        expected_vol1 = math.pi * cyl_radius**2 * cyl_height
+        print(f"\n[Step 2 - Cylinder 1] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 2 - Cylinder 1] Expected diameter: {2*cyl_radius:.2f}, height: {cyl_height:.2f}")
+        print(f"[Step 2 - Cylinder 1] Volume: {vol1:.2f} (expected: {expected_vol1:.2f})")
+        print(f"[Step 2 - Cylinder 1] Center X: {bb1.xmin + bb1.xlen/2:.2f} (expected: {-cyl_offset_x:.2f})")
+        print(f"[Step 2 - Cylinder 1] {'PASS' if abs(bb1.xlen - 2*cyl_radius) < 0.01 and abs(bb1.zlen - cyl_height) < 0.01 else 'MISMATCH: cylinder 1 dimensions wrong'}")
+    
+        # --- Step 3: Add second cylinder (stud) at (+cyl_offset_x, 0) on top face ---
+        cyl2 = (
+            cq.Workplane("XY")
+            .workplane(offset=height / 2.0)
+            .center(cyl_offset_x, 0)
             .circle(cyl_radius)
             .extrude(cyl_height)
         )
     
-        # --- Step 3: Union all parts ---
-        result = prism.union(cyl_left).union(cyl_right)
+        # --- Debug: Step 3 ---
+        bb2 = cyl2.val().BoundingBox()
+        vol2 = cyl2.val().Volume()
+        expected_vol2 = math.pi * cyl_radius**2 * cyl_height
+        print(f"\n[Step 3 - Cylinder 2] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 3 - Cylinder 2] Expected diameter: {2*cyl_radius:.2f}, height: {cyl_height:.2f}")
+        print(f"[Step 3 - Cylinder 2] Volume: {vol2:.2f} (expected: {expected_vol2:.2f})")
+        print(f"[Step 3 - Cylinder 2] Center X: {bb2.xmin + bb2.xlen/2:.2f} (expected: {cyl_offset_x:.2f})")
+        print(f"[Step 3 - Cylinder 2] Symmetry check (|cx1| == |cx2|): {abs(abs(bb1.xmin + bb1.xlen/2) - abs(bb2.xmin + bb2.xlen/2)) < 0.01}")
+        print(f"[Step 3 - Cylinder 2] {'PASS' if abs(bb2.xlen - 2*cyl_radius) < 0.01 and abs(bb2.zlen - cyl_height) < 0.01 else 'MISMATCH: cylinder 2 dimensions wrong'}")
+    
+        # --- Step 4: Union all three parts ---
+        result = base.union(cyl1).union(cyl2)
+    
+        # --- Debug: Step 4 ---
+        bb_final = result.val().BoundingBox()
+        vol_final = result.val().Volume()
+        expected_total_vol = (length * width * height) + 2 * (math.pi * cyl_radius**2 * cyl_height)
+        cyl_faces = result.faces("%Cylinder").size()
+        planar_faces = result.faces("%Plane").size()
+        total_faces = result.faces().size()
+        print(f"\n[Step 4 - Union] BoundingBox: x={bb_final.xlen:.2f}, y={bb_final.ylen:.2f}, z={bb_final.zlen:.2f}")
+        print(f"[Step 4 - Union] Expected: x={length:.2f}, y={width:.2f}, z={height + cyl_height:.2f}")
+        print(f"[Step 4 - Union] Volume: {vol_final:.2f} (expected ~{expected_total_vol:.2f})")
+        print(f"[Step 4 - Union] Total faces: {total_faces}")
+        print(f"[Step 4 - Union] Cylindrical faces: {cyl_faces} (expected: 2 curved sides)")
+        print(f"[Step 4 - Union] Planar faces: {planar_faces}")
+        print(f"[Step 4 - Union] Z extent: {bb_final.zlen:.2f} (expected: {height + cyl_height:.2f})")
+        print(f"[Step 4 - Union] {'PASS' if abs(bb_final.xlen - length) < 0.01 and abs(bb_final.ylen - width) < 0.01 and abs(bb_final.zlen - (height + cyl_height)) < 0.01 else 'MISMATCH: final bounding box wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.1
-    
+        TOL = 0.01
         bb = result.val().BoundingBox()
     
         # Bounding box checks
-        # X: prism spans -20 to +20 = 40mm (cylinders at ±10 with radius 5 stay within ±15)
         assert abs(bb.xlen - length) < TOL, \
-            f"X length: expected {length}, got {bb.xlen}"
-    
-        # Y: prism spans -10 to +10 = 20mm (cylinders radius 5 stay within ±5)
+            f"Final X (length): expected {length}, got {bb.xlen:.4f}"
         assert abs(bb.ylen - width) < TOL, \
-            f"Y width: expected {width}, got {bb.ylen}"
+            f"Final Y (width): expected {width}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - (height + cyl_height)) < TOL, \
+            f"Final Z (height+studs): expected {height + cyl_height}, got {bb.zlen:.4f}"
     
-        # Z: prism top at +5, cylinders bottom at -5 - 2.5 = -7.5
-        # Total Z span = 5 - (-7.5) = 12.5
-        expected_zlen = height + cyl_height
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z height: expected {expected_zlen}, got {bb.zlen}"
+        # Length == 2 * width
+        assert abs(bb.xlen - 2 * bb.ylen) < TOL, \
+            f"Length should be 2x width: length={bb.xlen:.4f}, 2*width={2*bb.ylen:.4f}"
     
-        # Z extents
-        assert abs(bb.zmax - height / 2) < TOL, \
-            f"Z max: expected {height/2}, got {bb.zmax}"
-        assert abs(bb.zmin - (-(height / 2 + cyl_height))) < TOL, \
-            f"Z min: expected {-(height/2 + cyl_height)}, got {bb.zmin}"
+        # Volume check (within 1% tolerance for floating point)
+        expected_vol_final = (length * width * height) + 2 * (math.pi * cyl_radius**2 * cyl_height)
+        vol_ratio = abs(result.val().Volume() - expected_vol_final) / expected_vol_final
+        assert vol_ratio < 0.01, \
+            f"Volume: expected ~{expected_vol_final:.2f}, got {result.val().Volume():.2f}, ratio={vol_ratio:.4f}"
     
-        # Volume check: prism + 2 cylinders (no overlap since cylinders are below prism)
-        prism_vol = length * width * height
-        cyl_vol = 2 * math.pi * (cyl_radius ** 2) * cyl_height
-        expected_vol = prism_vol + cyl_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Cylindrical faces: 2 studs = 2 curved side faces
+        cyl_face_count = result.faces("%Cylinder").size()
+        assert cyl_face_count == 2, \
+            f"Cylindrical faces: expected 2 (one per stud), got {cyl_face_count}"
     
-        # Cylindrical faces: 2 cylinders → 2 curved side faces
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 2, \
-            f"Cylindrical faces: expected 2, got {cyl_faces}"
-    
-        # Symmetry: center of mass should be at X=0, Y=0 (symmetric design)
+        # Symmetry: center of mass should be at x=0, y=0 (symmetric)
         com = cq.Shape.centerOfMass(result.val())
         assert abs(com.x) < TOL, \
-            f"Center of mass X: expected 0, got {com.x}"
+            f"Center of mass X should be 0 (symmetric): got {com.x:.4f}"
         assert abs(com.y) < TOL, \
-            f"Center of mass Y: expected 0, got {com.y}"
+            f"Center of mass Y should be 0 (symmetric): got {com.y:.4f}"
     
-        # The prism length is twice its width
-        assert abs(length - 2 * width) < TOL, \
-            f"Length should be 2x width: {length} != 2*{width}"
+        # Bottom face at z = -height/2
+        bb_zmin = bb.zmin
+        assert abs(bb_zmin - (-height / 2.0)) < TOL, \
+            f"Bottom of box at z={-height/2.0}, got {bb_zmin:.4f}"
     
-        # Cylinder diameter is 1/4 of prism length
-        assert abs(2 * cyl_radius - length / 4) < TOL, \
-            f"Cylinder diameter should be 1/4 of length: {2*cyl_radius} != {length/4}"
+        # Top of studs at z = height/2 + cyl_height
+        bb_zmax = bb.zmax
+        assert abs(bb_zmax - (height / 2.0 + cyl_height)) < TOL, \
+            f"Top of studs at z={height/2.0 + cyl_height}, got {bb_zmax:.4f}"
     
-        # Cylinder height is 1/4 of prism height
-        assert abs(cyl_height - height / 4) < TOL, \
-            f"Cylinder height should be 1/4 of prism height: {cyl_height} != {height/4}"
-    
-        print("All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"Volume: {actual_vol:.2f} (expected {expected_vol:.2f})")
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00520321/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00520321/gpt_generated.stl')

@@ -10,106 +10,106 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        cyl_diameter = 40.0
-        cyl_radius   = cyl_diameter / 2.0   # 20 mm
-        cyl_height   = 80.0
+        cyl_height = 100.0      # main cylinder height
+        cyl_radius = 25.0       # main cylinder radius (diameter = 50mm)
+        cyl_diameter = cyl_radius * 2  # 50mm
     
-        cut_diameter_fraction = 1/4   # 1/4 of diameter
-        cut_height_fraction   = 1/4   # 1/4 of height
-    
-        cut_x = cyl_diameter * cut_diameter_fraction   # 10 mm in X
-        cut_y = cyl_diameter                            # full diameter in Y (ensures clean cut through)
-        cut_z = cyl_height   * cut_height_fraction      # 20 mm in Z
+        cut_height = cyl_height / 4    # 25mm — 1/4 of height
+        cut_diameter = cyl_diameter / 4  # 12.5mm — 1/4 of diameter
+        cut_radius = cut_diameter / 2    # 6.25mm
     
         # --- Step 1: Create the base cylinder ---
-        # Cylinder centered at origin, axis along Z, so it spans Z = -40 to +40
+        # Centered on XY, extending from z=-50 to z=50
         result = cq.Workplane("XY").cylinder(cyl_height, cyl_radius)
     
-        # --- Step 2: Cut a box from the top of the cylinder ---
-        # The cut box is placed at the top of the cylinder.
-        # It removes a portion that is 1/4 the diameter (10 mm) in X
-        # and 1/4 the height (20 mm) in Z from the top.
-        # Position the cut box so its top face aligns with the cylinder top (Z = +40)
-        # and it sits on the +X side of the cylinder.
-        # Box center in X: cyl_radius - cut_x/2 = 20 - 5 = 15 mm (so it spans x=10..20)
-        # Box center in Z: cyl_height/2 - cut_z/2 = 40 - 10 = 30 mm (so it spans z=20..40)
-        cut_box = (
-            cq.Workplane("XY")
-            .box(cut_x, cut_y, cut_z, centered=True)
-            .translate((cyl_radius - cut_x / 2, 0, cyl_height / 2 - cut_z / 2))
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = math.pi * cyl_radius**2 * cyl_height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Base Cylinder] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Cylinder] Expected BBox: x={cyl_diameter:.2f}, y={cyl_diameter:.2f}, z={cyl_height:.2f}")
+        print(f"[Step 1 - Base Cylinder] Volume: {vol:.4f}, Expected: {expected_vol:.4f}")
+        print(f"[Step 1 - Base Cylinder] Face count: {face_count} (expected 3: top, bottom, curved)")
+        print(f"[Step 1 - Base Cylinder] BBox PASS: {abs(bb.xlen - cyl_diameter) < 0.01 and abs(bb.ylen - cyl_diameter) < 0.01 and abs(bb.zlen - cyl_height) < 0.01}")
+        print(f"[Step 1 - Base Cylinder] Volume PASS: {abs(vol - expected_vol) / expected_vol < 0.01}")
+    
+        # --- Step 2: Cut a smaller cylinder from the top ---
+        # The cut cylinder is centered at the top of the main cylinder.
+        # Main cylinder top is at z = cyl_height/2 = 50.
+        # Cut cylinder height = 25mm, so it spans from z=25 to z=50.
+        # We place the workplane at the top face and cut downward.
+        result = (
+            result
+            .faces(">Z")          # select top face
+            .workplane()          # workplane at top face (z=50)
+            .circle(cut_radius)   # circle of cut radius (6.25mm)
+            .cutBlind(-cut_height) # cut downward 25mm into the cylinder
         )
     
-        result = result.cut(cut_box)
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        cut_vol = math.pi * cut_radius**2 * cut_height
+        expected_vol2 = expected_vol - cut_vol
+        face_count2 = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"\n[Step 2 - After Cut] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - After Cut] Expected BBox: x={cyl_diameter:.2f}, y={cyl_diameter:.2f}, z={cyl_height:.2f}")
+        print(f"[Step 2 - After Cut] Volume: {vol2:.4f}, Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - After Cut] Volume diff: {abs(vol2 - expected_vol2):.4f}")
+        print(f"[Step 2 - After Cut] Face count: {face_count2} (expected 5: outer curved, inner curved, top annulus, bottom flat, inner bottom)")
+        print(f"[Step 2 - After Cut] Cylindrical faces: {cyl_faces} (expected 2: outer + inner hole)")
+        print(f"[Step 2 - After Cut] BBox PASS: {abs(bb2.xlen - cyl_diameter) < 0.01 and abs(bb2.ylen - cyl_diameter) < 0.01 and abs(bb2.zlen - cyl_height) < 0.01}")
+        print(f"[Step 2 - After Cut] Volume PASS: {abs(vol2 - expected_vol2) / expected_vol2 < 0.01}")
     
         # --- Final object verification ---
-        TOL = 0.1
+        TOL = 0.01
+        bb_final = result.val().BoundingBox()
     
+        # Bounding box should still match the original cylinder extents
+        assert abs(bb_final.xlen - cyl_diameter) < TOL, \
+            f"X extent: expected {cyl_diameter}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - cyl_diameter) < TOL, \
+            f"Y extent: expected {cyl_diameter}, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - cyl_height) < TOL, \
+            f"Z extent: expected {cyl_height}, got {bb_final.zlen}"
+    
+        # Volume: original minus the cut-out cylinder
+        vol_final = result.val().Volume()
+        expected_final_vol = math.pi * cyl_radius**2 * cyl_height - math.pi * cut_radius**2 * cut_height
+        assert abs(vol_final - expected_final_vol) / expected_final_vol < 0.01, \
+            f"Volume: expected ~{expected_final_vol:.2f}, got {vol_final:.2f}"
+    
+        # Should have 2 cylindrical faces: outer cylinder wall + inner cut hole wall
+        cyl_face_count = result.faces("%Cylinder").size()
+        assert cyl_face_count == 2, \
+            f"Cylindrical faces: expected 2 (outer + inner), got {cyl_face_count}"
+    
+        # Should have at least 3 planar faces: bottom, top annulus ring, inner cut bottom
+        planar_face_count = result.faces("%Plane").size()
+        assert planar_face_count >= 3, \
+            f"Planar faces: expected >= 3, got {planar_face_count}"
+    
+        # The cut should be at the top — check that the inner bottom of the cut
+        # is at z = cyl_height/2 - cut_height = 50 - 25 = 25
+        # by verifying a point inside the cut hole is NOT inside the solid
+        # (i.e., the cut was actually made)
         solid = result.val()
-        bb = solid.BoundingBox()
+        point_in_cut = (0, 0, cyl_height/2 - cut_height/2)  # center of cut region (z=37.5)
+        assert not solid.isInside(point_in_cut), \
+            f"Point {point_in_cut} should be inside the cut (hollow), but solid reports it as inside"
     
-        # Bounding box: X should still span -20 to +20 (cylinder radius)
-        assert abs(bb.xlen - cyl_diameter) < TOL, \
-            f"X bounding box: expected {cyl_diameter}, got {bb.xlen}"
+        # A point outside the cut but inside the main cylinder should be inside
+        point_in_solid = (0, 0, -(cyl_height/4))  # lower quarter of cylinder (z=-25)
+        assert solid.isInside(point_in_solid), \
+            f"Point {point_in_solid} should be inside the solid, but it's not"
     
-        # Y bounding box: should still be full diameter (40 mm)
-        assert abs(bb.ylen - cyl_diameter) < TOL, \
-            f"Y bounding box: expected {cyl_diameter}, got {bb.ylen}"
-    
-        # Z bounding box: should still be full height (80 mm) since cut is from top
-        assert abs(bb.zlen - cyl_height) < TOL, \
-            f"Z bounding box: expected {cyl_height}, got {bb.zlen}"
-    
-        # Volume check:
-        # Original cylinder volume
-        vol_cylinder = math.pi * cyl_radius**2 * cyl_height
-        # The cut box volume (but only the part inside the cylinder is removed)
-        # The cut box spans x=10..20, y=-20..20, z=20..40
-        # The intersection with the cylinder: x in [10,20], y in [-20,20], z in [20,40]
-        # This is a rectangular strip at the edge of the cylinder.
-        # Compute intersection area in XY: integrate over x from 10 to 20
-        # For each x in [10,20], y ranges from -sqrt(400-x^2) to +sqrt(400-x^2)
-        # but also clipped to [-20, 20] (which is the full range, so no clipping needed)
-        # Area = integral from x=10 to x=20 of 2*sqrt(400 - x^2) dx
-        # = [x*sqrt(400-x^2) + 400*arcsin(x/20)] from 10 to 20
-        # At x=20: 0 + 400*arcsin(1) = 400*(pi/2) = 200*pi
-        # At x=10: 10*sqrt(300) + 400*arcsin(0.5) = 10*sqrt(300) + 400*(pi/6)
-        val_at_20 = 400 * math.asin(1.0)
-        val_at_10 = 10 * math.sqrt(300) + 400 * math.asin(0.5)
-        cut_area_xy = val_at_20 - val_at_10
-        vol_cut = cut_area_xy * cut_z
-        expected_vol = vol_cylinder - vol_cut
-    
-        assert abs(solid.Volume() - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {solid.Volume():.2f}"
-    
-        # The result should have at least one cylindrical face (the main cylinder body)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, \
-            f"Expected at least 1 cylindrical face, got {cyl_faces}"
-    
-        # The result should have at least one planar face (top, bottom, and cut faces)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 3, \
-            f"Expected at least 3 planar faces (bottom, top remainder, cut face), got {planar_faces}"
-    
-        # Center of mass should be slightly below Z=0 (cut removed material from top)
-        com = cq.Shape.centerOfMass(solid)
-        assert com.z < 0, \
-            f"Center of mass Z should be below 0 (cut from top), got {com.z}"
-    
-        print(f"Cylinder volume:  {vol_cylinder:.2f} mm³")
-        print(f"Cut volume:       {vol_cut:.2f} mm³")
-        print(f"Expected volume:  {expected_vol:.2f} mm³")
-        print(f"Actual volume:    {solid.Volume():.2f} mm³")
-        print(f"Bounding box:     X={bb.xlen:.2f}, Y={bb.ylen:.2f}, Z={bb.zlen:.2f}")
-        print(f"Planar faces:     {planar_faces}")
-        print(f"Cylindrical faces:{cyl_faces}")
-        print(f"Center of mass:   ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
-    
+        print("\n[Final Verification] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00001615/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00001615/gpt_generated.stl')

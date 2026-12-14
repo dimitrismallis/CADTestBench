@@ -11,89 +11,93 @@ def create_cad()-> cq.Workplane:
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         side = 20.0       # square side length
+        radius = side / 2  # semi-circle radius = 10mm (fits exactly on top edge)
         depth = 10.0      # extrusion depth
-        r = side / 2      # semicircle radius = 10
     
-        # --- Step 1: Draw the combined profile (square + semicircle on top) ---
-        # Square corners: bottom-left(-10,0), bottom-right(10,0), top-right(10,20), top-left(-10,20)
-        # Semicircle: from top-right(10,20) arcing through (0,30) to top-left(-10,20)
-        # The midpoint of the arc (topmost point) is at (0, 20+r) = (0, 30)
+        # --- Step 1: Build the 2D profile (square + semi-circle on top) ---
+        # Profile drawn in XY plane, centered on X axis:
+        # Square corners: (-10, -10), (10, -10), (10, 10), (-10, 10)
+        # Semi-circle: center at (0, 10), radius=10, arc from (10,10) to (-10,10) going up
     
         result = (
             cq.Workplane("XY")
-            .moveTo(-side/2, 0)           # bottom-left
-            .lineTo(side/2, 0)            # bottom-right
-            .lineTo(side/2, side)         # top-right
-            .threePointArc((0, side + r), (-side/2, side))  # semicircle arc through top
-            .lineTo(-side/2, 0)           # back to bottom-left (close)
+            .moveTo(-side/2, -side/2)          # bottom-left
+            .lineTo( side/2, -side/2)          # bottom edge → bottom-right
+            .lineTo( side/2,  side/2)          # right edge  → top-right
+            .threePointArc((0, side/2 + radius), (-side/2, side/2))  # semi-circle arc over top
+            .lineTo(-side/2, -side/2)          # left edge back to bottom-left
             .close()
             .extrude(depth)
         )
     
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Profile+Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Profile+Extrude] Expected: x={side:.2f}, y={side + radius:.2f}, z={depth:.2f}")
+        vol = result.val().Volume()
+        # Volume = (square area + semi-circle area) * depth
+        sq_area = side * side
+        sc_area = math.pi * radius**2 / 2
+        expected_vol = (sq_area + sc_area) * depth
+        print(f"[Step 1 - Profile+Extrude] Volume: {vol:.4f}, Expected: {expected_vol:.4f}")
+        face_count = result.faces().size()
+        print(f"[Step 1 - Profile+Extrude] Face count: {face_count}")
+        # Expected faces: front, back, bottom, left, right, curved (cylinder) = 6
+        print(f"[Step 1 - Profile+Extrude] {'PASS' if abs(bb.xlen - side) < 0.01 and abs(bb.ylen - (side + radius)) < 0.01 and abs(bb.zlen - depth) < 0.01 else 'MISMATCH: bounding box wrong'}")
+        print(f"[Step 1 - Profile+Extrude] Volume {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Face types ---
+        planar_faces = result.faces("%Plane").size()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 1 - Faces] Planar faces: {planar_faces}, Cylindrical faces: {cyl_faces}")
+        # Expected: 5 planar (front, back, bottom, left, right) + 1 cylindrical (semi-circle sweep)
+        print(f"[Step 1 - Faces] {'PASS' if planar_faces == 5 and cyl_faces == 1 else 'MISMATCH: face types wrong'}")
+    
         # --- Final object verification ---
         TOL = 0.01
-    
         bb = result.val().BoundingBox()
     
-        # X extents: -10 to +10 → xlen = 20
-        assert abs(bb.xlen - side) < TOL, f"X length: expected {side}, got {bb.xlen}"
+        # Bounding box checks
+        assert abs(bb.xlen - side) < TOL, f"X extent: expected {side}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - (side + radius)) < TOL, f"Y extent: expected {side + radius}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - depth) < TOL, f"Z extent: expected {depth}, got {bb.zlen:.4f}"
     
-        # Y extents: 0 to 30 (square 20 + semicircle radius 10) → ylen = 30
-        expected_ylen = side + r
-        assert abs(bb.ylen - expected_ylen) < TOL, f"Y length: expected {expected_ylen}, got {bb.ylen}"
+        # Bounding box position: centered on X, bottom at y=-10, top at y=20
+        assert abs(bb.xmin - (-side/2)) < TOL, f"xmin: expected {-side/2}, got {bb.xmin:.4f}"
+        assert abs(bb.xmax - ( side/2)) < TOL, f"xmax: expected { side/2}, got {bb.xmax:.4f}"
+        assert abs(bb.ymin - (-side/2)) < TOL, f"ymin: expected {-side/2}, got {bb.ymin:.4f}"
+        assert abs(bb.ymax - ( side/2 + radius)) < TOL, f"ymax: expected {side/2 + radius}, got {bb.ymax:.4f}"
     
-        # Z extents: 0 to 10 → zlen = 10
-        assert abs(bb.zlen - depth) < TOL, f"Z length: expected {depth}, got {bb.zlen}"
-    
-        # Volume: (square area + semicircle area) * depth
-        square_area = side * side                        # 400
-        semicircle_area = 0.5 * math.pi * r * r         # 0.5 * pi * 100 ≈ 157.08
-        expected_vol = (square_area + semicircle_area) * depth
+        # Volume check
+        sq_area = side * side
+        sc_area = math.pi * radius**2 / 2
+        expected_vol = (sq_area + sc_area) * depth
         actual_vol = result.val().Volume()
         assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
             f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # The solid should have exactly 1 solid
-        assert result.solids().size() == 1, f"Expected 1 solid, got {result.solids().size()}"
+        # Face type checks
+        assert result.faces("%Plane").size() == 5, \
+            f"Planar faces: expected 5, got {result.faces('%Plane').size()}"
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # Face count:
-        # 1. Bottom flat face (full profile at z=0)
-        # 2. Top flat face (full profile at z=depth)
-        # 3. Left rectangular face (left side of square)
-        # 4. Right rectangular face (right side of square)
-        # 5. Bottom rectangular face (bottom of square)
-        # 6. Curved cylindrical face (semicircle arc extruded)
-        # Total = 6 (the top edge of the square is interior to the profile, not a separate face)
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        # Total face count
+        total_faces = result.faces().size()
+        assert total_faces == 6, f"Total faces: expected 6, got {total_faces}"
     
-        # Should have exactly 1 cylindrical face (the curved semicircle surface)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, f"Cylindrical faces: expected 1, got {cyl_faces}"
+        # The solid should contain a point inside the square region
+        assert result.val().isInside((0, 0, depth/2)), "Center of square region should be inside solid"
+        # The solid should contain a point inside the semi-circle region
+        assert result.val().isInside((0, side/2 + radius/2, depth/2)), "Center of semi-circle region should be inside solid"
+        # The solid should NOT contain a point outside (above the semi-circle)
+        assert not result.val().isInside((0, side/2 + radius + 1, depth/2)), "Point above semi-circle should be outside solid"
     
-        # Check the top of the semicircle is at y = side + r = 30
-        assert abs(bb.ymax - (side + r)) < TOL, f"Y max: expected {side + r}, got {bb.ymax}"
-    
-        # Check the bottom is at y = 0
-        assert abs(bb.ymin - 0) < TOL, f"Y min: expected 0, got {bb.ymin}"
-    
-        # Check center of mass is on the XZ symmetry plane (x=0)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
-    
-        # Center of mass Z should be at depth/2 = 5
-        assert abs(com.z - depth/2) < TOL, f"Center of mass Z: expected {depth/2}, got {com.z}"
-    
-        print(f"All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"  Volume: {actual_vol:.2f} (expected {expected_vol:.2f})")
-        print(f"  Faces: {face_count}, Cylindrical faces: {cyl_faces}")
-        print(f"  Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00984488/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00984488/gpt_generated.stl')

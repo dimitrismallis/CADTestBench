@@ -11,73 +11,108 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_w = 0.1875      # width (X)
-        outer_l = 0.1875      # length (Y)
-        height  = 0.75        # extrusion height (Z before rotation)
-        pad     = 0.014063    # wall padding on each side
+        outer_w = 0.1875
+        outer_h = 0.1875
+        extrusion = 0.75
+        padding = 0.014063
+        inner_w = outer_w - 2 * padding
+        inner_h = outer_h - 2 * padding
     
-        inner_w = outer_w - 2 * pad   # 0.1875 - 0.028126 = 0.159374
-        inner_l = outer_l - 2 * pad   # same
+        print(f"[Params] outer: {outer_w} x {outer_h}, extrusion: {extrusion}")
+        print(f"[Params] padding: {padding}, inner: {inner_w:.6f} x {inner_h:.6f}")
     
-        # --- Step 1: Create outer rectangular solid ---
-        outer = cq.Workplane("XY").box(outer_w, outer_l, height)
+        # --- Step 1: Create outer rectangle profile and extrude ---
+        outer = cq.Workplane("XY").rect(outer_w, outer_h)
     
-        # --- Step 2: Create inner rectangular solid (the hollow core) ---
-        inner = cq.Workplane("XY").box(inner_w, inner_l, height)
+        # --- Debug: Step 1 ---
+        print(f"[Step 1 - Outer rect] Stack size: {outer.size()} (expected: 1 wire)")
     
-        # --- Step 3: Subtract inner from outer to form hollow pipe ---
-        pipe = outer.cut(inner)
+        # --- Step 2: Create inner rectangle profile (for subtraction) ---
+        inner = cq.Workplane("XY").rect(inner_w, inner_h)
     
-        # --- Step 4: Rotate 90 degrees around the X-axis ---
-        # rotateAboutCenter rotates about the bounding box center
-        result = pipe.rotateAboutCenter((1, 0, 0), 90)
+        # --- Debug: Step 2 ---
+        print(f"[Step 2 - Inner rect] inner_w={inner_w:.6f}, inner_h={inner_h:.6f}")
+        print(f"[Step 2 - Inner rect] Stack size: {inner.size()} (expected: 1 wire)")
+    
+        # --- Step 3: Create hollow pipe by extruding outer and cutting inner ---
+        # Build the hollow cross-section using Sketch API for clean subtraction
+        pipe = (
+            cq.Workplane("XY")
+            .rect(outer_w, outer_h)
+            .extrude(extrusion)
+            .faces(">Z").workplane()
+            .rect(inner_w, inner_h)
+            .cutThruAll()
+        )
+    
+        # --- Debug: Step 3 ---
+        bb = pipe.val().BoundingBox()
+        vol = pipe.val().Volume()
+        outer_vol = outer_w * outer_h * extrusion
+        inner_vol = inner_w * inner_h * extrusion
+        expected_vol = outer_vol - inner_vol
+        print(f"[Step 3 - Pipe] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 3 - Pipe] Expected BB: x={outer_w}, y={outer_h}, z={extrusion}")
+        print(f"[Step 3 - Pipe] Volume: {vol:.6f}")
+        print(f"[Step 3 - Pipe] Expected volume: {expected_vol:.6f}")
+        print(f"[Step 3 - Pipe] Volume PASS: {abs(vol - expected_vol) < 0.0001}")
+        face_count = pipe.faces().size()
+        cyl_faces = pipe.faces("%Cylinder").size()
+        print(f"[Step 3 - Pipe] Face count: {face_count} (expected: 8 for hollow rect pipe)")
+        print(f"[Step 3 - Pipe] Cylindrical faces: {cyl_faces} (expected: 0)")
+        print(f"[Step 3 - Pipe] BB x PASS: {abs(bb.xlen - outer_w) < 0.0001}")
+        print(f"[Step 3 - Pipe] BB y PASS: {abs(bb.ylen - outer_h) < 0.0001}")
+        print(f"[Step 3 - Pipe] BB z PASS: {abs(bb.zlen - extrusion) < 0.0001}")
+    
+        # --- Step 4: Rotate 90 degrees around X-axis ---
+        # Rotation 90° around X: (x,y,z) -> (x, -z, y)
+        # So the extrusion (Z) becomes Y, and Y becomes -Z... 
+        # After rotation: xlen stays, ylen becomes extrusion, zlen becomes outer_h
+        result = pipe.rotate((0, 0, 0), (1, 0, 0), 90)
+    
+        # --- Debug: Step 4 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        print(f"[Step 4 - Rotated] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 4 - Rotated] Expected BB: x={outer_w}, y={extrusion}, z={outer_h}")
+        print(f"[Step 4 - Rotated] Volume: {vol2:.6f} (should be same as before: {vol:.6f})")
+        print(f"[Step 4 - Rotated] Volume preserved PASS: {abs(vol2 - vol) < 0.0001}")
+        print(f"[Step 4 - Rotated] BB x PASS: {abs(bb2.xlen - outer_w) < 0.0001}")
+        print(f"[Step 4 - Rotated] BB y PASS: {abs(bb2.ylen - extrusion) < 0.0001}")
+        print(f"[Step 4 - Rotated] BB z PASS: {abs(bb2.zlen - outer_h) < 0.0001}")
     
         # --- Final object verification ---
-        TOL = 1e-4
+        TOL = 0.001
+        bb_f = result.val().BoundingBox()
+        vol_f = result.val().Volume()
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        # Bounding box checks after rotation
+        assert abs(bb_f.xlen - outer_w) < TOL, f"X extent: expected {outer_w}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - extrusion) < TOL, f"Y extent (extrusion): expected {extrusion}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - outer_h) < TOL, f"Z extent: expected {outer_h}, got {bb_f.zlen}"
     
-        # After 90° rotation about X-axis:
-        # Original: X=0.1875, Y=0.1875, Z=0.75
-        # After rotation about X: X stays, Y becomes Z, Z becomes -Y
-        # So new bounding box: xlen=0.1875, ylen=0.75, zlen=0.1875
-        assert abs(bb.xlen - outer_w) < TOL, f"X length: expected {outer_w}, got {bb.xlen}"
-        assert abs(bb.ylen - height)  < TOL, f"Y length: expected {height}, got {bb.ylen}"
-        assert abs(bb.zlen - outer_l) < TOL, f"Z length: expected {outer_l}, got {bb.zlen}"
+        # Volume check
+        expected_vol_f = (outer_w * outer_h - inner_w * inner_h) * extrusion
+        assert abs(vol_f - expected_vol_f) < 0.0001, (
+            f"Volume: expected {expected_vol_f:.6f}, got {vol_f:.6f}"
+        )
     
-        # Volume check: outer box - inner box
-        vol_outer = outer_w * outer_l * height
-        vol_inner = inner_w * inner_l * height
-        expected_vol = vol_outer - vol_inner
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Face count: hollow rectangular pipe has 8 faces (4 outer walls + 4 inner walls + 2 annular end caps)
+        # Actually: 2 end caps (annular) + 4 outer side faces + 4 inner side faces = 10 faces
+        face_count_f = result.faces().size()
+        print(f"[Final] Face count: {face_count_f}")
+        assert face_count_f == 10, f"Face count: expected 10, got {face_count_f}"
     
-        # The pipe should be hollow: check that the center of the pipe is NOT inside the solid
-        # Center of bounding box
-        cx = (bb.xmin + bb.xmax) / 2
-        cy = (bb.ymin + bb.ymax) / 2
-        cz = (bb.zmin + bb.zmax) / 2
-        center_point = (cx, cy, cz)
-        assert not solid.isInside(center_point), \
-            f"Center point {center_point} should be inside the hollow, not the solid material"
+        # No cylindrical faces
+        cyl_f = result.faces("%Cylinder").size()
+        assert cyl_f == 0, f"Cylindrical faces: expected 0, got {cyl_f}"
     
-        # Check that a point in the wall IS inside the solid
-        # Wall point: near the outer edge in X, at center Y and Z
-        wall_point_x = bb.xmin + pad / 2  # deep inside the wall
-        wall_point = (wall_point_x, cy, cz)
-        assert solid.isInside(wall_point), \
-            f"Wall point {wall_point} should be inside the solid material"
+        # Volume is positive
+        assert vol_f > 0, f"Volume should be positive, got {vol_f}"
     
-        # Face count: a rectangular hollow pipe has 8 planar faces (4 outer + 4 inner) + 2 top + 2 bottom ring faces
-        # Actually: outer 4 sides + inner 4 sides + 2 annular end faces = 10 faces
-        face_count = result.faces().size()
-        assert face_count == 10, f"Face count: expected 10, got {face_count}"
-    
-        # Confirm it's a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, f"Solid count: expected 1, got {solid_count}"
+        print(f"[Final] All assertions PASSED")
+        print(f"[Final] Pipe: outer={outer_w}x{outer_h}, inner={inner_w:.6f}x{inner_h:.6f}, length={extrusion}")
+        print(f"[Final] Rotated 90° around X-axis")
     
         return result
     
@@ -85,4 +120,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00670256/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00670256/gpt_generated.stl')

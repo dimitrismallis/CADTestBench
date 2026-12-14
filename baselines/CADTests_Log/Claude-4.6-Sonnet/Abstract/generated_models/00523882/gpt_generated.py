@@ -4,119 +4,147 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
-    import numpy as np
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        # First right trapezoid profile (in XY plane)
-        b1 = 30.0   # bottom length
-        t1 = 20.0   # top length
-        h1 = 25.0   # height of trapezoid
-        e1 = 20.0   # extrude depth (along Z)
+        # -----------------------------------------------------------------------
+        # Step 1: First right trapezoid profile and extrusion
+        # Right trapezoid: right angles at bottom-left and top-left
+        # Vertices: (0,0), (10,0), (10,8), (0,5)
+        # Extrude 10mm in Z
+        # -----------------------------------------------------------------------
+        trap1_pts = [(0, 0), (10, 0), (10, 8), (0, 5)]
     
-        # Second right trapezoid profile (slightly larger, much less extruded)
-        b2 = 35.0   # bottom length (slightly larger)
-        t2 = 25.0   # top length (slightly larger)
-        h2 = 28.0   # height (slightly larger)
-        e2 = 5.0    # extrude depth (substantially less than e1)
-    
-        # --- Step 1: Build first right trapezoid and extrude ---
-        # Right trapezoid vertices: right angles at (0,0) and (0,h1)
-        # Bottom: from (0,0) to (b1,0)
-        # Right side (slanted): from (b1,0) to (t1,h1)
-        # Top: from (t1,h1) to (0,h1)
-        # Left side (vertical): from (0,h1) to (0,0)
         trap1 = (
             cq.Workplane("XY")
-            .moveTo(0, 0)
-            .lineTo(b1, 0)
-            .lineTo(t1, h1)
-            .lineTo(0, h1)
+            .moveTo(trap1_pts[0][0], trap1_pts[0][1])
+            .lineTo(trap1_pts[1][0], trap1_pts[1][1])
+            .lineTo(trap1_pts[2][0], trap1_pts[2][1])
+            .lineTo(trap1_pts[3][0], trap1_pts[3][1])
             .close()
-            .extrude(e1)
+            .extrude(10)
         )
     
-        # --- Step 2: Build second right trapezoid and attach to back face of first ---
-        # The second trapezoid is placed at Z=e1, extending further in +Z by e2.
+        # --- Debug: Step 1 ---
+        bb1 = trap1.val().BoundingBox()
+        vol1 = trap1.val().Volume()
+        expected_area1 = 0.5 * (5 + 8) * 10  # trapezoid area = 0.5*(a+b)*h
+        expected_vol1 = expected_area1 * 10
+        print(f"[Step 1 - Trap1] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - Trap1] Expected bbox: x=10, y=8, z=10")
+        print(f"[Step 1 - Trap1] Volume: {vol1:.2f}, Expected: {expected_vol1:.2f}")
+        print(f"[Step 1 - Trap1] Faces: {trap1.faces().size()}")
+        print(f"[Step 1 - Trap1] {'PASS' if abs(bb1.xlen - 10) < 0.1 and abs(bb1.ylen - 8) < 0.1 and abs(bb1.zlen - 10) < 0.1 else 'MISMATCH: bbox wrong'}")
+        print(f"[Step 1 - Trap1] Volume {'PASS' if abs(vol1 - expected_vol1) < 1.0 else 'MISMATCH'}")
+    
+        # -----------------------------------------------------------------------
+        # Step 2: Second right trapezoid — slightly larger, substantially less extruded
+        # Slightly larger: vertices (0,0), (12,0), (12,10), (0,6)
+        # Extrude 3mm (substantially less than 10mm)
+        # Attach to the right side of trap1: the right face is at x=10
+        # The second trapezoid will be placed so its left edge starts at x=10
+        # We build it in the XY plane then translate it to x=10
+        # -----------------------------------------------------------------------
+        trap2_pts = [(0, 0), (12, 0), (12, 10), (0, 6)]
+        extrude2 = 3  # substantially less than 10
+    
         trap2 = (
-            cq.Workplane("XY", origin=(0, 0, e1))
-            .moveTo(0, 0)
-            .lineTo(b2, 0)
-            .lineTo(t2, h2)
-            .lineTo(0, h2)
+            cq.Workplane("XY")
+            .moveTo(trap2_pts[0][0], trap2_pts[0][1])
+            .lineTo(trap2_pts[1][0], trap2_pts[1][1])
+            .lineTo(trap2_pts[2][0], trap2_pts[2][1])
+            .lineTo(trap2_pts[3][0], trap2_pts[3][1])
             .close()
-            .extrude(e2)
+            .extrude(extrude2)
         )
     
-        # --- Step 3: Union the two shapes ---
-        result = trap1.union(trap2)
+        # --- Debug: Step 2 (before translation) ---
+        bb2 = trap2.val().BoundingBox()
+        vol2 = trap2.val().Volume()
+        expected_area2 = 0.5 * (6 + 10) * 12
+        expected_vol2 = expected_area2 * extrude2
+        print(f"[Step 2 - Trap2 raw] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Trap2 raw] Expected bbox: x=12, y=10, z=3")
+        print(f"[Step 2 - Trap2 raw] Volume: {vol2:.2f}, Expected: {expected_vol2:.2f}")
+        print(f"[Step 2 - Trap2 raw] Faces: {trap2.faces().size()}")
+        print(f"[Step 2 - Trap2 raw] {'PASS' if abs(bb2.xlen - 12) < 0.1 and abs(bb2.ylen - 10) < 0.1 and abs(bb2.zlen - 3) < 0.1 else 'MISMATCH: bbox wrong'}")
     
-        # --- Final object verification ---
+        # -----------------------------------------------------------------------
+        # Step 3: Translate trap2 so its left edge aligns with the right face of trap1
+        # trap1 right face is at x=10, so translate trap2 by x=10
+        # Also center trap2 vertically relative to trap1 in Z:
+        # trap1 z: 0 to 10, trap2 z: 0 to 3 → center trap2 at z=3.5 → translate z=3.5
+        # -----------------------------------------------------------------------
+        z_offset = (10 - extrude2) / 2.0  # center trap2 in Z relative to trap1
+        trap2_translated = trap2.translate((10, 0, z_offset))
+    
+        # --- Debug: Step 3 ---
+        bb2t = trap2_translated.val().BoundingBox()
+        print(f"[Step 3 - Trap2 translated] BoundingBox: xmin={bb2t.xmin:.2f}, xmax={bb2t.xmax:.2f}")
+        print(f"[Step 3 - Trap2 translated] ymin={bb2t.ymin:.2f}, ymax={bb2t.ymax:.2f}")
+        print(f"[Step 3 - Trap2 translated] zmin={bb2t.zmin:.2f}, zmax={bb2t.zmax:.2f}")
+        print(f"[Step 3 - Trap2 translated] Expected: x=10..22, y=0..10, z={z_offset:.2f}..{z_offset+extrude2:.2f}")
+        print(f"[Step 3 - Trap2 translated] {'PASS' if abs(bb2t.xmin - 10) < 0.1 and abs(bb2t.xmax - 22) < 0.1 else 'MISMATCH: x range wrong'}")
+    
+        # -----------------------------------------------------------------------
+        # Step 4: Union the two shapes
+        # -----------------------------------------------------------------------
+        result = trap1.union(trap2_translated)
+    
+        # --- Debug: Step 4 ---
+        bb_final = result.val().BoundingBox()
+        vol_final = result.val().Volume()
+        print(f"[Step 4 - Union] BoundingBox: x={bb_final.xlen:.2f}, y={bb_final.ylen:.2f}, z={bb_final.zlen:.2f}")
+        print(f"[Step 4 - Union] xmin={bb_final.xmin:.2f}, xmax={bb_final.xmax:.2f}")
+        print(f"[Step 4 - Union] ymin={bb_final.ymin:.2f}, ymax={bb_final.ymax:.2f}")
+        print(f"[Step 4 - Union] zmin={bb_final.zmin:.2f}, zmax={bb_final.zmax:.2f}")
+        print(f"[Step 4 - Union] Volume: {vol_final:.2f}")
+        print(f"[Step 4 - Union] Faces: {result.faces().size()}")
+        # Combined volume should be <= vol1 + vol2 (union may share some volume at interface)
+        print(f"[Step 4 - Union] Vol1+Vol2={vol1+vol2:.2f}, Union vol={vol_final:.2f}")
+        print(f"[Step 4 - Union] {'PASS' if vol_final <= vol1 + vol2 + 1.0 else 'MISMATCH: volume too large'}")
+        print(f"[Step 4 - Union] X span {'PASS' if abs(bb_final.xmax - 22) < 0.1 else 'MISMATCH'}")
+    
+        # -----------------------------------------------------------------------
+        # Final object verification
+        # -----------------------------------------------------------------------
         TOL = 0.1
     
+        # Overall bounding box
         bb = result.val().BoundingBox()
+        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
+        assert abs(bb.xmax - 22) < TOL, f"xmax: expected 22, got {bb.xmax}"
+        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
+        # ymax should be max of trap1 (y=8) and trap2 (y=10) → 10
+        assert abs(bb.ymax - 10) < TOL, f"ymax: expected 10, got {bb.ymax}"
+        # zmin should be 0
+        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
+        # zmax should be 10 (from trap1)
+        assert abs(bb.zmax - 10) < TOL, f"zmax: expected 10, got {bb.zmax}"
     
-        # X extent: max of b1 and b2 at bottom = b2 = 35 (since b2 > b1)
-        assert bb.xmin < TOL, f"X min should be ~0, got {bb.xmin}"
-        assert abs(bb.xmax - b2) < TOL, f"X max should be ~{b2}, got {bb.xmax}"
+        # Volume: union of two non-overlapping shapes = sum of volumes
+        # They share only a line/edge at x=10, so volume = vol1 + vol2
+        expected_vol_union = vol1 + vol2
+        assert abs(result.val().Volume() - expected_vol_union) < 2.0, \
+            f"Volume: expected ~{expected_vol_union:.2f}, got {result.val().Volume():.2f}"
     
-        # Y extent: max of h1 and h2 = h2 = 28
-        assert bb.ymin < TOL, f"Y min should be ~0, got {bb.ymin}"
-        assert abs(bb.ymax - h2) < TOL, f"Y max should be ~{h2}, got {bb.ymax}"
+        # Trap1 extrusion is 10mm, trap2 is 3mm — substantially less
+        assert extrude2 < 10 * 0.5, f"Trap2 extrusion {extrude2} should be substantially less than trap1 (10)"
     
-        # Z extent: e1 + e2 = 25
-        assert bb.zmin < TOL, f"Z min should be ~0, got {bb.zmin}"
-        assert abs(bb.zmax - (e1 + e2)) < TOL, f"Z max should be ~{e1+e2}, got {bb.zmax}"
+        # Trap2 is slightly larger: check area ratio
+        area1 = 0.5 * (5 + 8) * 10
+        area2 = 0.5 * (6 + 10) * 12
+        assert area2 > area1, f"Trap2 area {area2} should be larger than trap1 area {area1}"
+        assert area2 < area1 * 2.5, f"Trap2 area {area2} should be only slightly larger than trap1 area {area1}"
     
-        # Volume check:
-        # Trap1 area = 0.5*(b1+t1)*h1 = 0.5*(30+20)*25 = 625; vol1 = 625*20 = 12500
-        # Trap2 area = 0.5*(b2+t2)*h2 = 0.5*(35+25)*28 = 840; vol2 = 840*5 = 4200
-        # They share no volume (attached face-to-face), total = 16700
-        area1 = 0.5 * (b1 + t1) * h1
-        vol1 = area1 * e1
-        area2 = 0.5 * (b2 + t2) * h2
-        vol2 = area2 * e2
-        expected_vol = vol1 + vol2
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.1f}, got {actual_vol:.1f}"
+        # The result should have at least 2 solids worth of faces (complex union)
+        assert result.faces().size() >= 6, f"Expected at least 6 faces, got {result.faces().size()}"
     
-        # Check that the result is a single solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid after union, got {result.solids().size()}"
+        # Check that trap2 is attached to the right side of trap1 (x=10 is shared boundary)
+        assert bb.xmax > 10 + TOL, f"Result should extend beyond x=10 (trap2 attached to right)"
     
-        # Check extrude depths: second shape is substantially less extruded (e2=5 vs e1=20)
-        assert e2 < e1 / 2, f"Second extrude {e2} should be substantially less than first {e1}"
-    
-        # Check second shape is slightly larger: b2 > b1 and h2 > h1
-        assert b2 > b1, f"Second trapezoid bottom {b2} should be larger than first {b1}"
-        assert h2 > h1, f"Second trapezoid height {h2} should be larger than first {h1}"
-    
-        # Check planar faces exist (trapezoid has planar faces)
-        planar_count = result.faces("%Plane").size()
-        assert planar_count >= 6, f"Expected at least 6 planar faces, got {planar_count}"
-    
-        # Verify the center of mass Z is between 0 and total Z extent,
-        # and closer to the first shape's centroid (Z=e1/2=10) than to the
-        # second shape's centroid (Z=e1+e2/2=22.5), meaning COM Z < midpoint of the two centroids
-        centroid1_z = e1 / 2.0          # = 10.0
-        centroid2_z = e1 + e2 / 2.0     # = 22.5
-        midpoint_centroids_z = (vol1 * centroid1_z + vol2 * centroid2_z) / (vol1 + vol2)
-        com = cq.Shape.centerOfMass(result.val())
-        assert 0 < com.z < (e1 + e2), \
-            f"COM Z {com.z:.2f} should be within total Z range [0, {e1+e2}]"
-        # The first shape has much larger volume, so COM Z should be closer to centroid1_z
-        assert abs(com.z - centroid1_z) < abs(com.z - centroid2_z), \
-            f"COM Z {com.z:.2f} should be closer to first shape centroid ({centroid1_z}) than second ({centroid2_z})"
-    
-        print(f"Bounding box: X={bb.xlen:.2f}, Y={bb.ylen:.2f}, Z={bb.zlen:.2f}")
-        print(f"Volume: expected={expected_vol:.1f}, actual={actual_vol:.1f}")
-        print(f"Planar faces: {planar_count}")
-        print(f"Center of mass: ({com.x:.2f}, {com.y:.2f}, {com.z:.2f})")
-        print(f"Centroid Z check: COM={com.z:.2f}, shape1_centroid={centroid1_z}, shape2_centroid={centroid2_z}")
+        print("[Final] All assertions passed!")
     
         return result
     
@@ -124,4 +152,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00523882/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00523882/gpt_generated.stl')

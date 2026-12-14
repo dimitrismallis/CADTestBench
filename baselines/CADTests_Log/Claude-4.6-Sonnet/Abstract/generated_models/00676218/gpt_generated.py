@@ -4,133 +4,142 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        large_side = 20.0   # side length of the base square
-        small_side = 16.0   # side length of the top square
-        extrude_h  = 2.0    # extrusion height for each layer
+        base_size   = 20.0   # base square side length
+        top_size    = 16.0   # top square side length (slightly smaller)
+        extrude_h   = 5.0    # extrusion height for each layer
     
-        # --- Step 1: Base square layer ---
-        # Create a 20x20 square sketch on XY plane and extrude 2mm upward
-        result = (
+        # --- Step 1: Base square — sketch 20x20, extrude 5mm ---
+        base = (
             cq.Workplane("XY")
-            .rect(large_side, large_side)
+            .rect(base_size, base_size)
             .extrude(extrude_h)
         )
     
-        # --- Step 2: Top square layer ---
-        # On the top face of the base, create a 16x16 square centered at the same
-        # XY position and extrude another 2mm upward
+        # --- Debug: Step 1 ---
+        bb1 = base.val().BoundingBox()
+        vol1 = base.val().Volume()
+        expected_vol1 = base_size * base_size * extrude_h
+        print(f"[Step 1 - Base square] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - Base square] Expected:    x={base_size:.2f}, y={base_size:.2f}, z={extrude_h:.2f}")
+        print(f"[Step 1 - Base square] Volume: {vol1:.2f} (expected: {expected_vol1:.2f})")
+        print(f"[Step 1 - Base square] Faces: {base.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 1 - Base square] {'PASS' if abs(bb1.xlen - base_size) < 0.01 and abs(bb1.ylen - base_size) < 0.01 and abs(bb1.zlen - extrude_h) < 0.01 else 'MISMATCH: base dimensions wrong'}")
+    
+        # --- Step 2: Top square — sketch 16x16 on top face, extrude 5mm ---
+        # Select the top face of the base, set workplane there, draw smaller square, extrude up
         result = (
-            result
+            base
             .faces(">Z")
             .workplane()
-            .rect(small_side, small_side)
+            .rect(top_size, top_size)
             .extrude(extrude_h)
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        expected_vol2 = (base_size * base_size * extrude_h) + (top_size * top_size * extrude_h)
+        face_count = result.faces().size()
+        print(f"[Step 2 - Top square] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Top square] Expected:    x={base_size:.2f}, y={base_size:.2f}, z={extrude_h*2:.2f}")
+        print(f"[Step 2 - Top square] Volume: {vol2:.2f} (expected: {expected_vol2:.2f})")
+        print(f"[Step 2 - Top square] Faces: {face_count}")
+        # The combined fused shape has:
+        # - 1 bottom face (base bottom, 20x20)
+        # - 4 side faces of base (lower 5mm)
+        # - 1 step face (coplanar ledge at z=5, annular region — merged into one face with inner boundary)
+        # - 4 side faces of top square (upper 5mm)
+        # - 1 top face (top square top, 16x16)
+        # Total = 1 + 4 + 1 + 4 + 1 = 11 faces
+        print(f"[Step 2 - Top square] Expected faces: 11")
+        print(f"[Step 2 - Top square] Dim {'PASS' if abs(bb2.xlen - base_size) < 0.01 and abs(bb2.ylen - base_size) < 0.01 and abs(bb2.zlen - extrude_h*2) < 0.01 else 'MISMATCH: combined dimensions wrong'}")
+        print(f"[Step 2 - Top square] Volume {'PASS' if abs(vol2 - expected_vol2) < 0.1 else 'MISMATCH: volume wrong'}")
+        print(f"[Step 2 - Top square] Faces {'PASS' if face_count == 11 else f'MISMATCH: expected 11, got {face_count}'}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
-        # Bounding box checks
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - large_side) < TOL, \
-            f"X extent: expected {large_side}, got {bb.xlen}"
-        assert abs(bb.ylen - large_side) < TOL, \
-            f"Y extent: expected {large_side}, got {bb.ylen}"
-        assert abs(bb.zlen - 2 * extrude_h) < TOL, \
-            f"Z extent: expected {2 * extrude_h}, got {bb.zlen}"
     
-        # Bounding box position (centered in XY, base at Z=0)
-        assert abs(bb.xmin - (-large_side / 2)) < TOL, \
-            f"xmin: expected {-large_side/2}, got {bb.xmin}"
-        assert abs(bb.ymin - (-large_side / 2)) < TOL, \
-            f"ymin: expected {-large_side/2}, got {bb.ymin}"
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"zmin: expected 0.0, got {bb.zmin}"
-        assert abs(bb.zmax - 2 * extrude_h) < TOL, \
-            f"zmax: expected {2 * extrude_h}, got {bb.zmax}"
+        # Overall bounding box
+        assert abs(bb.xlen - base_size) < TOL, \
+            f"Overall X: expected {base_size}, got {bb.xlen}"
+        assert abs(bb.ylen - base_size) < TOL, \
+            f"Overall Y: expected {base_size}, got {bb.ylen}"
+        assert abs(bb.zlen - extrude_h * 2) < TOL, \
+            f"Overall Z: expected {extrude_h*2}, got {bb.zlen}"
     
-        # Volume check: base layer + top layer
-        vol_base = large_side * large_side * extrude_h   # 20*20*2 = 800
-        vol_top  = small_side * small_side * extrude_h   # 16*16*2 = 512
-        expected_vol = vol_base + vol_top                 # 1312
+        # Volume: base layer + top layer
+        expected_total_vol = (base_size ** 2 * extrude_h) + (top_size ** 2 * extrude_h)
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) < TOL, \
-            f"Volume: expected {expected_vol}, got {actual_vol}"
+        assert abs(actual_vol - expected_total_vol) / expected_total_vol < 0.01, \
+            f"Volume: expected {expected_total_vol:.2f}, got {actual_vol:.2f}"
     
-        # Face count check:
-        # Bottom face: 1 (large square bottom, Z=0)
-        # Top face: 1 (small square top, Z=4)
-        # Ledge face: 1 (annular step at Z=2, one planar face with inner boundary)
-        # Outer sides of base: 4 (large square sides, Z=0 to Z=2)
-        # Sides of top: 4 (small square sides, Z=2 to Z=4)
-        # Total planar faces: 1 + 1 + 1 + 4 + 4 = 11
-        n_faces = result.faces("%Plane").size()
-        assert n_faces == 11, \
-            f"Planar face count: expected 11, got {n_faces}"
+        # Face count: 11 faces for a stepped square prism (coplanar step faces merged)
+        assert face_count == 11, \
+            f"Face count: expected 11, got {face_count}"
     
-        # Horizontal faces (normals parallel to Z axis): bottom + top + ledge = 3
-        # Selector |Z finds faces whose normal is parallel to Z (i.e., horizontal faces)
-        horiz_faces = result.faces("|Z").size()
-        assert horiz_faces == 3, \
-            f"Horizontal face count (|Z): expected 3, got {horiz_faces}"
+        # Z extents: bottom at z=0, top at z=10
+        assert abs(bb.zmin - 0.0) < TOL, \
+            f"Z min: expected 0.0, got {bb.zmin}"
+        assert abs(bb.zmax - extrude_h * 2) < TOL, \
+            f"Z max: expected {extrude_h*2}, got {bb.zmax}"
     
-        # Vertical side faces (normals perpendicular to Z): 4 base sides + 4 top sides = 8
-        # Selector #Z finds faces whose normal is perpendicular to Z (i.e., vertical faces)
-        vert_faces = result.faces("#Z").size()
-        assert vert_faces == 8, \
-            f"Vertical face count (#Z): expected 8, got {vert_faces}"
+        # Centered at XY origin
+        assert abs(bb.xmin - (-base_size / 2)) < TOL, \
+            f"X min: expected {-base_size/2}, got {bb.xmin}"
+        assert abs(bb.xmax - (base_size / 2)) < TOL, \
+            f"X max: expected {base_size/2}, got {bb.xmax}"
+        assert abs(bb.ymin - (-base_size / 2)) < TOL, \
+            f"Y min: expected {-base_size/2}, got {bb.ymin}"
+        assert abs(bb.ymax - (base_size / 2)) < TOL, \
+            f"Y max: expected {base_size/2}, got {bb.ymax}"
     
-        # Top face should be at Z = 2*extrude_h
-        top_face_z = result.faces(">Z").val().Center().z
-        assert abs(top_face_z - 2 * extrude_h) < TOL, \
-            f"Top face Z center: expected {2 * extrude_h}, got {top_face_z}"
+        # Top face is the smaller square (16x16)
+        top_face_area = result.faces(">Z").val().Area()
+        expected_top_area = top_size * top_size
+        assert abs(top_face_area - expected_top_area) / expected_top_area < 0.01, \
+            f"Top face area: expected {expected_top_area:.2f}, got {top_face_area:.2f}"
     
-        # Bottom face should be at Z = 0
-        bot_face_z = result.faces("<Z").val().Center().z
-        assert abs(bot_face_z - 0.0) < TOL, \
-            f"Bottom face Z center: expected 0.0, got {bot_face_z}"
+        # Bottom face is the larger square (20x20)
+        bot_face_area = result.faces("<Z").val().Area()
+        expected_bot_area = base_size * base_size
+        assert abs(bot_face_area - expected_bot_area) / expected_bot_area < 0.01, \
+            f"Bottom face area: expected {expected_bot_area:.2f}, got {bot_face_area:.2f}"
     
-        # Center of mass should be at (0, 0) in XY (symmetric)
+        # Top face is smaller than bottom face
+        assert top_face_area < bot_face_area, \
+            f"Top face ({top_face_area:.2f}) should be smaller than bottom face ({bot_face_area:.2f})"
+    
+        # Center of mass should be at x=0, y=0 (symmetric in XY)
         com = cq.Shape.centerOfMass(result.val())
         assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
         assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y}"
     
-        # The top square is smaller — verify top face area
-        top_face_area = result.faces(">Z").val().Area()
-        expected_top_area = small_side * small_side   # 16*16 = 256
-        assert abs(top_face_area - expected_top_area) < TOL, \
-            f"Top face area: expected {expected_top_area}, got {top_face_area}"
+        # The step face at z=5 should exist (one planar face at mid-height)
+        # Check that a point on the ledge is on the surface (inside the solid boundary)
+        # Ledge is at z=5, between x=8 and x=10 (top_size/2=8, base_size/2=10)
+        ledge_point = cq.Vector(9.0, 0.0, 5.0)  # on the ledge surface
+        # Verify the solid contains a point just below the ledge
+        interior_point = (9.0, 0.0, 4.9)
+        assert result.val().isInside(interior_point), \
+            f"Point {interior_point} should be inside the solid (base layer ledge area)"
     
-        # The bottom face area should match the large square
-        bot_face_area = result.faces("<Z").val().Area()
-        expected_bot_area = large_side * large_side   # 20*20 = 400
-        assert abs(bot_face_area - expected_bot_area) < TOL, \
-            f"Bottom face area: expected {expected_bot_area}, got {bot_face_area}"
+        # Verify a point above the ledge but outside the top square is NOT inside
+        outside_top = (9.0, 0.0, 5.1)
+        assert not result.val().isInside(outside_top), \
+            f"Point {outside_top} should be outside the solid (above ledge, outside top square)"
     
-        # Verify the ledge face at mid-height Z=2
-        # The ledge face area = large_square_area - small_square_area
-        # = 20*20 - 16*16 = 400 - 256 = 144
-        # The ledge is the only horizontal face at Z=2 (not top, not bottom)
-        # We can check by finding the face at Z=extrude_h
-        ledge_area_expected = large_side**2 - small_side**2  # 400 - 256 = 144
-        # Get all horizontal faces and find the one at Z=extrude_h (the ledge)
-        horiz_face_list = result.faces("|Z").vals()
-        ledge_faces = [f for f in horiz_face_list
-                       if abs(f.Center().z - extrude_h) < TOL]
-        assert len(ledge_faces) == 1, \
-            f"Ledge face count at Z={extrude_h}: expected 1, got {len(ledge_faces)}"
-        assert abs(ledge_faces[0].Area() - ledge_area_expected) < TOL, \
-            f"Ledge face area: expected {ledge_area_expected}, got {ledge_faces[0].Area()}"
-    
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00676218/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00676218/gpt_generated.stl')

@@ -4,113 +4,128 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        square_side = 20.0        # base square side length (X and Z dimensions)
-        base_extrude = 5.0        # small extrusion of base along Y
-        pillar_width_x = 20.0     # pillar X dimension (same as square side)
-        pillar_width_z = 10.0     # pillar Z dimension (~half of square side)
-        pillar_extrude = 100.0    # large extrusion for pillar along Y
+        square_size = 20.0       # base square side length
+        base_extrude = 5.0       # small extrusion for base along Y
+        pillar_length = 20.0     # same length as square (X direction)
+        pillar_width = 10.0      # half the square size (Z direction)
+        pillar_extrude = 100.0   # large extrusion for pillar along Y
     
-        # --- Step 1: Create the square base on the X-Z plane ---
-        # Use "XZ" workplane so that extrusion goes along Y axis (negative Y direction)
-        # centered=True means the square is centered at origin in X and Z
+        # --- Step 1: Create base square on X-Z plane and extrude along Y ---
+        # XZ plane: X is horizontal, Z is vertical, Y is the normal (extrusion direction)
+        # A square of 20x20 on XZ plane, extruded 5 along Y
         base = (
             cq.Workplane("XZ")
-            .rect(square_side, square_side)
+            .rect(square_size, square_size)
             .extrude(base_extrude)
         )
     
-        # --- Step 2: Create the pillar shaft ---
-        # Same X length (20), but half Z width (10), centered at same location
-        # Extrude a large amount along Y
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = square_size * square_size * base_extrude
+        print(f"[Step 1 - Base slab] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base slab] ymin={bb.ymin:.4f}, ymax={bb.ymax:.4f}")
+        print(f"[Step 1 - Base slab] Expected: x={square_size}, y={base_extrude}, z={square_size}")
+        print(f"[Step 1 - Base slab] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Base slab] Faces: {base.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 1 - Base slab] {'PASS' if abs(bb.xlen - square_size) < 0.01 and abs(bb.ylen - base_extrude) < 0.01 and abs(bb.zlen - square_size) < 0.01 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Create pillar rectangle on X-Z plane ---
+        # Same length (20) in X, half width (10) in Z, centered at same location
+        # Extrude large amount (100) along Y
         pillar = (
             cq.Workplane("XZ")
-            .rect(pillar_width_x, pillar_width_z)
+            .rect(pillar_length, pillar_width)
             .extrude(pillar_extrude)
         )
     
-        # --- Step 3: Union base and pillar ---
+        # --- Debug: Step 2 ---
+        bb2 = pillar.val().BoundingBox()
+        vol2 = pillar.val().Volume()
+        expected_vol2 = pillar_length * pillar_width * pillar_extrude
+        print(f"[Step 2 - Pillar shaft] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Pillar shaft] ymin={bb2.ymin:.4f}, ymax={bb2.ymax:.4f}")
+        print(f"[Step 2 - Pillar shaft] Expected: x={pillar_length}, y={pillar_extrude}, z={pillar_width}")
+        print(f"[Step 2 - Pillar shaft] Volume: {vol2:.2f} (expected: {expected_vol2:.2f})")
+        print(f"[Step 2 - Pillar shaft] Faces: {pillar.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 2 - Pillar shaft] {'PASS' if abs(bb2.xlen - pillar_length) < 0.01 and abs(bb2.ylen - pillar_extrude) < 0.01 and abs(bb2.zlen - pillar_width) < 0.01 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 3: Union base slab and pillar shaft ---
         result = base.union(pillar)
+    
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        # Overlap region: pillar (20x100x10) overlaps base (20x5x20) in the shared 20x5x10 region
+        overlap_vol = pillar_length * base_extrude * pillar_width
+        expected_union_vol = expected_vol + expected_vol2 - overlap_vol
+        print(f"[Step 3 - Union] BoundingBox: x={bb3.xlen:.2f}, y={bb3.ylen:.2f}, z={bb3.zlen:.2f}")
+        print(f"[Step 3 - Union] ymin={bb3.ymin:.4f}, ymax={bb3.ymax:.4f}")
+        print(f"[Step 3 - Union] Expected: x={square_size}, y={pillar_extrude}, z={square_size}")
+        print(f"[Step 3 - Union] Volume: {vol3:.2f} (expected ~{expected_union_vol:.2f})")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        x_ok = abs(bb3.xlen - square_size) < 0.01
+        y_ok = abs(bb3.ylen - pillar_extrude) < 0.01
+        z_ok = abs(bb3.zlen - square_size) < 0.01
+        print(f"[Step 3 - Union] {'PASS' if x_ok and y_ok and z_ok else 'MISMATCH: bounding box wrong'}")
     
         # --- Final object verification ---
         TOL = 0.1
     
-        bb = result.val().BoundingBox()
+        bb_final = result.val().BoundingBox()
     
-        # X extent: square_side = 20
-        assert abs(bb.xlen - square_side) < TOL, \
-            f"X length: expected {square_side}, got {bb.xlen}"
+        # Bounding box length checks (use xlen/ylen/zlen, not min/max, to be direction-agnostic)
+        assert abs(bb_final.xlen - square_size) < TOL, \
+            f"X extent: expected {square_size}, got {bb_final.xlen:.4f}"
+        assert abs(bb_final.ylen - pillar_extrude) < TOL, \
+            f"Y extent: expected {pillar_extrude}, got {bb_final.ylen:.4f}"
+        assert abs(bb_final.zlen - square_size) < TOL, \
+            f"Z extent: expected {square_size}, got {bb_final.zlen:.4f}"
     
-        # Y extent: pillar_extrude = 100 (pillar is taller than base)
-        assert abs(bb.ylen - pillar_extrude) < TOL, \
-            f"Y length (height): expected {pillar_extrude}, got {bb.ylen}"
-    
-        # Z extent: square_side = 20 (base is wider in Z than pillar)
-        assert abs(bb.zlen - square_side) < TOL, \
-            f"Z length: expected {square_side}, got {bb.zlen}"
-    
-        # Bounding box should be centered at X=0, Z=0
-        assert abs(bb.xmin + square_side / 2) < TOL, \
-            f"X min: expected {-square_side/2}, got {bb.xmin}"
-        assert abs(bb.xmax - square_side / 2) < TOL, \
-            f"X max: expected {square_side/2}, got {bb.xmax}"
-        assert abs(bb.zmin + square_side / 2) < TOL, \
-            f"Z min: expected {-square_side/2}, got {bb.zmin}"
-        assert abs(bb.zmax - square_side / 2) < TOL, \
-            f"Z max: expected {square_side/2}, got {bb.zmax}"
-    
-        # XZ workplane extrudes in -Y direction: Y goes from -pillar_extrude to 0
-        assert abs(bb.ymin + pillar_extrude) < TOL, \
-            f"Y min: expected {-pillar_extrude}, got {bb.ymin}"
-        assert abs(bb.ymax) < TOL, \
-            f"Y max: expected 0, got {bb.ymax}"
-    
-        # Volume check:
-        # Base volume: 20 * 20 * 5 = 2000
-        # Pillar volume: 20 * 10 * 100 = 20000
-        # Overlap (base region of pillar): 20 * 10 * 5 = 1000
-        # Union volume = 2000 + 20000 - 1000 = 21000
-        base_vol = square_side * square_side * base_extrude
-        pillar_vol = pillar_width_x * pillar_width_z * pillar_extrude
-        overlap_vol = pillar_width_x * pillar_width_z * base_extrude
-        expected_vol = base_vol + pillar_vol - overlap_vol
+        # Volume check: union of base slab + pillar shaft minus overlap
+        overlap_vol = pillar_length * base_extrude * pillar_width
+        expected_vol_final = (square_size * square_size * base_extrude) + \
+                             (pillar_length * pillar_width * pillar_extrude) - overlap_vol
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.1f}, got {actual_vol:.1f}"
+        assert abs(actual_vol - expected_vol_final) / expected_vol_final < 0.02, \
+            f"Volume: expected ~{expected_vol_final:.2f}, got {actual_vol:.2f}"
     
-        # Check that the base is wider than the pillar in Z
-        # A point at Z=8 (between pillar edge z=5 and base edge z=10) at Y=-2 (in base region)
-        # should be inside the solid
-        assert result.val().isInside((0, -2, 8)), \
-            "Point in base flange region should be inside solid"
+        # The base slab is wider than the pillar in Z: base spans full 20 in Z
+        assert abs(bb_final.zlen - square_size) < TOL, \
+            f"Z span should equal square_size={square_size}, got {bb_final.zlen:.4f}"
     
-        # A point at Z=8 at Y=-50 (in pillar region, beyond base) should be outside
-        assert not result.val().isInside((0, -50, 8)), \
-            "Point outside pillar (in Z) at pillar height should be outside solid"
+        # The pillar shaft is narrower in Z (half the square size)
+        # Verify pillar_width < square_size
+        assert pillar_width < square_size, \
+            f"Pillar width {pillar_width} should be less than square size {square_size}"
     
-        # A point at Z=3 at Y=-50 (inside pillar) should be inside
-        assert result.val().isInside((0, -50, 3)), \
-            "Point inside pillar shaft should be inside solid"
+        # The pillar extends much farther in Y than the base
+        assert pillar_extrude > base_extrude * 10, \
+            f"Pillar extrude {pillar_extrude} should be >> base extrude {base_extrude}"
     
-        # Face count check: the union should produce a reasonable number of planar faces
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count >= 8, \
-            f"Expected at least 8 planar faces, got {planar_face_count}"
+        # Total Y span equals the pillar extrude (the larger of the two)
+        assert abs(bb_final.ylen - pillar_extrude) < TOL, \
+            f"Total Y span: expected {pillar_extrude}, got {bb_final.ylen:.4f}"
     
-        print(f"Bounding box: X={bb.xlen}, Y={bb.ylen}, Z={bb.zlen}")
-        print(f"Y range: [{bb.ymin}, {bb.ymax}]")
-        print(f"Volume: {actual_vol:.1f} (expected {expected_vol:.1f})")
-        print(f"Planar faces: {planar_face_count}")
-        print("All assertions passed!")
+        # Should be a single solid
+        assert result.solids().size() == 1, \
+            f"Expected 1 solid, got {result.solids().size()}"
     
+        # Face count: union of two overlapping boxes produces 10 faces
+        assert result.faces().size() == 10, \
+            f"Expected 10 faces for T-shaped union, got {result.faces().size()}"
+    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00522404/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00522404/gpt_generated.stl')

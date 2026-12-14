@@ -4,9 +4,8 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
@@ -19,26 +18,49 @@ def create_cad()-> cq.Workplane:
         hole_dia = 0.318396       # hole diameter
         hole_rad = hole_dia / 2   # = 0.159198
     
-        # Tab centers in Y: main rect goes from -main_wid/2 to +main_wid/2
-        # Tabs connect at the longer edges (top and bottom), extending outward
-        tab_y_offset = main_wid / 2 + tab_wid / 2  # center of each tab in Y
+        print(f"[Params] main_len={main_len}, main_wid={main_wid}")
+        print(f"[Params] tab_len={tab_len:.6f}, tab_wid={tab_wid}")
+        print(f"[Params] height={height}, hole_dia={hole_dia}")
     
-        # --- Step 1: Build combined 2D profile using Sketch API ---
-        # Union of three rectangles: main + top tab + bottom tab
-        s = (
+        # Tab centers in Y: ±(main_wid/2 + tab_wid/2)
+        tab_y_offset = main_wid / 2 + tab_wid / 2
+        print(f"[Params] tab_y_offset={tab_y_offset:.6f}")
+    
+        # --- Step 1: Build the 2D profile using Sketch API ---
+        # Main rectangle centered at origin
+        # Two tab rectangles centered at (0, +tab_y_offset) and (0, -tab_y_offset)
+        sketch = (
             cq.Sketch()
-            .rect(main_len, main_wid)
+            .rect(main_len, main_wid)                          # main rectangle
             .reset()
             .push([(0, tab_y_offset)])
-            .rect(tab_len, tab_wid)
+            .rect(tab_len, tab_wid)                            # top tab
             .reset()
             .push([(0, -tab_y_offset)])
-            .rect(tab_len, tab_wid)
+            .rect(tab_len, tab_wid)                            # bottom tab
             .reset()
         )
     
-        # --- Step 2: Extrude combined shape ---
-        result = cq.Workplane("XY").placeSketch(s).extrude(height)
+        # --- Debug: Step 1 ---
+        print(f"[Step 1 - Sketch] Sketch created with main rect + 2 tabs")
+        print(f"[Step 1 - Sketch] Expected total Y span: {main_wid + 2*tab_wid:.6f}")
+        print(f"[Step 1 - Sketch] Expected total X span: {tab_len:.6f}")
+    
+        # --- Step 2: Extrude the sketch ---
+        result = cq.Workplane("XY").placeSketch(sketch).extrude(height)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2 - Extrude] Expected x={tab_len:.6f}, y={main_wid + 2*tab_wid:.6f}, z={height:.6f}")
+        expected_vol = (main_len * main_wid + 2 * tab_len * tab_wid) * height
+        actual_vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {actual_vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 2 - Extrude] Faces: {result.faces().size()}")
+        x_ok = abs(bb.xlen - tab_len) < 0.001
+        y_ok = abs(bb.ylen - (main_wid + 2*tab_wid)) < 0.001
+        z_ok = abs(bb.zlen - height) < 0.001
+        print(f"[Step 2 - Extrude] {'PASS' if x_ok and y_ok and z_ok else 'MISMATCH: bounding box wrong'}")
     
         # --- Step 3: Cut circular hole through center ---
         result = (
@@ -48,78 +70,75 @@ def create_cad()-> cq.Workplane:
             .hole(hole_dia)
         )
     
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 3 - Hole] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        actual_vol_hole = result.val().Volume()
+        hole_vol = math.pi * hole_rad**2 * height
+        expected_vol_hole = expected_vol - hole_vol
+        print(f"[Step 3 - Hole] Volume: {actual_vol_hole:.6f}, Expected: {expected_vol_hole:.6f}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 3 - Hole] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 3 - Hole] {'PASS' if cyl_faces == 1 else 'MISMATCH: cylindrical face count wrong'}")
+    
         # --- Final object verification ---
         TOL = 0.001
     
-        # Bounding box checks
+        # Bounding box
         bb = result.val().BoundingBox()
-    
-        # X extent: tab_len = 0.863206
-        expected_xlen = tab_len
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
-    
-        # Y extent: main_wid + 2 * tab_wid = 0.56638 + 2*0.141509 = 0.849398
-        expected_ylen = main_wid + 2 * tab_wid
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
-    
-        # Z extent: height
+        assert abs(bb.xlen - tab_len) < TOL, \
+            f"X bbox: expected {tab_len:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.ylen - (main_wid + 2*tab_wid)) < TOL, \
+            f"Y bbox: expected {main_wid + 2*tab_wid:.6f}, got {bb.ylen:.6f}"
         assert abs(bb.zlen - height) < TOL, \
-            f"Z height: expected {height:.6f}, got {bb.zlen:.6f}"
+            f"Z bbox: expected {height:.6f}, got {bb.zlen:.6f}"
     
-        # Volume check
-        # Cross shape area = main_len * main_wid + 2 * tab_len * tab_wid
-        # (tabs don't overlap with main rect since they're outside)
-        cross_area = main_len * main_wid + 2 * tab_len * tab_wid
-        hole_area = math.pi * hole_rad ** 2
-        expected_vol = (cross_area - hole_area) * height
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume: combined profile minus hole
+        combined_area = main_len * main_wid + 2 * tab_len * tab_wid
+        hole_area = math.pi * hole_rad**2
+        expected_vol_final = (combined_area - hole_area) * height
+        actual_vol_final = result.val().Volume()
+        assert abs(actual_vol_final - expected_vol_final) / expected_vol_final < 0.02, \
+            f"Volume: expected ~{expected_vol_final:.6f}, got {actual_vol_final:.6f}"
     
-        # Check cylindrical face exists (the hole)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, \
-            f"Expected at least 1 cylindrical face (hole), got {cyl_faces}"
+        # Cylindrical face (the hole)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # Check hole goes through: center point at mid-height should be outside solid
-        center_in_hole = result.val().isInside((0, 0, height / 2))
-        assert not center_in_hole, \
-            "Center point should be outside solid (inside hole), but isInside returned True"
+        # Hole passes through center: check that a point at center is NOT inside solid
+        # (0,0,height/2) is at the center of the hole
+        center_point = (0, 0, height / 2)
+        solid = result.val()
+        assert not solid.isInside(center_point), \
+            f"Center point should be inside hole (not solid), but isInside returned True"
     
-        # Check a point clearly inside the main body (outside hole radius) is inside the solid
-        # hole_rad = 0.159198, so use x=0.25 which is > hole_rad but < main_len/2 = 0.318396
-        inside_x = 0.25
-        inside_pt = result.val().isInside((inside_x, 0, height / 2))
-        assert inside_pt, \
-            f"Point ({inside_x}, 0, {height/2:.4f}) should be inside solid (outside hole, inside main rect), but isInside returned False"
+        # Check a point clearly inside the main body IS inside the solid
+        # Use (0.25, 0, height/2): X=0.25 is inside main rect (half-width=0.318396),
+        # distance from hole center = 0.25 > hole_rad=0.159198, so it's in solid material
+        body_point = (0.25, 0, height / 2)
+        dist_from_center = math.sqrt(0.25**2 + 0.0**2)
+        print(f"[Final] Body point distance from hole center: {dist_from_center:.6f} (hole_rad={hole_rad:.6f})")
+        assert dist_from_center > hole_rad, \
+            f"Body point must be outside hole radius, dist={dist_from_center:.6f}, hole_rad={hole_rad:.6f}"
+        assert solid.isInside(body_point), \
+            f"Body point {body_point} should be inside solid, but isInside returned False"
     
-        # Check tab regions are part of the solid
-        tab_pt_top = result.val().isInside((0, tab_y_offset, height / 2))
-        assert tab_pt_top, \
-            f"Point in top tab should be inside solid, but isInside returned False"
+        # Z extents: bottom at 0, top at height
+        assert abs(bb.zmin) < TOL, f"Z min: expected 0, got {bb.zmin:.6f}"
+        assert abs(bb.zmax - height) < TOL, f"Z max: expected {height:.6f}, got {bb.zmax:.6f}"
     
-        tab_pt_bot = result.val().isInside((0, -tab_y_offset, height / 2))
-        assert tab_pt_bot, \
-            f"Point in bottom tab should be inside solid, but isInside returned False"
+        # Symmetry: center of mass should be near (0, 0, height/2)
+        com = cq.Shape.centerOfMass(solid)
+        print(f"[Final] Center of mass: ({com.x:.6f}, {com.y:.6f}, {com.z:.6f})")
+        assert abs(com.x) < TOL, f"CoM X: expected ~0, got {com.x:.6f}"
+        assert abs(com.y) < TOL, f"CoM Y: expected ~0, got {com.y:.6f}"
+        assert abs(com.z - height / 2) < TOL, f"CoM Z: expected {height/2:.6f}, got {com.z:.6f}"
     
-        # Check symmetry: center of mass should be near (0, 0, height/2)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0, got {com.x:.6f}"
-        assert abs(com.y) < TOL, f"Center of mass Y should be ~0, got {com.y:.6f}"
-        assert abs(com.z - height / 2) < TOL, \
-            f"Center of mass Z should be ~{height/2:.6f}, got {com.z:.6f}"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"Cylindrical faces: {cyl_faces}")
-    
+        print("[Final] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00997071/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00997071/gpt_generated.stl')

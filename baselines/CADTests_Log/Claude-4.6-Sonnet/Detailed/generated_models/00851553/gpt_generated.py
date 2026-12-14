@@ -11,122 +11,170 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        top_L = 1.05974       # tabletop length (X)
-        top_W = 0.362338      # tabletop width (Y)
-        top_H = 0.362338      # tabletop height (Z) = same as width
+        body_len   = 1.05974    # X
+        body_wid   = 0.362338   # Y
+        body_dep   = 0.362338   # Z (height of upper body)
     
-        cut_L = 0.954546      # hollow cut length (X)
-        cut_W = 0.261039      # hollow cut width (Y)
-        cut_D = 0.314632      # hollow cut depth (Z)
+        cut_len    = 0.954546   # X
+        cut_wid    = 0.261039   # Y
+        cut_dep    = 0.314632   # Z (depth of hollow cut from top)
     
-        leg_L = 0.041039      # leg length (X)
-        leg_W = 0.136796      # leg width (Y)
-        leg_H = 0.314632      # leg height (Z)
+        leg_len    = 0.041039   # X
+        leg_wid    = 0.136796   # Y
+        leg_hgt    = 0.314632   # Z
     
-        rod_D = 0.108522      # rod diameter
-        rod_R = rod_D / 2.0
+        rod_dia    = 0.108522
+        rod_rad    = rod_dia / 2.0
     
-        # --- Step 1: Create the tabletop solid (upper part) ---
-        # Centered at origin in XY, from Z=0 to Z=top_H
-        tabletop_solid = cq.Solid.makeBox(top_L, top_W, top_H,
-                                           pnt=cq.Vector(-top_L/2, -top_W/2, 0))
+        # --- Step 1: Upper body box ---
+        # Box centered at origin: X in [-body_len/2, body_len/2],
+        # Y in [-body_wid/2, body_wid/2], Z in [-body_dep/2, body_dep/2]
+        result = cq.Workplane("XY").box(body_len, body_wid, body_dep)
     
-        # --- Step 2: Create the hollow cut solid ---
-        # Cut centered in XY, from Z=(top_H - cut_D) to Z=top_H
-        cut_solid = cq.Solid.makeBox(cut_L, cut_W, cut_D,
-                                      pnt=cq.Vector(-cut_L/2, -cut_W/2, top_H - cut_D))
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = body_len * body_wid * body_dep
+        print(f"[Step 1 - Upper body] BBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 1 - Upper body] Expected: {body_len:.5f} x {body_wid:.5f} x {body_dep:.5f}")
+        print(f"[Step 1 - Upper body] Volume: {vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 1 - Upper body] {'PASS' if abs(bb.xlen - body_len) < 0.001 and abs(bb.ylen - body_wid) < 0.001 and abs(bb.zlen - body_dep) < 0.001 else 'MISMATCH: dimensions wrong'}")
     
-        # --- Step 3: Subtract cut from tabletop ---
-        tabletop_hollow = tabletop_solid.cut(cut_solid)
+        # --- Step 2: Hollow cut from top ---
+        # Cut a box of cut_len x cut_wid x cut_dep from the top face center
+        # The cut goes from the top face downward by cut_dep
+        # Top face is at Z = body_dep/2
+        # Cut box center Z = body_dep/2 - cut_dep/2
+        cut_z_center = body_dep/2 - cut_dep/2
+        cut_box = cq.Workplane("XY").workplane(offset=cut_z_center).box(cut_len, cut_wid, cut_dep)
+        result = result.cut(cut_box)
     
-        # --- Step 4: Create left leg solid ---
-        left_leg_cx = -(top_L / 2.0 - leg_L / 2.0)
-        right_leg_cx = (top_L / 2.0 - leg_L / 2.0)
-        leg_cy = 0.0
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        solid_vol = body_len * body_wid * body_dep
+        cut_vol   = cut_len * cut_wid * cut_dep
+        expected_vol = solid_vol - cut_vol
+        print(f"[Step 2 - Hollow cut] BBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 2 - Hollow cut] Volume: {vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 2 - Hollow cut] Faces: {result.faces().size()}")
+        print(f"[Step 2 - Hollow cut] {'PASS' if abs(vol - expected_vol) < 0.001 else 'MISMATCH: volume wrong'}")
     
-        left_leg_solid = cq.Solid.makeBox(leg_L, leg_W, leg_H,
-                                           pnt=cq.Vector(left_leg_cx - leg_L/2,
-                                                         leg_cy - leg_W/2,
-                                                         -leg_H))
+        # --- Step 3: Left leg ---
+        # Legs hang below the upper body.
+        # Upper body bottom face is at Z = -body_dep/2
+        # Leg spans Z from -body_dep/2 - leg_hgt to -body_dep/2
+        # Leg center Z = -body_dep/2 - leg_hgt/2
+        leg_z_center = -body_dep/2 - leg_hgt/2
     
-        # --- Step 5: Create right leg solid ---
-        right_leg_solid = cq.Solid.makeBox(leg_L, leg_W, leg_H,
-                                            pnt=cq.Vector(right_leg_cx - leg_L/2,
-                                                          leg_cy - leg_W/2,
-                                                          -leg_H))
+        # Left leg: centered at X = -(body_len/2 - leg_len/2), Y = 0
+        left_leg_x = -(body_len/2 - leg_len/2)
+        left_leg = cq.Workplane("XY").workplane(offset=leg_z_center).box(leg_len, leg_wid, leg_hgt)
+        left_leg = left_leg.translate((left_leg_x, 0, 0))
+        result = result.union(left_leg)
     
-        # --- Step 6: Create connecting rod ---
-        # Rod runs along X axis between the inner faces of the legs
-        rod_length = right_leg_cx - leg_L/2.0 - (left_leg_cx + leg_L/2.0)
-        rod_z = -leg_H + rod_R  # near bottom of legs
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"[Step 3 - Left leg] BBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 3 - Left leg] Volume: {vol:.6f}")
+        print(f"[Step 3 - Left leg] Z min expected: {-body_dep/2 - leg_hgt:.5f}, got: {bb.zmin:.5f}")
+        print(f"[Step 3 - Left leg] {'PASS' if abs(bb.zmin - (-body_dep/2 - leg_hgt)) < 0.001 else 'MISMATCH: Z min wrong'}")
     
-        # Rod: cylinder along X axis, centered at X=0
-        rod_solid = cq.Solid.makeCylinder(
-            rod_R, rod_length,
-            pnt=cq.Vector(-rod_length/2.0, 0, rod_z),
-            dir=cq.Vector(1, 0, 0)
+        # --- Step 4: Right leg ---
+        right_leg_x = (body_len/2 - leg_len/2)
+        right_leg = cq.Workplane("XY").workplane(offset=leg_z_center).box(leg_len, leg_wid, leg_hgt)
+        right_leg = right_leg.translate((right_leg_x, 0, 0))
+        result = result.union(right_leg)
+    
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"[Step 4 - Right leg] BBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 4 - Right leg] Volume: {vol:.6f}")
+        print(f"[Step 4 - Right leg] X span expected: {body_len:.5f}, got: {bb.xlen:.5f}")
+        print(f"[Step 4 - Right leg] {'PASS' if abs(bb.xlen - body_len) < 0.001 else 'MISMATCH: X span wrong'}")
+    
+        # --- Step 5: Connecting rod ---
+        # Rod connects inner faces of left and right legs
+        # Inner face of left leg at X = left_leg_x + leg_len/2
+        # Inner face of right leg at X = right_leg_x - leg_len/2
+        rod_x_left  = left_leg_x + leg_len/2
+        rod_x_right = right_leg_x - leg_len/2
+        rod_length  = rod_x_right - rod_x_left
+        rod_x_center = (rod_x_left + rod_x_right) / 2
+    
+        # Rod positioned near bottom of legs
+        # Bottom of legs at Z = -body_dep/2 - leg_hgt
+        # Rod center Z slightly above bottom: Z = -body_dep/2 - leg_hgt + rod_rad
+        rod_z_center = -body_dep/2 - leg_hgt + rod_rad
+    
+        print(f"[Step 5 - Rod] rod_length={rod_length:.5f}, rod_x_center={rod_x_center:.5f}, rod_z_center={rod_z_center:.5f}")
+    
+        # Create cylinder along X axis
+        # CadQuery cylinder is along Z by default, so we create it and rotate
+        rod = (
+            cq.Workplane("YZ")
+            .workplane(offset=rod_x_left)
+            .circle(rod_rad)
+            .extrude(rod_length)
         )
+        # Translate rod to correct Z position (currently centered at Z=0)
+        rod = rod.translate((0, 0, rod_z_center))
+        result = result.union(rod)
     
-        # --- Step 7: Union all parts ---
-        result_solid = tabletop_hollow.fuse(left_leg_solid).fuse(right_leg_solid).fuse(rod_solid)
-    
-        # Wrap in Workplane
-        result = cq.Workplane("XY").add(result_solid)
+        # --- Debug: Step 5 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"[Step 5 - Rod] BBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 5 - Rod] Volume: {vol:.6f}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 5 - Rod] Cylindrical faces: {cyl_faces} (expected >= 1)")
+        print(f"[Step 5 - Rod] {'PASS' if cyl_faces >= 1 else 'MISMATCH: no cylindrical faces'}")
     
         # --- Final object verification ---
         TOL = 0.005
     
         bb = result.val().BoundingBox()
+        # Overall X should equal body_len
+        assert abs(bb.xlen - body_len) < TOL, f"Overall X: expected {body_len}, got {bb.xlen}"
+        # Overall Y should equal body_wid (legs are narrower, rod is narrower)
+        assert abs(bb.ylen - body_wid) < TOL, f"Overall Y: expected {body_wid}, got {bb.ylen}"
+        # Overall Z: body_dep + leg_hgt
+        expected_z = body_dep + leg_hgt
+        assert abs(bb.zlen - expected_z) < TOL, f"Overall Z: expected {expected_z}, got {bb.zlen}"
     
-        # Overall bounding box X: tabletop dominates = top_L
-        assert abs(bb.xlen - top_L) < TOL, f"X length: expected {top_L}, got {bb.xlen}"
+        # Volume: upper body - hollow + 2 legs + rod
+        upper_vol = body_len * body_wid * body_dep - cut_len * cut_wid * cut_dep
+        legs_vol  = 2 * leg_len * leg_wid * leg_hgt
+        rod_vol   = math.pi * rod_rad**2 * rod_length
+        expected_total_vol = upper_vol + legs_vol + rod_vol
+        actual_vol = result.val().Volume()
+        print(f"[Final] Expected volume: {expected_total_vol:.6f}, Actual: {actual_vol:.6f}")
+        assert abs(actual_vol - expected_total_vol) / expected_total_vol < 0.05, \
+            f"Volume: expected ~{expected_total_vol:.4f}, got {actual_vol:.4f}"
     
-        # Overall bounding box Y: tabletop dominates = top_W
-        assert abs(bb.ylen - top_W) < TOL, f"Y length: expected {top_W}, got {bb.ylen}"
-    
-        # Overall bounding box Z: tabletop (top_H) + legs below (leg_H)
-        expected_zlen = top_H + leg_H
-        assert abs(bb.zlen - expected_zlen) < TOL, f"Z length: expected {expected_zlen}, got {bb.zlen}"
+        # Cylindrical faces (rod)
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count >= 1, f"Expected at least 1 cylindrical face, got {cyl_count}"
     
         # Z extents
-        assert abs(bb.zmin - (-leg_H)) < TOL, f"Z min: expected {-leg_H}, got {bb.zmin}"
-        assert abs(bb.zmax - top_H) < TOL, f"Z max: expected {top_H}, got {bb.zmax}"
+        assert abs(bb.zmin - (-body_dep/2 - leg_hgt)) < TOL, \
+            f"Z min: expected {-body_dep/2 - leg_hgt:.5f}, got {bb.zmin:.5f}"
+        assert abs(bb.zmax - body_dep/2) < TOL, \
+            f"Z max: expected {body_dep/2:.5f}, got {bb.zmax:.5f}"
     
-        # Volume check:
-        vol_tabletop_solid = top_L * top_W * top_H
-        vol_cut = cut_L * cut_W * cut_D
-        vol_legs = 2 * leg_L * leg_W * leg_H
-        vol_rod = math.pi * rod_R**2 * rod_length
-        expected_vol = vol_tabletop_solid - vol_cut + vol_legs + vol_rod
+        # Check hollow: a point inside the hollow should NOT be inside the solid
+        hollow_test_point = (0, 0, body_dep/2 - cut_dep/2)
+        is_inside = result.val().isInside(hollow_test_point)
+        print(f"[Final] Point inside hollow {hollow_test_point}: isInside={is_inside} (expected False)")
+        assert not is_inside, f"Hollow not cut: point {hollow_test_point} is inside solid"
     
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Check cylindrical face exists (the rod)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, f"Expected at least 1 cylindrical face (rod), got {cyl_faces}"
-    
-        # Check the hollow: a point inside the cut should be outside the solid
-        cut_center_z = top_H - cut_D / 2.0
-        inside_cut = result.val().isInside((0.0, 0.0, cut_center_z))
-        assert not inside_cut, f"Point inside hollow cut should be outside solid"
-    
-        # Check that a point in the tabletop wall is inside the solid
-        wall_x = top_L / 2.0 - 0.02
-        wall_z = top_H - cut_D / 2.0
-        inside_wall = result.val().isInside((wall_x, 0.0, wall_z))
-        assert inside_wall, f"Point in tabletop wall should be inside solid"
-    
-        # Check symmetry: center of mass should be near X=0, Y=0
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y should be ~0, got {com.y}"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.4f} x {bb.ylen:.4f} x {bb.zlen:.4f}")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        # Check a point in the upper body wall IS inside
+        wall_test_point = (body_len/2 - 0.01, 0, 0)
+        is_wall_inside = result.val().isInside(wall_test_point)
+        print(f"[Final] Point in wall {wall_test_point}: isInside={is_wall_inside} (expected True)")
+        assert is_wall_inside, f"Wall point {wall_test_point} not inside solid"
     
         return result
     
@@ -134,4 +182,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00851553/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00851553/gpt_generated.stl')

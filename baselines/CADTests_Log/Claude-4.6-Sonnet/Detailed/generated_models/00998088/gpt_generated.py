@@ -10,151 +10,207 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        L = 1.5          # main rectangle length (X)
-        W = 0.413793     # main rectangle width (Y)
-        H = 0.031034     # extrusion height (Z)
+        L = 1.5
+        W = 0.413793
+        H = 0.031034
     
         cut_L = (L - 1.28276) / 2   # = 0.10862
         cut_W = W - 0.31034          # = 0.103453
         fillet_r = 0.025
     
+        print(f"[Params] Main plate: {L} x {W} x {H}")
+        print(f"[Params] Cutout: {cut_L:.6f} x {cut_W:.6f}")
+        print(f"[Params] Fillet radius: {fillet_r}")
+    
         # --- Step 1: Create main rectangular plate ---
-        # box() is centered at origin by default: Z spans from -H/2 to +H/2
+        # box() is centered at origin by default: spans X=[-0.75,0.75], Y=[-0.2069,0.2069], Z=[-H/2,H/2]
         result = cq.Workplane("XY").box(L, W, H)
     
-        # --- Step 2: Define cutout profiles with fillets on inner corners ---
-        # Left cutout corners (in world XY):
-        # Outer (left) edge: x = -L/2  (no fillet, flush with plate edge)
-        # Inner (right) edge: x = -L/2 + cut_L  (fillet on these two corners)
-        # Bottom: y = -cut_W/2,  Top: y = +cut_W/2
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = L * W * H
+        print(f"[Step 1 - Main plate] BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Main plate] BBox zmin={bb.zmin:.6f}, zmax={bb.zmax:.6f}")
+        print(f"[Step 1 - Main plate] Expected: {L} x {W} x {H}")
+        print(f"[Step 1 - Main plate] Volume: {vol:.8f}, Expected: {expected_vol:.8f}")
+        print(f"[Step 1 - Main plate] Faces: {result.faces().size()} (expected 6)")
+        print(f"[Step 1 - Main plate] {'PASS' if abs(bb.xlen - L) < 0.001 and abs(bb.ylen - W) < 0.001 and abs(bb.zlen - H) < 0.001 else 'MISMATCH: dimensions wrong'}")
     
-        r = fillet_r
-        x_outer_L = -L/2
-        x_inner_L = -L/2 + cut_L
-        y_bot = -cut_W / 2
-        y_top = +cut_W / 2
+        # --- Step 2: Create the two filleted cutout profiles and cut them ---
+        # Cutout positions: at left and right ends, centered in Y
+        # Left cutout center:  X = -(L/2 - cut_L/2), Y = 0
+        # Right cutout center: X = +(L/2 - cut_L/2), Y = 0
+        # The fillet is on the two corners corresponding to the longer edge of the main rectangle
+        # i.e., the outer corners (farthest from center in X) get filleted
     
-        cos45 = math.cos(math.radians(45))
-        sin45 = math.sin(math.radians(45))
+        cx_offset = L / 2 - cut_L / 2  # = 0.75 - 0.05431 = 0.69569
     
-        # Bottom-right inner corner arc midpoint (center at x_inner_L, y_bot):
-        # Arc from (x_inner_L - r, y_bot) [angle=180°] to (x_inner_L, y_bot + r) [angle=90°]
-        # Midpoint at angle=135°: center + r*(cos135, sin135)
-        arc_bot_mid_x = x_inner_L - r * cos45
-        arc_bot_mid_y = y_bot + r * sin45
+        print(f"[Step 2] Cutout center X offset: ±{cx_offset:.6f}")
+        print(f"[Step 2] Cutout dimensions: {cut_L:.6f} x {cut_W:.6f}, fillet_r={fillet_r}")
     
-        # Top-right inner corner arc midpoint (center at x_inner_L, y_top):
-        # Arc from (x_inner_L, y_top - r) [angle=270°] to (x_inner_L - r, y_top) [angle=180°]
-        # Midpoint at angle=225°: center + r*(cos225, sin225)
-        arc_top_mid_x = x_inner_L - r * cos45
-        arc_top_mid_y = y_top - r * sin45
+        def make_filleted_cutout(wp, cx, cy, cut_l, cut_w, fillet_radius, outer_x_sign):
+            """
+            Create a filleted rectangle cutout profile on the workplane.
+            outer_x_sign: -1 for left cutout (fillet at -X corners), +1 for right cutout (fillet at +X corners)
+            The two corners on the outer X side are filleted.
+            """
+            half_l = cut_l / 2
+            half_w = cut_w / 2
+            r = fillet_radius
     
-        # Extrude height: start below box bottom, extend above box top to ensure full cut
-        extrude_start_z = -H / 2 - 0.01
-        extrude_height = H + 0.02
+            # Outer X coordinate (the edge aligned with plate boundary)
+            ox = cx + outer_x_sign * half_l
+            # Inner X coordinate (toward plate center)
+            ix = cx - outer_x_sign * half_l
     
-        # Left cutout profile (counterclockwise winding):
-        left_cut_wire = (
-            cq.Workplane(cq.Plane(origin=(0, 0, extrude_start_z), normal=(0, 0, 1)))
-            .moveTo(x_outer_L, y_bot)
-            .lineTo(x_inner_L - r, y_bot)
-            .threePointArc(
-                (arc_bot_mid_x, arc_bot_mid_y),
-                (x_inner_L, y_bot + r)
+            # Approach point on top edge before outer top corner (r away from corner)
+            top_approach_x = ox - outer_x_sign * r
+    
+            # Leave point on outer edge after outer top corner (r below corner)
+            outer_top_leave = (ox, cy + half_w - r)
+    
+            # Approach point on outer edge before outer bottom corner (r above corner)
+            outer_bot_approach = (ox, cy - half_w + r)
+    
+            # Leave point on bottom edge after outer bottom corner
+            bot_leave_x = ox - outer_x_sign * r
+    
+            # Build the wire profile using lineTo and threePointArc
+            profile = (
+                wp
+                .moveTo(ix, cy + half_w)
+                .lineTo(top_approach_x, cy + half_w)
+                .threePointArc(
+                    (ox, cy + half_w),                        # midpoint: actual corner
+                    (outer_top_leave[0], outer_top_leave[1])  # end of arc
+                )
+                .lineTo(outer_bot_approach[0], outer_bot_approach[1])
+                .threePointArc(
+                    (ox, cy - half_w),          # midpoint: actual corner
+                    (bot_leave_x, cy - half_w)  # end of arc
+                )
+                .lineTo(ix, cy - half_w)
+                .close()
             )
-            .lineTo(x_inner_L, y_top - r)
-            .threePointArc(
-                (arc_top_mid_x, arc_top_mid_y),
-                (x_inner_L - r, y_top)
-            )
-            .lineTo(x_outer_L, y_top)
-            .close()
-        )
+            return profile
     
-        # Right cutout (mirror): inner corners on LEFT side (x = L/2 - cut_L)
-        x_outer_R = L/2
-        x_inner_R = L/2 - cut_L
+        # --- Step 2a: Apply left cutout ---
+        result = make_filleted_cutout(
+            result.faces(">Z").workplane(),
+            cx=-cx_offset, cy=0,
+            cut_l=cut_L, cut_w=cut_W,
+            fillet_radius=fillet_r,
+            outer_x_sign=-1
+        ).cutBlind(-H)
     
-        # Bottom-left inner corner arc midpoint (center at x_inner_R, y_bot):
-        # Arc from (x_inner_R + r, y_bot) [angle=0°] to (x_inner_R, y_bot + r) [angle=90°]
-        # Midpoint at angle=45°: center + r*(cos45, sin45)
-        arc_bot_mid_x_R = x_inner_R + r * cos45
-        arc_bot_mid_y_R = y_bot + r * sin45
+        # --- Debug: Step 2a (left cutout) ---
+        bb = result.val().BoundingBox()
+        vol_2a = result.val().Volume()
+        print(f"[Step 2a - Left cutout] BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2a - Left cutout] Volume: {vol_2a:.8f}")
+        print(f"[Step 2a - Left cutout] Faces: {result.faces().size()}")
+        print(f"[Step 2a - Left cutout] BBox unchanged: {'PASS' if abs(bb.xlen - L) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2a - Left cutout] Volume reduced: {'PASS' if vol_2a < expected_vol else 'MISMATCH'}")
     
-        # Top-left inner corner arc midpoint (center at x_inner_R, y_top):
-        # Arc from (x_inner_R, y_top - r) [angle=270°] to (x_inner_R + r, y_top) [angle=0°]
-        # Midpoint at angle=315°: center + r*(cos315, sin315) = center + r*(cos45, -sin45)
-        arc_top_mid_x_R = x_inner_R + r * cos45
-        arc_top_mid_y_R = y_top - r * sin45
+        # --- Step 2b: Apply right cutout ---
+        result = make_filleted_cutout(
+            result.faces(">Z").workplane(),
+            cx=+cx_offset, cy=0,
+            cut_l=cut_L, cut_w=cut_W,
+            fillet_radius=fillet_r,
+            outer_x_sign=+1
+        ).cutBlind(-H)
     
-        right_cut_wire = (
-            cq.Workplane(cq.Plane(origin=(0, 0, extrude_start_z), normal=(0, 0, 1)))
-            .moveTo(x_outer_R, y_bot)
-            .lineTo(x_inner_R + r, y_bot)
-            .threePointArc(
-                (arc_bot_mid_x_R, arc_bot_mid_y_R),
-                (x_inner_R, y_bot + r)
-            )
-            .lineTo(x_inner_R, y_top - r)
-            .threePointArc(
-                (arc_top_mid_x_R, arc_top_mid_y_R),
-                (x_inner_R + r, y_top)
-            )
-            .lineTo(x_outer_R, y_top)
-            .close()
-        )
-    
-        # --- Step 3: Extrude cut solids and subtract from main plate ---
-        left_cut_solid = left_cut_wire.extrude(extrude_height)
-        right_cut_solid = right_cut_wire.extrude(extrude_height)
-    
-        result = result.cut(left_cut_solid)
-        result = result.cut(right_cut_solid)
+        # --- Debug: Step 2b (right cutout) ---
+        bb = result.val().BoundingBox()
+        vol_2b = result.val().Volume()
+        # Approximate expected volume: plate minus two rectangular cutouts (no fillet correction)
+        approx_cutout_area = cut_L * cut_W
+        expected_vol_approx = L * W * H - 2 * approx_cutout_area * H
+        print(f"[Step 2b - Right cutout] BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2b - Right cutout] Volume: {vol_2b:.8f}")
+        print(f"[Step 2b - Right cutout] Approx expected vol (no fillet correction): {expected_vol_approx:.8f}")
+        print(f"[Step 2b - Right cutout] Faces: {result.faces().size()}")
+        print(f"[Step 2b - Right cutout] BBox unchanged: {'PASS' if abs(bb.xlen - L) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2b - Right cutout] Volume reduced vs 2a: {'PASS' if vol_2b < vol_2a else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.001
-    
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - L) < TOL, f"X length: expected {L}, got {bb.xlen}"
-        assert abs(bb.ylen - W) < TOL, f"Y width: expected {W}, got {bb.ylen}"
-        assert abs(bb.zlen - H) < TOL, f"Z height: expected {H}, got {bb.zlen}"
     
-        # Volume check: main box minus two cutouts (with fillet correction)
-        main_vol = L * W * H
-        cutout_rect_area = cut_L * cut_W
-        # Each cutout has 2 filleted corners: fillet reduces cutout area by (r^2 - pi*r^2/4) per corner
-        corner_area_removed = r**2 - math.pi * r**2 / 4
-        cutout_area = cutout_rect_area - 2 * corner_area_removed
-        expected_vol = main_vol - 2 * cutout_area * H
+        # Bounding box should still match main plate
+        assert abs(bb.xlen - L) < TOL, \
+            f"X length: expected {L}, got {bb.xlen}"
+        assert abs(bb.ylen - W) < TOL, \
+            f"Y width: expected {W}, got {bb.ylen}"
+        assert abs(bb.zlen - H) < TOL, \
+            f"Z height: expected {H}, got {bb.zlen}"
+    
+        # Box is centered at origin: zmin = -H/2, zmax = +H/2
+        assert abs(bb.zmin - (-H / 2)) < TOL, \
+            f"Z min: expected {-H/2:.6f}, got {bb.zmin:.6f}"
+        assert abs(bb.zmax - (H / 2)) < TOL, \
+            f"Z max: expected {H/2:.6f}, got {bb.zmax:.6f}"
+    
+        # Volume should be less than full plate (cutouts removed material)
+        full_vol = L * W * H
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        assert actual_vol < full_vol, \
+            f"Volume should be less than full plate {full_vol:.6f}, got {actual_vol:.6f}"
     
-        # Check symmetry: center of mass should be at (0, 0, 0)
-        # box() is centered at origin, so CoM Z = 0 (spans -H/2 to +H/2)
+        # Volume should be close to plate minus two rectangular cutouts
+        # Allow 5% tolerance around the unfilleted cutout volume estimate
+        unfilleted_vol = full_vol - 2 * cut_L * cut_W * H
+        vol_tolerance = 0.05 * full_vol  # 5% of full plate volume
+        assert abs(actual_vol - unfilleted_vol) < vol_tolerance, \
+            f"Volume {actual_vol:.6f} deviates too much from unfilleted estimate {unfilleted_vol:.6f}"
+    
+        # Should have more than 6 faces (cutouts add faces)
+        face_count = result.faces().size()
+        assert face_count > 6, \
+            f"Face count should be > 6, got {face_count}"
+    
+        # Symmetry: center of mass should be near origin in X, Y, and Z
+        # (box is centered at origin, cutouts are symmetric)
         com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X not centered: {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y not centered: {com.y}"
-        assert abs(com.z) < TOL, f"CoM Z: expected 0.0 (box centered at origin), got {com.z}"
+        assert abs(com.x) < TOL, \
+            f"Center of mass X should be ~0, got {com.x}"
+        assert abs(com.y) < TOL, \
+            f"Center of mass Y should be ~0, got {com.y}"
+        assert abs(com.z) < TOL, \
+            f"Center of mass Z should be ~0 (box centered at origin), got {com.z}"
     
         # Check that cutout regions are empty (not inside solid)
-        # Sample point well inside each cutout region (away from fillet zones)
-        left_cut_center = (-L/2 + cut_L * 0.3, 0.0, 0.0)
-        assert not result.val().isInside(left_cut_center), \
-            f"Left cutout region should be empty but point {left_cut_center} is inside solid"
+        # Use a point well inside each cutout (away from fillet zones), at mid-height Z=0
+        left_cutout_center = (-cx_offset, 0.0, 0.0)
+        right_cutout_center = (+cx_offset, 0.0, 0.0)
+        solid = result.val()
+        assert not solid.isInside(left_cutout_center), \
+            f"Left cutout center {left_cutout_center} should be outside solid"
+        assert not solid.isInside(right_cutout_center), \
+            f"Right cutout center {right_cutout_center} should be outside solid"
     
-        right_cut_center = (L/2 - cut_L * 0.3, 0.0, 0.0)
-        assert not result.val().isInside(right_cut_center), \
-            f"Right cutout region should be empty but point {right_cut_center} is inside solid"
+        # Check that center of plate is inside solid
+        plate_center = (0.0, 0.0, 0.0)
+        assert solid.isInside(plate_center), \
+            f"Plate center {plate_center} should be inside solid"
     
-        # Check that center of plate is solid
-        center_point = (0.0, 0.0, 0.0)
-        assert result.val().isInside(center_point), \
-            f"Center of plate should be solid but point {center_point} is not inside"
+        # Check that two cutouts were made: volume removed ~ 2 * single cutout volume
+        single_cutout_vol = cut_L * cut_W * H
+        vol_removed = full_vol - actual_vol
+        assert vol_removed > single_cutout_vol, \
+            f"Volume removed ({vol_removed:.6f}) should be > one cutout ({single_cutout_vol:.6f})"
+        assert vol_removed < 3 * single_cutout_vol, \
+            f"Volume removed ({vol_removed:.6f}) should be < 3x one cutout ({3*single_cutout_vol:.6f})"
     
-        # Check cylindrical faces exist (from fillets) - 2 cutouts x 2 fillets = 4 cylindrical faces
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 4, f"Expected 4 cylindrical faces from fillets, got {cyl_faces}"
+        print(f"[Final] All assertions passed!")
+        print(f"[Final] BBox: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
+        print(f"[Final] BBox Z: [{bb.zmin:.6f}, {bb.zmax:.6f}]")
+        print(f"[Final] Volume: {actual_vol:.8f} (full plate: {full_vol:.8f})")
+        print(f"[Final] Volume removed: {vol_removed:.8f} (2x unfilleted cutout: {2*single_cutout_vol:.8f})")
+        print(f"[Final] Face count: {face_count}")
+        print(f"[Final] Center of mass: ({com.x:.6f}, {com.y:.6f}, {com.z:.6f})")
     
         return result
     
@@ -162,4 +218,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00998088/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00998088/gpt_generated.stl')

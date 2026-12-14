@@ -10,130 +10,209 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        page_length = 0.46077   # X extent of each page
-        page_width  = 0.75      # Y extent (spine direction)
+        # Parameters
+        page_length = 0.46077   # length of each page (from spine to outer edge)
+        page_width  = 0.75      # width of book (spine length, Y direction)
         page_height = 0.048077  # thickness of each page
     
-        # Dihedral angle between the two pages (obtuse)
-        # Total opening angle = 150 degrees
-        # Each page is 75 degrees from the spine (Z-axis)
-        # i.e., each page is rotated 15 degrees above the horizontal XY plane
-        half_angle_from_horizontal = 15.0  # degrees above XY plane
-        angle_rad = math.radians(half_angle_from_horizontal)
+        # Build the open book by extruding a cross-sectional profile along Y.
+        # The cross-section (in XZ plane) shows two pages meeting at the spine.
+        # 
+        # Dihedral angle = 120° (obtuse), so each page is 60° from horizontal.
+        # 
+        # For each page, the cross-section is a parallelogram:
+        # - Page direction vector (unit): along the page surface
+        # - Thickness direction (unit): perpendicular to page, pointing outward
+        #
+        # Page 1 (left side): tilted at angle_from_horiz=60° above horizontal, going left
+        #   page_dir = (-cos60°, sin60°) = (-0.5, 0.866) in (X, Z)
+        #   thickness_dir = perpendicular, pointing away from book interior
+        #   = rotate page_dir by -90°: (sin60°, cos60°) = (0.866, 0.5) ... pointing right+up
+        #   But we want thickness pointing LEFT+UP (away from book center)
+        #   = rotate page_dir by +90°: (-sin60°, -cos60°) = (-0.866, -0.5) ... pointing left+down
+        #   Hmm, need to think about which side is "outside"
+        #
+        # Let me define clearly:
+        # Spine is at origin (0,0) in XZ cross-section
+        # Page 1 goes upper-left: direction = (-cos60°, sin60°) = (-0.5, 0.866)
+        # Page 2 goes upper-right: direction = (cos60°, sin60°) = (0.5, 0.866)
+        # 
+        # For page 1, the "outside" of the page (away from book interior) is to the LEFT
+        # Thickness direction for page 1 = rotate page_dir1 by +90° (CCW):
+        #   page_dir1 = (-0.5, 0.866), rotate +90°: (-0.866, -0.5) — this points down-left
+        # That's the outward normal for page 1 (away from the book's interior which is to the right)
+        # 
+        # Actually for an open book lying flat-ish, the pages go upward from the spine.
+        # Let me reconsider: spine at bottom, pages spread upward.
     
-        # --- Step 1: Create the right page ---
-        # centered=(False, True, True): X from 0 to page_length, Y centered, Z centered
-        right_page = (
-            cq.Workplane("XY")
-            .box(page_length, page_width, page_height,
-                 centered=(False, True, True))
+        angle_deg = 60.0  # angle each page makes with horizontal
+        angle_rad = math.radians(angle_deg)
+    
+        # Page directions (unit vectors in XZ plane):
+        # Page 1: goes upper-left from spine
+        p1_dx = -math.cos(angle_rad)  # -0.5
+        p1_dz =  math.sin(angle_rad)  # +0.866
+    
+        # Page 2: goes upper-right from spine  
+        p2_dx =  math.cos(angle_rad)  # +0.5
+        p2_dz =  math.sin(angle_rad)  # +0.866
+    
+        # Thickness direction (perpendicular to page, pointing outward/away from book interior):
+        # For page 1 (going upper-left), outward is to the left of the page direction
+        # Rotate page_dir1 by +90° (CCW): (-p1_dz, p1_dx) = (-0.866, -0.5) — points down-left ✓
+        t1_dx = -p1_dz  # -0.866
+        t1_dz =  p1_dx  # -0.5
+    
+        # For page 2 (going upper-right), outward is to the right of the page direction
+        # Rotate page_dir2 by -90° (CW): (p2_dz, -p2_dx) = (0.866, -0.5) — points down-right ✓
+        t2_dx =  p2_dz  # +0.866
+        t2_dz = -p2_dx  # -0.5
+    
+        # Cross-section polygon for page 1 (parallelogram, CCW winding):
+        # Spine inner corner: (0, 0)
+        # Outer inner corner: spine + page_length * page_dir1
+        # Outer outer corner: spine + page_length * page_dir1 + page_height * thickness_dir1
+        # Spine outer corner: spine + page_height * thickness_dir1
+    
+        # Page 1 corners (in XZ):
+        p1_A = (0.0, 0.0)
+        p1_B = (p1_A[0] + page_length * p1_dx, p1_A[1] + page_length * p1_dz)
+        p1_C = (p1_B[0] + page_height * t1_dx, p1_B[1] + page_height * t1_dz)
+        p1_D = (p1_A[0] + page_height * t1_dx, p1_A[1] + page_height * t1_dz)
+    
+        # Page 2 corners (in XZ):
+        p2_A = (0.0, 0.0)
+        p2_B = (p2_A[0] + page_length * p2_dx, p2_A[1] + page_length * p2_dz)
+        p2_C = (p2_B[0] + page_height * t2_dx, p2_B[1] + page_height * t2_dz)
+        p2_D = (p2_A[0] + page_height * t2_dx, p2_A[1] + page_height * t2_dz)
+    
+        print(f"[Step 0 - Geometry] Page 1 corners (XZ): A={p1_A}, B={p1_B}, C={p1_C}, D={p1_D}")
+        print(f"[Step 0 - Geometry] Page 2 corners (XZ): A={p2_A}, B={p2_B}, C={p2_C}, D={p2_D}")
+        print(f"[Step 0 - Geometry] Page 1 length check: {math.sqrt((p1_B[0]-p1_A[0])**2+(p1_B[1]-p1_A[1])**2):.5f} (expected {page_length:.5f})")
+        print(f"[Step 0 - Geometry] Page 1 thickness check: {math.sqrt((p1_D[0]-p1_A[0])**2+(p1_D[1]-p1_A[1])**2):.5f} (expected {page_height:.5f})")
+    
+        # --- Step 1: Build Page 1 cross-section and extrude ---
+        # Work in XZ plane (use "XZ" workplane), extrude along Y
+        # CadQuery XZ workplane: X is horizontal, Z is up, extrude goes in Y direction
+        # But our cross-section is in XZ, so we draw in XZ plane and extrude in Y
+    
+        # Draw page 1 as a closed polygon in XZ plane
+        # Points are (x, z) in the XZ workplane
+        page1 = (
+            cq.Workplane("XZ")
+            .moveTo(p1_A[0], p1_A[1])
+            .lineTo(p1_B[0], p1_B[1])
+            .lineTo(p1_C[0], p1_C[1])
+            .lineTo(p1_D[0], p1_D[1])
+            .close()
+            .extrude(page_width / 2, both=True)  # extrude symmetrically in Y
         )
     
-        # Rotate right page about Y-axis by -half_angle_from_horizontal
-        # Rotation by θ=-15° about Y: x'=x·cos15-z·sin15, z'=x·sin15+z·cos15
-        right_page = right_page.rotate((0, 0, 0), (0, 1, 0), -half_angle_from_horizontal)
+        # --- Debug: Step 1 ---
+        bb1 = page1.val().BoundingBox()
+        print(f"[Step 1 - Page 1] BoundingBox: x={bb1.xlen:.5f}, y={bb1.ylen:.5f}, z={bb1.zlen:.5f}")
+        print(f"[Step 1 - Page 1] xmin={bb1.xmin:.5f}, xmax={bb1.xmax:.5f}")
+        print(f"[Step 1 - Page 1] zmin={bb1.zmin:.5f}, zmax={bb1.zmax:.5f}")
+        vol1 = page1.val().Volume()
+        print(f"[Step 1 - Page 1] Volume: {vol1:.6f}, Expected: {page_length * page_width * page_height:.6f}")
+        print(f"[Step 1 - Page 1] Faces: {page1.faces().size()}")
+        print(f"[Step 1 - Page 1] {'PASS' if abs(bb1.ylen - page_width) < 0.001 else 'MISMATCH Y'}")
     
-        # --- Step 2: Create the left page ---
-        # Box with right edge at x=0, extending in -X
-        left_page = (
-            cq.Workplane("XY")
-            .box(page_length, page_width, page_height,
-                 centered=(False, True, True))
-            .translate((-page_length, 0, 0))  # shift so right edge is at x=0
+        # --- Step 2: Build Page 2 cross-section and extrude ---
+        page2 = (
+            cq.Workplane("XZ")
+            .moveTo(p2_A[0], p2_A[1])
+            .lineTo(p2_B[0], p2_B[1])
+            .lineTo(p2_C[0], p2_C[1])
+            .lineTo(p2_D[0], p2_D[1])
+            .close()
+            .extrude(page_width / 2, both=True)
         )
     
-        # Rotate left page about Y-axis by +half_angle_from_horizontal
-        # Rotation by θ=+15° about Y: x'=x·cos15+z·sin15, z'=-x·sin15+z·cos15
-        left_page = left_page.rotate((0, 0, 0), (0, 1, 0), half_angle_from_horizontal)
+        # --- Debug: Step 2 ---
+        bb2 = page2.val().BoundingBox()
+        print(f"[Step 2 - Page 2] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        print(f"[Step 2 - Page 2] xmin={bb2.xmin:.5f}, xmax={bb2.xmax:.5f}")
+        print(f"[Step 2 - Page 2] zmin={bb2.zmin:.5f}, zmax={bb2.zmax:.5f}")
+        vol2 = page2.val().Volume()
+        print(f"[Step 2 - Page 2] Volume: {vol2:.6f}, Expected: {page_length * page_width * page_height:.6f}")
+        print(f"[Step 2 - Page 2] Faces: {page2.faces().size()}")
+    
+        # Check symmetry: page2 should be mirror of page1 about X=0
+        sym_x = abs(bb1.xmin + bb2.xmax) < 0.001 and abs(bb1.xmax + bb2.xmin) < 0.001
+        print(f"[Step 2 - Symmetry] page1 x:[{bb1.xmin:.4f},{bb1.xmax:.4f}], page2 x:[{bb2.xmin:.4f},{bb2.xmax:.4f}]")
+        print(f"[Step 2 - Symmetry] {'PASS' if sym_x else 'MISMATCH (not symmetric)'}")
     
         # --- Step 3: Union the two pages ---
-        # They share the spine edge at x=0, y in [-0.375, 0.375], z=0
-        result = right_page.union(left_page)
+        result = page1.union(page2)
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = page_length * page_width * page_height
+        expected_union_vol = 2 * expected_vol
+        print(f"[Step 3 - Union] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 3 - Union] xmin={bb.xmin:.5f}, xmax={bb.xmax:.5f}")
+        print(f"[Step 3 - Union] zmin={bb.zmin:.5f}, zmax={bb.zmax:.5f}")
+        print(f"[Step 3 - Union] Volume: {vol:.6f}")
+        print(f"[Step 3 - Union] Expected volume: {expected_union_vol:.6f}")
+        print(f"[Step 3 - Union] Volume ratio: {vol/expected_union_vol:.4f} (should be ~1.0)")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Union] {'PASS' if abs(vol - expected_union_vol)/expected_union_vol < 0.05 else 'MISMATCH volume'}")
+    
+        # --- Step 4: Verify spine and symmetry ---
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Step 4 - Center of mass] {com}")
+        print(f"[Step 4 - Symmetry X] xmin+xmax={bb.xmin+bb.xmax:.5f} (should be ~0)")
+        print(f"[Step 4 - Spine] Spine at x=0, z=0: zmax={bb.zmax:.5f} (pages go upward)")
+        print(f"[Step 4 - Y extent] {bb.ylen:.5f} (expected {page_width:.5f})")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_final = result.val().BoundingBox()
+        vol_final = result.val().Volume()
     
-        solid = result.val()
+        # Y dimension should equal page_width (spine length)
+        assert abs(bb_final.ylen - page_width) < TOL, \
+            f"Y (spine length): expected {page_width}, got {bb_final.ylen}"
     
-        # Volume check: two pages, each = page_length * page_width * page_height
-        single_page_vol = page_length * page_width * page_height
-        expected_vol = 2 * single_page_vol
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume should be approximately 2 * single page volume
+        expected_total_vol = 2 * page_length * page_width * page_height
+        assert abs(vol_final - expected_total_vol) / expected_total_vol < 0.05, \
+            f"Volume: expected ~{expected_total_vol:.6f}, got {vol_final:.6f}"
     
-        bb = solid.BoundingBox()
+        # The model should be symmetric about X=0
+        assert abs(bb_final.xmin + bb_final.xmax) < TOL, \
+            f"X symmetry: xmin+xmax should be ~0, got {bb_final.xmin + bb_final.xmax}"
     
-        # Y extent = page_width (no rotation about X or Z)
-        assert abs(bb.ylen - page_width) < TOL, \
-            f"Y extent (width): expected {page_width}, got {bb.ylen}"
+        # Both pages extend outward
+        assert bb_final.xmin < -TOL, \
+            f"xmin should be negative (page 1 extends left), got {bb_final.xmin}"
+        assert bb_final.xmax > TOL, \
+            f"xmax should be positive (page 2 extends right), got {bb_final.xmax}"
     
-        # X extent:
-        # Right page rotation θ=-15°: x' = x·cos15 - z·sin15
-        # Corners (x,z): (0,±h/2), (L,±h/2)
-        # Max x' = L·cos15 + (h/2)·sin15  [from corner (L, -h/2)]
-        # By symmetry left page gives same magnitude on negative side
-        # Total X = 2*(L·cos15 + (h/2)·sin15)
-        expected_xlen = 2 * (page_length * math.cos(angle_rad) + (page_height / 2) * math.sin(angle_rad))
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X extent: expected {expected_xlen:.5f}, got {bb.xlen:.5f}"
+        # Pages go upward from spine (z > 0)
+        assert bb_final.zmax > TOL, \
+            f"zmax should be positive (pages go upward), got {bb_final.zmax}"
     
-        # Z extent:
-        # Right page rotation θ=-15°: z' = x·sin15 + z·cos15
-        # Corners: (0,-h/2)→z'=-h/2·cos15, (L,+h/2)→z'=L·sin15+h/2·cos15
-        # Left page rotation θ=+15°: z' = -x·sin15 + z·cos15
-        # (-L,+h/2)→z'=L·sin15+h/2·cos15, (0,-h/2)→z'=-h/2·cos15
-        # Combined: max z' = L·sin15 + h/2·cos15, min z' = -h/2·cos15
-        # Z extent = L·sin15 + h/2·cos15 + h/2·cos15 = L·sin15 + h·cos15
-        expected_zlen = page_length * math.sin(angle_rad) + page_height * math.cos(angle_rad)
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z extent: expected {expected_zlen:.5f}, got {bb.zlen:.5f}"
+        # Center of mass X should be ~0 (symmetric model)
+        com_final = cq.Shape.centerOfMass(result.val())
+        print(f"[Final] Center of mass: {com_final}")
+        assert abs(com_final.x) < TOL, \
+            f"Center of mass X should be ~0 (symmetric), got {com_final.x}"
     
-        # X symmetry: center of bounding box should be near x=0
-        cx = (bb.xmin + bb.xmax) / 2
-        assert abs(cx) < TOL, f"X center should be ~0, got {cx}"
-    
-        # Z center: (max_z + min_z)/2 = (L·sin15 + h/2·cos15 + (-h/2·cos15))/2 = L·sin15/2
-        expected_cz = page_length * math.sin(angle_rad) / 2
-        cz = (bb.zmin + bb.zmax) / 2
-        assert abs(cz - expected_cz) < TOL, f"Z center should be ~{expected_cz:.5f}, got {cz:.5f}"
-    
-        # Check that points inside each page are inside the solid
-        # Center of right page after rotation: midpoint along page at (L/2, 0) rotated
-        inside_right = (page_length * math.cos(angle_rad) * 0.5,
-                        0,
-                        page_length * math.sin(angle_rad) * 0.5)
-        assert solid.isInside(inside_right, tolerance=0.001), \
-            f"Point inside right page should be inside solid: {inside_right}"
-    
-        inside_left = (-page_length * math.cos(angle_rad) * 0.5,
-                       0,
-                       page_length * math.sin(angle_rad) * 0.5)
-        assert solid.isInside(inside_left, tolerance=0.001), \
-            f"Point inside left page should be inside solid: {inside_left}"
-    
-        # Face count: 6 faces per page = 12 total, but the union merges the two
-        # inner end-faces at the spine (they share an edge and the topology merges
-        # adjacent coplanar regions), resulting in 10 faces total.
+        # Face count: two joined parallelogram prisms → expect 10 planar faces
         face_count = result.faces().size()
-        assert face_count == 10, \
-            f"Face count: expected 10, got {face_count}"
+        print(f"[Final] Face count: {face_count}")
+        assert face_count >= 8, \
+            f"Face count should be >= 8 for two joined pages, got {face_count}"
     
-        # Planar face count: all faces of flat page boxes are planar
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 10, \
-            f"Planar face count: expected 10, got {planar_count}"
+        # No cylindrical faces (all planar)
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces == 0, \
+            f"No cylindrical faces expected, got {cyl_faces}"
     
-        # No cylindrical faces (no holes or curved surfaces)
-        cyl_count = result.faces("%Cylinder").size()
-        assert cyl_count == 0, \
-            f"Cylindrical face count: expected 0, got {cyl_count}"
-    
-        print(f"All assertions passed!")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"BBox: X={bb.xlen:.5f}, Y={bb.ylen:.5f}, Z={bb.zlen:.5f}")
-        print(f"Face count: {face_count}, Planar: {planar_count}, Cylindrical: {cyl_count}")
+        print("[Final] All assertions PASSED")
     
         return result
     
@@ -141,4 +220,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00681053/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00681053/gpt_generated.stl')

@@ -10,125 +10,160 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_size   = 80.0      # outer square side length
-        inner_size   = 74.0      # inner square side length (3mm wall each side)
-        height       = 20.0      # extrusion height
-        cut_depth    = 17.0      # inner cut depth (leaves 3mm bottom)
-        outer_radius = 5.0       # outer corner radius
-        inner_radius = 4.0       # inner corner radius
+        outer_size   = 80.0   # outer square side length
+        outer_radius = 8.0    # outer corner fillet radius
+        inner_size   = 70.0   # inner square side length
+        inner_radius = 6.0    # inner corner fillet radius
+        extrude_h    = 40.0   # extrusion height
+        cut_depth    = 35.0   # inner cut depth (leaves 5mm base)
     
-        # --- Step 1: Draw outer square with rounded corners and extrude ---
-        outer_sketch = (
-            cq.Sketch()
+        # ---------------------------------------------------------------
+        # Step 1: Outer rounded-square solid
+        # Build outer profile using fluent API: rect + fillet edges
+        # ---------------------------------------------------------------
+        outer_solid = (
+            cq.Workplane("XY")
             .rect(outer_size, outer_size)
-            .vertices()
+            .extrude(extrude_h)
+            .edges("|Z")
             .fillet(outer_radius)
         )
     
-        result = (
-            cq.Workplane("XY")
-            .placeSketch(outer_sketch)
-            .extrude(height)
-        )
+        # --- Debug: Step 1 ---
+        bb = outer_solid.val().BoundingBox()
+        vol = outer_solid.val().Volume()
+        face_count = outer_solid.faces().size()
+        print(f"[Step 1 - Outer solid] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Outer solid] Expected approx: x≈{outer_size}, y≈{outer_size}, z={extrude_h}")
+        print(f"[Step 1 - Outer solid] Volume: {vol:.2f}")
+        print(f"[Step 1 - Outer solid] Face count: {face_count}")
+        cyl_outer = outer_solid.faces("%Cylinder").size()
+        print(f"[Step 1 - Outer solid] Cylindrical faces: {cyl_outer} (expected 4 for 4 rounded vertical edges)")
+        print(f"[Step 1 - Outer solid] Z extent: {'PASS' if abs(bb.zlen - extrude_h) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 1 - Outer solid] X extent: {'PASS' if abs(bb.xlen - outer_size) < 0.1 else 'MISMATCH'}")
     
-        # --- Step 2: On the top face, draw inner square with rounded corners ---
-        # Negatively extrude (cut) downward by cut_depth, leaving a bottom
-        inner_sketch = (
-            cq.Sketch()
+        # ---------------------------------------------------------------
+        # Step 2: Inner rounded-square cutter solid (separate body)
+        # Build inner profile: rect + fillet vertical edges, height = cut_depth
+        # Position it so it cuts from the top down to cut_depth
+        # The cutter sits from z=(extrude_h - cut_depth) to z=extrude_h
+        # ---------------------------------------------------------------
+        inner_cutter = (
+            cq.Workplane("XY")
+            .workplane(offset=extrude_h - cut_depth)   # start at z = 5mm (base floor thickness)
             .rect(inner_size, inner_size)
-            .vertices()
+            .extrude(cut_depth)
+            .edges("|Z")
             .fillet(inner_radius)
         )
     
-        result = (
-            result
-            .faces(">Z")
-            .workplane()
-            .placeSketch(inner_sketch)
-            .extrude(-cut_depth, combine="cut")
-        )
+        # --- Debug: Step 2 ---
+        bb_c = inner_cutter.val().BoundingBox()
+        vol_c = inner_cutter.val().Volume()
+        print(f"[Step 2 - Inner cutter] BoundingBox: x={bb_c.xlen:.2f}, y={bb_c.ylen:.2f}, z={bb_c.zlen:.2f}")
+        print(f"[Step 2 - Inner cutter] z range: [{bb_c.zmin:.2f}, {bb_c.zmax:.2f}]")
+        print(f"[Step 2 - Inner cutter] Expected z range: [{extrude_h - cut_depth:.2f}, {extrude_h:.2f}]")
+        print(f"[Step 2 - Inner cutter] Volume: {vol_c:.2f}")
+        cyl_inner = inner_cutter.faces("%Cylinder").size()
+        print(f"[Step 2 - Inner cutter] Cylindrical faces: {cyl_inner} (expected 4)")
+        print(f"[Step 2 - Inner cutter] Z extent: {'PASS' if abs(bb_c.zlen - cut_depth) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 2 - Inner cutter] X extent: {'PASS' if abs(bb_c.xlen - inner_size) < 0.1 else 'MISMATCH'}")
     
-        # --- Final object verification ---
-        TOL = 0.5   # slightly relaxed for rounded-corner area approximations
+        # ---------------------------------------------------------------
+        # Step 3: Boolean cut — subtract inner cutter from outer solid
+        # ---------------------------------------------------------------
+        result = outer_solid.cut(inner_cutter)
     
-        # 1. Bounding box: should be outer_size × outer_size × height
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - outer_size) < TOL, \
-            f"BBox X: expected {outer_size}, got {bb.xlen}"
-        assert abs(bb.ylen - outer_size) < TOL, \
-            f"BBox Y: expected {outer_size}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, \
-            f"BBox Z: expected {height}, got {bb.zlen}"
+        # --- Debug: Step 3 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        face_count2 = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 3 - After cut] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 3 - After cut] Volume: {vol2:.2f} (was {vol:.2f})")
+        print(f"[Step 3 - After cut] Face count: {face_count2}")
+        print(f"[Step 3 - After cut] Cylindrical faces: {cyl_faces} (expected >= 8)")
+        print(f"[Step 3 - After cut] Volume reduced: {'PASS' if vol2 < vol else 'MISMATCH'}")
+        print(f"[Step 3 - After cut] Z extent unchanged: {'PASS' if abs(bb2.zlen - extrude_h) < 0.1 else 'MISMATCH'}")
     
-        # 2. The object should be centered at X=0, Y=0
-        center = result.val().Center()
-        assert abs(center.x) < TOL, \
-            f"Center X: expected 0, got {center.x}"
-        assert abs(center.y) < TOL, \
-            f"Center Y: expected 0, got {center.y}"
+        # ---------------------------------------------------------------
+        # Step 4: Verify hollow interior
+        # ---------------------------------------------------------------
+        solid_shape = result.val()
     
-        # 3. Volume check:
-        # Outer volume (square with rounded corners) * height
-        # minus inner cutout (smaller square with rounded corners) * cut_depth
-        outer_area = outer_size**2 - (4 - math.pi) * outer_radius**2
-        inner_area = inner_size**2 - (4 - math.pi) * inner_radius**2
-        expected_vol = outer_area * height - inner_area * cut_depth
-        actual_vol = result.val().Volume()
-        rel_err = abs(actual_vol - expected_vol) / expected_vol
-        assert rel_err < 0.02, \
-            f"Volume: expected ~{expected_vol:.1f}, got {actual_vol:.1f}, rel_err={rel_err:.4f}"
+        # Point inside the cavity (center, mid-height of cut region)
+        cavity_z = (extrude_h - cut_depth) + cut_depth / 2   # z = 5 + 17.5 = 22.5
+        cavity_point = (0.0, 0.0, cavity_z)
+        # Point inside the wall material (near outer edge, mid-height)
+        wall_point = (outer_size / 2 - 2.0, 0.0, extrude_h / 2)
+        # Point inside the base floor (center, 2.5mm from bottom)
+        base_point = (0.0, 0.0, 2.5)
     
-        # 4. Top face should be at z = height (annular ring)
-        top_faces = result.faces(">Z")
-        assert top_faces.size() >= 1, \
-            f"Top faces: expected at least 1, got {top_faces.size()}"
-        top_bb = top_faces.val().BoundingBox()
-        assert abs(top_bb.zmin - height) < TOL, \
-            f"Top face Z: expected {height}, got {top_bb.zmin}"
+        inside_cavity = solid_shape.isInside(cavity_point)
+        inside_wall   = solid_shape.isInside(wall_point)
+        inside_base   = solid_shape.isInside(base_point)
     
-        # 5. Bottom face should be at z = 0
-        bottom_faces = result.faces("<Z")
-        assert bottom_faces.size() >= 1, \
-            f"Bottom faces: expected at least 1, got {bottom_faces.size()}"
-        bot_bb = bottom_faces.val().BoundingBox()
-        assert abs(bot_bb.zmax - 0.0) < TOL, \
-            f"Bottom face Z: expected 0, got {bot_bb.zmax}"
+        print(f"[Step 4 - Hollow check] Cavity point {cavity_point}: isInside={inside_cavity} (expected False)")
+        print(f"[Step 4 - Hollow check] Wall point   {wall_point}: isInside={inside_wall} (expected True)")
+        print(f"[Step 4 - Hollow check] Base point   {base_point}: isInside={inside_base} (expected True)")
+        print(f"[Step 4 - Hollow check] Cavity hollow: {'PASS' if not inside_cavity else 'MISMATCH'}")
+        print(f"[Step 4 - Hollow check] Wall solid:    {'PASS' if inside_wall else 'MISMATCH'}")
+        print(f"[Step 4 - Hollow check] Base solid:    {'PASS' if inside_base else 'MISMATCH'}")
     
-        # 6. Check that a point inside the inner cavity is NOT inside the solid
-        inner_point = (0.0, 0.0, height / 2)
-        assert not result.val().isInside(inner_point), \
-            f"Inner cavity point {inner_point} should be outside the solid (hollow)"
+        # ---------------------------------------------------------------
+        # Final object verification
+        # ---------------------------------------------------------------
+        TOL = 0.5
     
-        # 7. Check that a point in the wall IS inside the solid
-        wall_point = (outer_size / 2 - 1.5, 0.0, height / 2)
-        assert result.val().isInside(wall_point), \
-            f"Wall point {wall_point} should be inside the solid"
+        # Bounding box
+        bb_f = result.val().BoundingBox()
+        assert abs(bb_f.xlen - outer_size) < TOL, \
+            f"X extent: expected {outer_size}, got {bb_f.xlen:.3f}"
+        assert abs(bb_f.ylen - outer_size) < TOL, \
+            f"Y extent: expected {outer_size}, got {bb_f.ylen:.3f}"
+        assert abs(bb_f.zlen - extrude_h) < TOL, \
+            f"Z extent: expected {extrude_h}, got {bb_f.zlen:.3f}"
     
-        # 8. Check that a point in the bottom IS inside the solid
-        floor_z = height - cut_depth   # = 3.0
-        bottom_point = (0.0, 0.0, floor_z / 2)
-        assert result.val().isInside(bottom_point), \
-            f"Bottom point {bottom_point} should be inside the solid"
+        # Volume must be reduced after cut
+        assert result.val().Volume() < vol, \
+            f"Volume after cut ({result.val().Volume():.1f}) should be less than outer solid ({vol:.1f})"
+        assert result.val().Volume() > 0, \
+            f"Volume must be positive, got {result.val().Volume():.1f}"
     
-        # 9. Check that a point just above the inner floor IS inside the cavity
-        above_floor_point = (0.0, 0.0, floor_z + 1.0)
-        assert not result.val().isInside(above_floor_point), \
-            f"Point above inner floor {above_floor_point} should be in the cavity (outside solid)"
+        # Approximate volume check
+        # Outer vol ≈ outer_size^2*h - corner_corrections; use actual vol from step 1
+        # Inner cut vol ≈ inner_size^2*cut_depth - corner_corrections; use actual vol_c
+        expected_vol = vol - vol_c
+        print(f"[Final] Expected volume (outer - cutter): {expected_vol:.2f}, actual: {result.val().Volume():.2f}")
+        assert abs(result.val().Volume() - expected_vol) / expected_vol < 0.02, \
+            f"Volume mismatch: expected ~{expected_vol:.1f}, got {result.val().Volume():.1f}"
     
-        # 10. Verify there are planar faces (top ring, bottom, inner floor, walls)
-        planar_faces = result.faces("%Plane")
-        assert planar_faces.size() >= 3, \
-            f"Planar faces: expected at least 3, got {planar_faces.size()}"
+        # Hollow cavity
+        assert not solid_shape.isInside(cavity_point), \
+            f"Cavity center {cavity_point} should be outside solid (hollow), but isInside=True"
     
-        # 11. Verify cylindrical faces exist (from rounded corners)
-        cyl_faces = result.faces("%Cylinder")
-        assert cyl_faces.size() >= 1, \
-            f"Cylindrical faces: expected at least 1 (rounded corners), got {cyl_faces.size()}"
+        # Wall material
+        assert solid_shape.isInside(wall_point), \
+            f"Wall point {wall_point} should be inside solid, but isInside=False"
     
+        # Base floor (5mm base remains)
+        assert solid_shape.isInside(base_point), \
+            f"Base floor point {base_point} should be inside solid, but isInside=False"
+    
+        # Face count > 6
+        assert result.faces().size() > 6, \
+            f"Face count should be > 6 for a rounded hollow mold, got {result.faces().size()}"
+    
+        # Cylindrical faces: outer 4 + inner 4 = at least 8
+        assert result.faces("%Cylinder").size() >= 8, \
+            f"Expected >= 8 cylindrical faces, got {result.faces('%Cylinder').size()}"
+    
+        print("\n[Final verification] All assertions PASSED ✓")
         return result
+    
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00997753/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00997753/gpt_generated.stl')

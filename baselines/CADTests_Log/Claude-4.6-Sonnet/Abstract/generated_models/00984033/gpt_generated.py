@@ -6,125 +6,144 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        plate_length = 200.0   # X direction
-        plate_width  = 80.0    # Y direction
-        plate_height = 5.0     # Z direction (thickness)
+        plate_length = 200.0   # X dimension
+        plate_width  = 100.0   # Y dimension
+        plate_thick  = 5.0     # Z dimension
     
-        hole_diameter = 10.0
+        hole_diameter = 10.0   # diameter of each circular cutout
         hole_radius   = hole_diameter / 2.0
     
-        # Near top-left corner:
-        # "top" in XY plane = max Y side, "left" = min X side
-        # Holes aligned along X (length), near top-left
-        x_start_offset = 20.0   # distance from left edge to first hole center
-        y_offset_from_top = 15.0  # distance from top edge to hole centers
-        hole_spacing = 20.0      # center-to-center spacing along X
+        # Hole centers: near top-left corner, aligned along X (length direction)
+        # Plate X range: [-100, 100], Y range: [-50, 50]
+        # Top-left corner: X=-100, Y=50
+        # Place holes near top-left: Y = 30 (20mm from top edge)
+        # X positions: -70, -50, -30 (30mm from left edge, then 20mm spacing)
+        hole_y      = 30.0
+        hole_x_start = -70.0
+        hole_spacing = 20.0
+        hole_positions = [
+            (hole_x_start + i * hole_spacing, hole_y)
+            for i in range(3)
+        ]
     
-        # Plate is centered at origin by default in CadQuery
-        # So X ranges from -100 to +100, Y ranges from -40 to +40
-        plate_x_min = -plate_length / 2.0
-        plate_y_max = plate_width / 2.0
+        # --- Step 1: Create the base rectangular plate ---
+        result = cq.Workplane("XY").box(plate_length, plate_width, plate_thick)
     
-        # Hole centers in absolute coordinates
-        hole_y = plate_y_max - y_offset_from_top  # near top edge
-        hole_x1 = plate_x_min + x_start_offset
-        hole_x2 = hole_x1 + hole_spacing
-        hole_x3 = hole_x2 + hole_spacing
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = plate_length * plate_width * plate_thick
+        print(f"[Step 1 - Base Plate] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Plate] Expected:    x={plate_length:.2f}, y={plate_width:.2f}, z={plate_thick:.2f}")
+        print(f"[Step 1 - Base Plate] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Base Plate] Faces: {result.faces().size()} (expected 6 for a box)")
+        print(f"[Step 1 - Base Plate] {'PASS' if abs(bb.xlen - plate_length) < 0.01 and abs(bb.ylen - plate_width) < 0.01 and abs(bb.zlen - plate_thick) < 0.01 else 'MISMATCH: dimensions wrong'}")
     
-        hole_centers = [(hole_x1, hole_y), (hole_x2, hole_y), (hole_x3, hole_y)]
-    
-        # --- Step 1: Create the rectangular base plate ---
-        result = cq.Workplane("XY").box(plate_length, plate_width, plate_height)
-    
-        # --- Step 2: Cut three circular holes near the top-left corner ---
+        # --- Step 2: Cut three circular holes near top-left, along the length ---
+        # Use pushPoints to place hole centers, then cutThruAll
         result = (
             result
             .faces(">Z").workplane()
-            .pushPoints(hole_centers)
-            .hole(hole_diameter)
+            .pushPoints(hole_positions)
+            .circle(hole_radius)
+            .cutThruAll()
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        hole_vol_each = math.pi * hole_radius**2 * plate_thick
+        expected_vol2 = expected_vol - 3 * hole_vol_each
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Holes] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Holes] Volume: {vol2:.4f}, Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - Holes] Cylindrical faces: {cyl_faces} (expected 3, one per hole)")
+        print(f"[Step 2 - Holes] Total faces: {result.faces().size()} (expected 6 + 3*2 = 12 for 3 through-holes)")
+        print(f"[Step 2 - Holes] Volume PASS: {abs(vol2 - expected_vol2) < 0.5}")
+        print(f"[Step 2 - Holes] Cyl faces {'PASS' if cyl_faces == 3 else 'MISMATCH: expected 3 cylindrical faces'}")
+    
+        # --- Step 3: Verify hole positions by checking geometry ---
+        # Check that the solid is NOT present at hole centers (holes go through)
+        solid = result.val()
+        for i, (hx, hy) in enumerate(hole_positions):
+            # Point inside the hole (at mid-thickness)
+            pt_inside_hole = (hx, hy, 0.0)
+            # Point just outside the hole radius (should be inside solid)
+            pt_outside_hole = (hx + hole_radius + 1.0, hy, 0.0)
+            inside_hole = solid.isInside(pt_inside_hole)
+            outside_hole = solid.isInside(pt_outside_hole)
+            print(f"[Step 3 - Hole {i+1}] Center ({hx:.1f}, {hy:.1f}, 0): isInside={inside_hole} (expected False - it's a hole)")
+            print(f"[Step 3 - Hole {i+1}] Near ({hx + hole_radius + 1.0:.1f}, {hy:.1f}, 0): isInside={outside_hole} (expected True - solid material)")
+    
+        # Check that holes are in the top-left region
+        print(f"[Step 3 - Position] Hole Y={hole_y:.1f} (top-left region, plate top edge at Y=50.0)")
+        print(f"[Step 3 - Position] Hole X range: {hole_x_start:.1f} to {hole_x_start + 2*hole_spacing:.1f} (left region, plate left edge at X=-100.0)")
+        print(f"[Step 3 - Position] Holes are in top-left: {'PASS' if hole_y > 0 and hole_x_start < 0 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_final = result.val().BoundingBox()
     
-        # Check bounding box
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - plate_length) < TOL, \
-            f"X length: expected {plate_length}, got {bb.xlen}"
-        assert abs(bb.ylen - plate_width) < TOL, \
-            f"Y width: expected {plate_width}, got {bb.ylen}"
-        assert abs(bb.zlen - plate_height) < TOL, \
-            f"Z height: expected {plate_height}, got {bb.zlen}"
+        # Bounding box should match the plate (holes don't change outer dimensions)
+        assert abs(bb_final.xlen - plate_length) < TOL, \
+            f"X length: expected {plate_length}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - plate_width) < TOL, \
+            f"Y width: expected {plate_width}, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - plate_thick) < TOL, \
+            f"Z thickness: expected {plate_thick}, got {bb_final.zlen}"
     
-        # Check volume: plate minus three cylindrical holes
-        solid_vol = plate_length * plate_width * plate_height
-        hole_vol  = 3 * math.pi * hole_radius**2 * plate_height
-        expected_vol = solid_vol - hole_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Volume: plate minus 3 cylindrical holes
+        vol_final = result.val().Volume()
+        hole_vol_total = 3 * math.pi * hole_radius**2 * plate_thick
+        expected_vol_final = plate_length * plate_width * plate_thick - hole_vol_total
+        assert abs(vol_final - expected_vol_final) / expected_vol_final < 0.01, \
+            f"Volume: expected ~{expected_vol_final:.2f}, got {vol_final:.2f}"
     
-        # Check cylindrical faces: 3 holes × 1 cylindrical face each = 3
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 3, \
-            f"Cylindrical faces: expected 3, got {cyl_faces}"
+        # Exactly 3 cylindrical faces (one per hole)
+        assert result.faces("%Cylinder").size() == 3, \
+            f"Cylindrical faces: expected 3, got {result.faces('%Cylinder').size()}"
     
-        # Check circular edges: each hole has 2 circular edges (top and bottom) = 6 total
-        circ_edges = result.edges("%Circle").size()
-        assert circ_edges == 6, \
-            f"Circular edges: expected 6, got {circ_edges}"
+        # Total faces: 6 (box) + 3 (cylinder walls) + 3*2 (top/bottom rings) = 12
+        # Actually: 2 flat faces (top/bottom) each have 3 holes punched = still 2 faces but with holes
+        # So: 2 (top/bottom) + 4 (sides) + 3 (cylinder walls) = 9 faces
+        total_faces = result.faces().size()
+        assert total_faces == 9, \
+            f"Total faces: expected 9, got {total_faces}"
     
-        # Verify holes exist using isInside:
-        # A point at the center of each hole (mid-height) should be OUTSIDE the solid
-        shape = result.val()
-        mid_z = 0.0  # mid-height of plate (centered at z=0)
-        for (hx, hy) in hole_centers:
-            point_in_hole = cq.Vector(hx, hy, mid_z)
-            assert not shape.isInside(point_in_hole), \
-                f"Point ({hx},{hy},{mid_z}) should be outside solid (inside hole), but isInside returned True"
+        # Holes should be through-holes: points at hole centers should be outside the solid
+        solid_final = result.val()
+        for i, (hx, hy) in enumerate(hole_positions):
+            assert not solid_final.isInside((hx, hy, 0.0)), \
+                f"Hole {i+1} at ({hx}, {hy}, 0): expected point to be outside solid (inside hole)"
     
-        # Verify solid material exists between holes (a point between hole 1 and hole 2)
-        between_x = (hole_x1 + hole_x2) / 2.0
-        # Offset slightly in Y away from hole center to be in solid material
-        between_y = hole_y - hole_radius - 2.0
-        point_in_solid = cq.Vector(between_x, between_y, mid_z)
-        assert shape.isInside(point_in_solid), \
-            f"Point ({between_x},{between_y},{mid_z}) should be inside solid, but isInside returned False"
+        # Holes are in the top-left region: Y > 0 (top half), X < 0 (left half)
+        assert hole_y > 0, f"Holes should be in top half (Y>0), got hole_y={hole_y}"
+        assert hole_x_start < 0, f"Holes should start in left half (X<0), got hole_x_start={hole_x_start}"
+        assert hole_x_start + 2 * hole_spacing < 0, \
+            f"All holes should be in left half (X<0), rightmost hole X={hole_x_start + 2*hole_spacing}"
     
-        # Verify holes are near top-left: all hole Y coords should be > 0 (upper half)
-        assert hole_y > 0, \
-            f"Holes should be in upper half (Y>0), got hole_y={hole_y}"
+        # Holes are symmetric among themselves: equal spacing
+        for i in range(1, 3):
+            x_prev = hole_positions[i-1][0]
+            x_curr = hole_positions[i][0]
+            assert abs((x_curr - x_prev) - hole_spacing) < TOL, \
+                f"Hole spacing {i}: expected {hole_spacing}, got {x_curr - x_prev}"
     
-        # All hole X coords should be in left half (< 0)
-        assert all(hx < 0 for hx, _ in hole_centers), \
-            f"Holes should be in left half (X<0), got X coords: {[hx for hx,_ in hole_centers]}"
+        # All holes at same Y (aligned along length)
+        for i, (hx, hy) in enumerate(hole_positions):
+            assert abs(hy - hole_y) < TOL, \
+                f"Hole {i+1} Y: expected {hole_y}, got {hy}"
     
-        # Verify holes are aligned along X (same Y)
-        ys = [hy for _, hy in hole_centers]
-        assert all(abs(y - ys[0]) < TOL for y in ys), \
-            f"All holes should have same Y coordinate, got: {ys}"
-    
-        # Verify spacing between consecutive holes
-        xs = [hx for hx, _ in hole_centers]
-        assert abs(xs[1] - xs[0] - hole_spacing) < TOL, \
-            f"Spacing between hole 1 and 2: expected {hole_spacing}, got {xs[1]-xs[0]}"
-        assert abs(xs[2] - xs[1] - hole_spacing) < TOL, \
-            f"Spacing between hole 2 and 3: expected {hole_spacing}, got {xs[2]-xs[1]}"
-    
-        # Verify holes are much smaller than the plate
-        assert hole_diameter < plate_length / 5, \
-            f"Holes should be much smaller than plate length: {hole_diameter} vs {plate_length}"
-        assert hole_diameter < plate_width / 5, \
-            f"Holes should be much smaller than plate width: {hole_diameter} vs {plate_width}"
-    
+        print("\n[Final Verification] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00984033/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00984033/gpt_generated.stl')

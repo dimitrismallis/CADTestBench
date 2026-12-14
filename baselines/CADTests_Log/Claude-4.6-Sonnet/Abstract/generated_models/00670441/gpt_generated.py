@@ -10,94 +10,164 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        diameter = 20.0   # circumscribed circle diameter (vertex-to-vertex)
-        height   = 10.0   # extrusion height
+        diameter = 40.0   # circumscribed circle diameter (vertex-to-vertex)
+        radius   = diameter / 2.0
+        height   = 20.0
+        n_sides  = 8
     
-        # --- Step 1: Create a regular octagon on the XY plane ---
-        # polygon(nSides, diameter) creates a regular polygon inscribed in a circle
-        # of the given diameter (vertex-to-vertex)
-        octagon_profile = cq.Workplane("XY").polygon(8, diameter)
+        # --- Step 1: Create regular octagon profile and extrude ---
+        # CadQuery's polygon(nSides, diameter) creates a regular polygon
+        # inscribed in a circle of the given diameter (vertex-to-vertex)
+        result = (
+            cq.Workplane("XY")
+            .polygon(n_sides, diameter)
+            .extrude(height)
+        )
     
-        # --- Step 2: Extrude the octagon upward along +Z ---
-        result = octagon_profile.extrude(height)
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Octagon Extrude] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+    
+        # For a regular octagon inscribed in circle of radius r:
+        # The flat-to-flat distance = 2 * r * cos(π/8)
+        flat_to_flat = 2 * radius * math.cos(math.pi / 8)
+        print(f"[Step 1 - Octagon Extrude] Expected flat-to-flat: {flat_to_flat:.4f}")
+        print(f"[Step 1 - Octagon Extrude] Expected vertex-to-vertex (diameter): {diameter:.4f}")
+    
+        # BoundingBox x and y should equal the vertex-to-vertex diameter
+        # (since vertices lie on the circumscribed circle)
+        # Actually for a polygon aligned with a flat edge at top/bottom,
+        # the bounding box may differ. Let's check both x and y.
+        print(f"[Step 1 - Octagon Extrude] BBox xlen={bb.xlen:.4f}, ylen={bb.ylen:.4f} (expected ~{diameter:.4f})")
+        print(f"[Step 1 - Octagon Extrude] BBox zlen={bb.zlen:.4f} (expected {height:.4f})")
+    
+        # Volume of regular octagon: A = 2*(1+sqrt(2))*s^2 where s = side length
+        # side length s = 2 * r * sin(π/8)
+        s = 2 * radius * math.sin(math.pi / 8)
+        area_octagon = 2 * (1 + math.sqrt(2)) * s**2
+        expected_volume = area_octagon * height
+        actual_volume = result.val().Volume()
+        print(f"[Step 1 - Octagon Extrude] Side length s={s:.4f}")
+        print(f"[Step 1 - Octagon Extrude] Octagon area={area_octagon:.4f}")
+        print(f"[Step 1 - Octagon Extrude] Volume: actual={actual_volume:.4f}, expected={expected_volume:.4f}")
+        print(f"[Step 1 - Octagon Extrude] Volume {'PASS' if abs(actual_volume - expected_volume) / expected_volume < 0.01 else 'MISMATCH'}")
+    
+        # Face counts: 8 rectangular side faces + 2 flat end faces (top + bottom) = 10
+        face_count = result.faces().size()
+        print(f"[Step 1 - Octagon Extrude] Face count: {face_count} (expected 10)")
+        print(f"[Step 1 - Octagon Extrude] Face count {'PASS' if face_count == 10 else 'MISMATCH'}")
+    
+        # Edge counts: 8 top + 8 bottom + 8 vertical = 24
+        edge_count = result.edges().size()
+        print(f"[Step 1 - Octagon Extrude] Edge count: {edge_count} (expected 24)")
+        print(f"[Step 1 - Octagon Extrude] Edge count {'PASS' if edge_count == 24 else 'MISMATCH'}")
+    
+        # Vertex counts: 8 top + 8 bottom = 16
+        vertex_count = result.vertices().size()
+        print(f"[Step 1 - Octagon Extrude] Vertex count: {vertex_count} (expected 16)")
+        print(f"[Step 1 - Octagon Extrude] Vertex count {'PASS' if vertex_count == 16 else 'MISMATCH'}")
+    
+        # No cylindrical faces
+        cyl_face_count = result.faces("%Cylinder").size()
+        print(f"[Step 1 - Octagon Extrude] Cylindrical faces: {cyl_face_count} (expected 0)")
+        print(f"[Step 1 - Octagon Extrude] Cylindrical faces {'PASS' if cyl_face_count == 0 else 'MISMATCH'}")
+    
+        # All faces should be planar
+        plane_face_count = result.faces("%Plane").size()
+        print(f"[Step 1 - Octagon Extrude] Planar faces: {plane_face_count} (expected 10)")
+        print(f"[Step 1 - Octagon Extrude] Planar faces {'PASS' if plane_face_count == 10 else 'MISMATCH'}")
+    
+        # Top face at max Z
+        top_face_z = result.faces(">Z").val().Center().z
+        print(f"[Step 1 - Octagon Extrude] Top face center Z: {top_face_z:.4f} (expected {height:.4f})")
+        print(f"[Step 1 - Octagon Extrude] Top face Z {'PASS' if abs(top_face_z - height) < 0.01 else 'MISMATCH'}")
+    
+        # Bottom face at min Z
+        bot_face_z = result.faces("<Z").val().Center().z
+        print(f"[Step 1 - Octagon Extrude] Bottom face center Z: {bot_face_z:.4f} (expected 0.0)")
+        print(f"[Step 1 - Octagon Extrude] Bottom face Z {'PASS' if abs(bot_face_z - 0.0) < 0.01 else 'MISMATCH'}")
+    
+        # Center of mass should be at (0, 0, height/2)
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Step 1 - Octagon Extrude] Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        print(f"[Step 1 - Octagon Extrude] CoM {'PASS' if abs(com.x) < 0.01 and abs(com.y) < 0.01 and abs(com.z - height/2) < 0.01 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
-        # 2a. Bounding box checks
         bb = result.val().BoundingBox()
     
-        # The circumscribed radius R = diameter / 2 = 10
-        R = diameter / 2.0
-        # For a regular octagon, the inradius (center to flat side) = R * cos(π/8)
-        inradius = R * math.cos(math.pi / 8)
-        # The bounding box in X and Y equals the flat-to-flat distance = 2 * inradius
-        flat_to_flat = 2.0 * inradius
+        # Bounding box Z height
+        assert abs(bb.zlen - height) < TOL, \
+            f"Z height: expected {height}, got {bb.zlen}"
     
-        # X and Y extents: the octagon fits in a square of side = flat_to_flat
-        # (since the octagon is axis-aligned, the widest points are the flat sides)
-        # Actually for a regular octagon inscribed in circle of radius R,
-        # the bounding box is 2*R in both X and Y (vertex-to-vertex along axes)
-        # Let's compute correctly:
-        # Vertices at angles k*45° for k=0..7
-        # x-coords: R*cos(k*45°), y-coords: R*sin(k*45°)
-        # max x = R*cos(0°) = R, max y = R*cos(0°) = R  → bbox = 2R x 2R
-        # But wait: cos(22.5°) > cos(0°)? No. cos(0°)=1 is max.
-        # Actually vertices at 22.5°, 67.5°, 112.5°, ... (offset by 22.5° for flat-top)
-        # CadQuery polygon starts at angle 0 by default.
-        # Let's just check the bbox is within [flat_to_flat, diameter] range
-        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height}, got {bb.zlen}"
-        assert bb.xlen <= diameter + TOL, f"X extent should be <= diameter={diameter}, got {bb.xlen}"
-        assert bb.ylen <= diameter + TOL, f"Y extent should be <= diameter={diameter}, got {bb.ylen}"
-        assert bb.xlen >= flat_to_flat - TOL, f"X extent should be >= flat_to_flat={flat_to_flat:.4f}, got {bb.xlen}"
-        assert bb.ylen >= flat_to_flat - TOL, f"Y extent should be >= flat_to_flat={flat_to_flat:.4f}, got {bb.ylen}"
+        # Bounding box Z extents (base at 0, top at height)
+        assert abs(bb.zmin - 0.0) < TOL, \
+            f"Z min: expected 0.0, got {bb.zmin}"
+        assert abs(bb.zmax - height) < TOL, \
+            f"Z max: expected {height}, got {bb.zmax}"
     
-        # 2b. Volume check
-        # Area of regular octagon = 2*(1+sqrt(2))*s^2
-        # where s = side length = 2*R*sin(π/8)
-        s = 2.0 * R * math.sin(math.pi / 8)
-        octagon_area = 2.0 * (1.0 + math.sqrt(2.0)) * s**2
-        expected_volume = octagon_area * height
+        # Bounding box X and Y should equal the circumscribed diameter
+        # (vertices touch the circle of given diameter)
+        assert abs(bb.xlen - diameter) < TOL, \
+            f"BBox X: expected {diameter}, got {bb.xlen}"
+        assert abs(bb.ylen - diameter) < TOL, \
+            f"BBox Y: expected {diameter}, got {bb.ylen}"
+    
+        # Volume
+        s = 2 * radius * math.sin(math.pi / 8)
+        area_octagon = 2 * (1 + math.sqrt(2)) * s**2
+        expected_volume = area_octagon * height
         actual_volume = result.val().Volume()
-        assert abs(actual_volume - expected_volume) / expected_volume < 0.001, \
-            f"Volume: expected ~{expected_volume:.4f}, got {actual_volume:.4f}"
+        assert abs(actual_volume - expected_volume) / expected_volume < 0.01, \
+            f"Volume: expected ~{expected_volume:.2f}, got {actual_volume:.2f}"
     
-        # 2c. Face count: 1 top + 1 bottom + 8 side faces = 10 total
-        face_count = result.faces().size()
-        assert face_count == 10, f"Face count: expected 10, got {face_count}"
+        # Face counts
+        assert result.faces().size() == 10, \
+            f"Face count: expected 10, got {result.faces().size()}"
+        assert result.faces("%Plane").size() == 10, \
+            f"Planar face count: expected 10, got {result.faces('%Plane').size()}"
+        assert result.faces("%Cylinder").size() == 0, \
+            f"Cylindrical face count: expected 0, got {result.faces('%Cylinder').size()}"
     
-        # 2d. All faces should be planar (no curved faces)
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 10, f"Planar face count: expected 10, got {planar_face_count}"
+        # Edge counts
+        assert result.edges().size() == 24, \
+            f"Edge count: expected 24, got {result.edges().size()}"
     
-        # 2e. Edge count: 8 top edges + 8 bottom edges + 8 vertical edges = 24 total
-        edge_count = result.edges().size()
-        assert edge_count == 24, f"Edge count: expected 24, got {edge_count}"
+        # Vertex counts
+        assert result.vertices().size() == 16, \
+            f"Vertex count: expected 16, got {result.vertices().size()}"
     
-        # 2f. Vertex count: 8 top + 8 bottom = 16 total
-        vertex_count = result.vertices().size()
-        assert vertex_count == 16, f"Vertex count: expected 16, got {vertex_count}"
+        # Top and bottom face Z positions
+        assert abs(result.faces(">Z").val().Center().z - height) < TOL, \
+            f"Top face Z: expected {height}, got {result.faces('>Z').val().Center().z}"
+        assert abs(result.faces("<Z").val().Center().z - 0.0) < TOL, \
+            f"Bottom face Z: expected 0.0, got {result.faces('<Z').val().Center().z}"
     
-        # 2g. Top and bottom faces exist at correct Z positions
-        top_z = result.faces(">Z").val().Center().z
-        bot_z = result.faces("<Z").val().Center().z
-        assert abs(top_z - height) < TOL, f"Top face Z center: expected {height}, got {top_z}"
-        assert abs(bot_z - 0.0) < TOL, f"Bottom face Z center: expected 0.0, got {bot_z}"
-    
-        # 2h. Symmetry: center of mass should be at (0, 0, height/2)
+        # Center of mass
         com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
-        assert abs(com.z - height / 2.0) < TOL, f"CoM Z: expected {height/2.0}, got {com.z}"
+        assert abs(com.x) < TOL, f"CoM X: expected 0.0, got {com.x}"
+        assert abs(com.y) < TOL, f"CoM Y: expected 0.0, got {com.y}"
+        assert abs(com.z - height / 2) < TOL, f"CoM Z: expected {height/2}, got {com.z}"
     
-        # 2i. Vertical edges (parallel to Z): should be 8
-        vertical_edge_count = result.edges("|Z").size()
-        assert vertical_edge_count == 8, f"Vertical edges: expected 8, got {vertical_edge_count}"
+        # Solid count
+        assert result.solids().size() == 1, \
+            f"Solid count: expected 1, got {result.solids().size()}"
     
+        # isInside check: center of the solid should be inside
+        center_point = (0.0, 0.0, height / 2)
+        assert result.val().isInside(center_point), \
+            f"Center point {center_point} should be inside the solid"
+    
+        # isInside check: a point outside the octagon should NOT be inside
+        outside_point = (radius + 1.0, 0.0, height / 2)
+        assert not result.val().isInside(outside_point), \
+            f"Point {outside_point} should be outside the solid"
+    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00670441/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00670441/gpt_generated.stl')

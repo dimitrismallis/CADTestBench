@@ -14,131 +14,168 @@ def create_cad()-> cq.Workplane:
         base = 0.037173
         height = 0.759401
         thickness = 0.015931  # extrusion thickness
-        wall = 0.003          # wall thickness for hollow frame
+        wall = 0.003          # wall thickness for hollow
     
-        # --- Step 1: Define outer triangle vertices (CCW order) ---
-        # Right angle at origin, base along X, height along Y
-        # p0=(0,0), p1=(base,0), p2=(0,height) is CCW
-        p0 = (0.0, 0.0)       # right angle corner
-        p1 = (base, 0.0)      # base end
-        p2 = (0.0, height)    # height end
+        # --- Step 1: Define outer triangle vertices (right angle at origin) ---
+        # Right angle at (0,0), base along X, height along Y
+        A = (0.0, 0.0)
+        B = (base, 0.0)
+        C = (0.0, height)
     
-        hyp = math.sqrt(base**2 + height**2)
+        print(f"[Step 1 - Outer triangle] A={A}, B={B}, C={C}")
+        print(f"[Step 1 - Outer triangle] base={base}, height={height}, thickness={thickness}")
+        print(f"[Step 1 - Outer triangle] height > 2*base: {height > 2*base} (expected True)")
     
-        # --- Step 2: Compute inner triangle using correct inward normals ---
-        # For a CCW polygon, inward normal of edge A->B is obtained by rotating
-        # the edge direction (B-A)/|B-A| by -90° (clockwise): (dy, -dx) -> wait
-        # Edge direction (dx, dy), left normal = (-dy, dx), right normal = (dy, -dx)
-        # For CCW polygon, interior is to the LEFT, so inward normal = left normal = (-dy, dx)
+        # --- Step 2: Compute inner (inset) triangle vertices ---
+        hyp_len = math.sqrt(base**2 + height**2)
+        # Inset hypotenuse line: height*x + base*y = height*base - wall*hyp_len
+        rhs = height * base - wall * hyp_len
     
-        # Edge p0->p1: direction (1, 0), inward normal = (0, 1)  [pointing up, into triangle] ✓
-        # Edge p1->p2: direction (-base/hyp, height/hyp), inward normal = (-height/hyp, -base/hyp) [pointing toward origin] ✓
-        # Edge p2->p0: direction (0, -1), inward normal = (1, 0)  [pointing right, into triangle] ✓
+        # Corner Ai: intersection of x=wall and y=wall (right angle corner)
+        Ai = (wall, wall)
     
-        # Inward normals at each edge:
-        n_p0p1 = (0.0, 1.0)                          # bottom edge
-        n_p1p2 = (-height/hyp, -base/hyp)            # hypotenuse
-        n_p2p0 = (1.0, 0.0)                          # left edge
+        # Corner Bi: intersection of y=wall and inset hypotenuse
+        # height*x + base*wall = rhs => x = (rhs - base*wall)/height
+        Bi_x = (rhs - base * wall) / height
+        Bi = (Bi_x, wall)
     
-        # --- Inset vertex ip0 (at right-angle corner, between edges p2p0 and p0p1) ---
-        # Edges meeting at p0: incoming p2->p0 (normal n_p2p0) and outgoing p0->p1 (normal n_p0p1)
-        # For right angle (90°), bisector of inward normals:
-        bis0 = (n_p2p0[0] + n_p0p1[0], n_p2p0[1] + n_p0p1[1])
-        bis0_len = math.sqrt(bis0[0]**2 + bis0[1]**2)
-        bis0 = (bis0[0]/bis0_len, bis0[1]/bis0_len)
-        # Angle at p0 = 90°, so sin(half_angle) = sin(45°) = sqrt(2)/2
-        angle_p0 = math.pi / 2.0
-        d0 = wall / math.sin(angle_p0 / 2.0)
-        ip0 = (p0[0] + bis0[0]*d0, p0[1] + bis0[1]*d0)
+        # Corner Ci: intersection of x=wall and inset hypotenuse
+        # height*wall + base*y = rhs => y = (rhs - height*wall)/base
+        Ci_y = (rhs - height * wall) / base
+        Ci = (wall, Ci_y)
     
-        # --- Inset vertex ip1 (at base end, between edges p0p1 and p1p2) ---
-        bis1 = (n_p0p1[0] + n_p1p2[0], n_p0p1[1] + n_p1p2[1])
-        bis1_len = math.sqrt(bis1[0]**2 + bis1[1]**2)
-        bis1 = (bis1[0]/bis1_len, bis1[1]/bis1_len)
-        # Angle at p1:
-        e_in_p1 = (1.0, 0.0)           # direction of incoming edge p0->p1
-        e_out_p1 = (-base/hyp, height/hyp)  # direction of outgoing edge p1->p2
-        cos_a1 = e_in_p1[0]*e_out_p1[0] + e_in_p1[1]*e_out_p1[1]
-        angle_p1 = math.acos(max(-1.0, min(1.0, cos_a1)))
-        # Interior angle = pi - angle between edge directions (exterior angle)
-        interior_angle_p1 = math.pi - angle_p1
-        d1 = wall / math.sin(interior_angle_p1 / 2.0)
-        ip1 = (p1[0] + bis1[0]*d1, p1[1] + bis1[1]*d1)
+        print(f"[Step 2 - Inner triangle] Ai={Ai}, Bi={Bi}, Ci={Ci}")
+        print(f"[Step 2] Bi_x={Bi_x:.6f} < base={base:.6f}: {'PASS' if Bi_x < base else 'MISMATCH'}")
+        print(f"[Step 2] Ci_y={Ci_y:.6f} < height={height:.6f}: {'PASS' if Ci_y < height else 'MISMATCH'}")
     
-        # --- Inset vertex ip2 (at height end, between edges p1p2 and p2p0) ---
-        bis2 = (n_p1p2[0] + n_p2p0[0], n_p1p2[1] + n_p2p0[1])
-        bis2_len = math.sqrt(bis2[0]**2 + bis2[1]**2)
-        bis2 = (bis2[0]/bis2_len, bis2[1]/bis2_len)
-        e_in_p2 = (-base/hyp, height/hyp)   # direction of incoming edge p1->p2
-        e_out_p2 = (0.0, -1.0)              # direction of outgoing edge p2->p0
-        cos_a2 = e_in_p2[0]*e_out_p2[0] + e_in_p2[1]*e_out_p2[1]
-        angle_p2 = math.acos(max(-1.0, min(1.0, cos_a2)))
-        interior_angle_p2 = math.pi - angle_p2
-        d2 = wall / math.sin(interior_angle_p2 / 2.0)
-        ip2 = (p2[0] + bis2[0]*d2, p2[1] + bis2[1]*d2)
-    
-        print(f"Outer: {p0}, {p1}, {p2}")
-        print(f"Inner: {ip0}, {ip1}, {ip2}")
-        print(f"Angles at p0={math.degrees(angle_p0):.1f}, p1={math.degrees(interior_angle_p1):.1f}, p2={math.degrees(interior_angle_p2):.1f}")
-    
-        # --- Step 3: Build the hollow triangle profile using Sketch API ---
-        sketch = (
-            cq.Sketch()
-            .polygon([p0, p1, p2], mode="a")
-            .reset()
-            .polygon([ip0, ip1, ip2], mode="s")
+        # --- Step 3: Build outer solid triangle prism ---
+        # Draw outer triangle as a closed wire and extrude
+        outer_prism = (
+            cq.Workplane("XY")
+            .moveTo(A[0], A[1])
+            .lineTo(B[0], B[1])
+            .lineTo(C[0], C[1])
+            .close()
+            .extrude(thickness)
         )
     
-        # --- Step 4: Extrude to thickness ---
-        result = cq.Workplane("XY").placeSketch(sketch).extrude(thickness)
+        # --- Debug: Step 3 ---
+        bb_outer = outer_prism.val().BoundingBox()
+        vol_outer = outer_prism.val().Volume()
+        outer_area = 0.5 * base * height
+        expected_vol_outer = outer_area * thickness
+        print(f"[Step 3 - Outer prism] BoundingBox: x={bb_outer.xlen:.6f}, y={bb_outer.ylen:.6f}, z={bb_outer.zlen:.6f}")
+        print(f"[Step 3 - Outer prism] Expected: x={base:.6f}, y={height:.6f}, z={thickness:.6f}")
+        print(f"[Step 3 - Outer prism] Volume: {vol_outer:.8f}, Expected: {expected_vol_outer:.8f}")
+        print(f"[Step 3 - Outer prism] X: {'PASS' if abs(bb_outer.xlen - base) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Outer prism] Y: {'PASS' if abs(bb_outer.ylen - height) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Outer prism] Z: {'PASS' if abs(bb_outer.zlen - thickness) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Outer prism] Faces: {outer_prism.faces().size()} (expected 5 for solid triangle prism)")
+    
+        # --- Step 4: Build inner solid triangle prism (to be cut out) ---
+        # Make it slightly taller to ensure clean boolean cut
+        cut_extra = thickness * 0.1
+        inner_prism = (
+            cq.Workplane("XY")
+            .moveTo(Ai[0], Ai[1])
+            .lineTo(Bi[0], Bi[1])
+            .lineTo(Ci[0], Ci[1])
+            .close()
+            .extrude(thickness + cut_extra)
+        )
+    
+        # --- Debug: Step 4 ---
+        bb_inner = inner_prism.val().BoundingBox()
+        vol_inner = inner_prism.val().Volume()
+        inner_area = 0.5 * abs((Bi[0]-Ai[0])*(Ci[1]-Ai[1]) - (Ci[0]-Ai[0])*(Bi[1]-Ai[1]))
+        print(f"[Step 4 - Inner prism] BoundingBox: x={bb_inner.xlen:.6f}, y={bb_inner.ylen:.6f}, z={bb_inner.zlen:.6f}")
+        print(f"[Step 4 - Inner prism] Volume: {vol_inner:.8f}")
+        print(f"[Step 4 - Inner prism] Inner area: {inner_area:.8f}")
+        print(f"[Step 4 - Inner prism] Faces: {inner_prism.faces().size()} (expected 5 for solid triangle prism)")
+    
+        # --- Step 5: Cut inner prism from outer prism to create hollow ---
+        result = outer_prism.cut(inner_prism)
+    
+        # --- Debug: Step 5 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        hollow_area = outer_area - inner_area
+        expected_vol = hollow_area * thickness
+        print(f"[Step 5 - Hollow prism] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 5 - Hollow prism] Expected: x={base:.6f}, y={height:.6f}, z={thickness:.6f}")
+        print(f"[Step 5 - Hollow prism] Volume: {vol:.8f}, Expected: {expected_vol:.8f}")
+        print(f"[Step 5 - Hollow prism] Volume match: {'PASS' if abs(vol - expected_vol)/expected_vol < 0.05 else 'MISMATCH'}")
+        print(f"[Step 5 - Hollow prism] X: {'PASS' if abs(bb.xlen - base) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 5 - Hollow prism] Y: {'PASS' if abs(bb.ylen - height) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 5 - Hollow prism] Z: {'PASS' if abs(bb.zlen - thickness) < 0.001 else 'MISMATCH'}")
+        face_count = result.faces().size()
+        print(f"[Step 5 - Hollow prism] Faces: {face_count} (expected 8 for hollow triangle prism)")
+    
+        # --- Step 6: Verify hollow by checking interior points ---
+        solid_shape = result.val()
+    
+        # Point inside the wall material (near corner A, within wall thickness)
+        wall_point = (wall * 0.3, wall * 0.3, thickness * 0.5)
+        # Point in the hollow interior (well inside the inner triangle)
+        interior_point = (wall * 3, wall * 3, thickness * 0.5)
+    
+        wall_inside = solid_shape.isInside(wall_point)
+        interior_inside = solid_shape.isInside(interior_point)
+        print(f"[Step 6 - Hollow check] Wall point {wall_point} inside solid: {wall_inside} (expected True)")
+        print(f"[Step 6 - Hollow check] Interior point {interior_point} inside solid: {interior_inside} (expected False)")
     
         # --- Final object verification ---
-        TOL = 1e-4
-    
-        # Bounding box checks
+        TOL = 0.001
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - base) < TOL, f"X length: expected {base}, got {bb.xlen}"
-        assert abs(bb.ylen - height) < TOL, f"Y length: expected {height}, got {bb.ylen}"
-        assert abs(bb.zlen - thickness) < TOL, f"Z thickness: expected {thickness}, got {bb.zlen}"
     
-        # Height > 2 * base check
-        assert height > 2 * base, f"Height {height} should be > 2 * base {2*base}"
+        # Bounding box dimensions
+        assert abs(bb.xlen - base) < TOL, \
+            f"X dim: expected {base:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.ylen - height) < TOL, \
+            f"Y dim: expected {height:.6f}, got {bb.ylen:.6f}"
+        assert abs(bb.zlen - thickness) < TOL, \
+            f"Z dim: expected {thickness:.6f}, got {bb.zlen:.6f}"
     
-        # Volume check: hollow triangle frame
-        outer_area = 0.5 * base * height
-        # Inner triangle area using shoelace formula
-        inner_area = 0.5 * abs(
-            ip0[0]*(ip1[1] - ip2[1]) +
-            ip1[0]*(ip2[1] - ip0[1]) +
-            ip2[0]*(ip0[1] - ip1[1])
-        )
-        print(f"Outer area: {outer_area:.8f}, Inner area: {inner_area:.8f}")
-        expected_vol = (outer_area - inner_area) * thickness
-        print(f"Expected volume: {expected_vol:.8f}")
-        actual_vol = result.val().Volume()
-        print(f"Actual volume:   {actual_vol:.8f}")
+        # Height > 2 * base (design requirement)
+        assert height > 2 * base, \
+            f"Height {height} should be > 2 * base {2*base}"
     
-        assert actual_vol > 0, "Volume should be positive"
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.8f}, got {actual_vol:.8f}"
+        # Volume: hollow must be less than solid, and match expected
+        vol = result.val().Volume()
+        solid_vol = outer_area * thickness
+        assert vol > 0, f"Volume must be positive, got {vol}"
+        assert vol < solid_vol, \
+            f"Hollow volume {vol:.8f} must be less than solid volume {solid_vol:.8f}"
+        assert abs(vol - expected_vol) / expected_vol < 0.05, \
+            f"Volume: expected ~{expected_vol:.8f}, got {vol:.8f}"
     
-        # Check bounding box origin is near (0,0,0)
-        assert abs(bb.xmin) < TOL, f"xmin should be ~0, got {bb.xmin}"
-        assert abs(bb.ymin) < TOL, f"ymin should be ~0, got {bb.ymin}"
-        assert abs(bb.zmin) < TOL, f"zmin should be ~0, got {bb.zmin}"
+        # Face count: 8 for hollow triangular prism
+        assert result.faces().size() == 8, \
+            f"Expected 8 faces for hollow triangle prism, got {result.faces().size()}"
     
-        # Check face count: hollow extruded triangle has
-        # 2 annular triangular faces (top/bottom) + 3 outer side faces + 3 inner side faces = 8 faces
-        face_count = result.faces().size()
-        assert face_count == 8, f"Face count: expected 8, got {face_count}"
+        # Hollow interior check
+        assert not solid_shape.isInside(interior_point), \
+            f"Interior point {interior_point} should be outside (hollow), but is inside"
     
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
+        # Wall material check
+        assert solid_shape.isInside(wall_point), \
+            f"Wall point {wall_point} should be inside solid material, but is outside"
     
+        # Bounding box center
+        center = solid_shape.CenterOfBoundBox()
+        print(f"[Final] Center of bounding box: ({center.x:.6f}, {center.y:.6f}, {center.z:.6f})")
+        assert abs(center.x - base/2) < TOL, \
+            f"Center X: expected {base/2:.6f}, got {center.x:.6f}"
+        assert abs(center.y - height/2) < TOL, \
+            f"Center Y: expected {height/2:.6f}, got {center.y:.6f}"
+        assert abs(center.z - thickness/2) < TOL, \
+            f"Center Z: expected {thickness/2:.6f}, got {center.z:.6f}"
+    
+        print("[Final] All assertions PASSED")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00980412/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00980412/gpt_generated.stl')

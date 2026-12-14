@@ -10,42 +10,86 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # Parameters (units as given)
-        L = 0.75     # length (X)
-        W = 0.5      # width  (Y)
-        H = 0.375    # height (Z)
+        # --- Parameters (units as provided) ---
+        L = 0.75      # length (X)
+        W = 0.5       # width  (Y)
+        H = 0.375     # height (Z)
     
-        semi_d = 0.5357
-        semi_r = semi_d / 2.0
+        req_cut_d = 0.5357
+        req_cut_r = req_cut_d / 2.0
     
-        # Base block: sketch rectangle then extrude
-        base = cq.Workplane("XY").rect(L, W).extrude(H)
+        # Clamp radius to fit within available height on the side face (Z extent)
+        cut_r = min(req_cut_r, (H / 2.0) - 1e-4)
     
-        # Semi-circular cutout on one of the longer sides (use +Y side face).
-        # Create a workplane on the +Y face; in that plane, X is along length and Y is along Z.
-        # Place the semicircle so its flat edge (diameter) lies on the face (workplane Y=0),
-        # and the arc extends into the solid (negative local Y direction).
-        cut_profile = (
-            base
-            .faces(">Y").workplane(centerOption="CenterOfMass")
-            .moveTo(0, 0)                 # diameter line will lie on the face
-            .radiusArc((semi_r, 0), -semi_r)  # arc from (-r,0) to (r,0) via negative sag
-        )
+        # Pocket depth along X (from +X face into the block), keep some material to avoid splitting
+        cut_depth = L * 0.6
     
-        # The above arc starts at current point; ensure we start at (-r,0)
-        cut_profile = (
-            base
-            .faces(">Y").workplane(centerOption="CenterOfMass")
-            .moveTo(-semi_r, 0)
-            .radiusArc((semi_r, 0), -semi_r)  # semicircle bulging into the block
+        # --- Step 1: Sketch rectangle and extrude to create base block ---
+        result = cq.Workplane("XY").rect(L, W).extrude(H)
+    
+        # --- Step 2: Sketch a centered semi-circle on the +X face and cut a pocket ---
+        # Workplane is YZ; first coordinate is Y, second is Z.
+        # Build a symmetric semicircle about Y=0 with flat edge on the face at Z=0 line in WP coords:
+        # start at (y=-r, z=0) -> arc to (y=+r, z=0) passing through (y=0, z=-r), then close with a straight line (the diameter).
+        result = (
+            result
+            .faces(">X")
+            .workplane(centerOption="CenterOfMass")
+            .moveTo(-cut_r, 0)
+            .threePointArc((0, -cut_r), (cut_r, 0))
+            .lineTo(-cut_r, 0)
             .close()
-            .cutBlind(-W)  # cut into the block across full width
+            .cutBlind(-cut_depth)
         )
     
-        return cut_profile
+        # --- Final object verification ---
+        TOL = 1e-3
+    
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Bounding box should remain the original block dimensions
+        assert abs(bb.xlen - L) < TOL, f"Overall X length: expected {L}, got {bb.xlen}"
+        assert abs(bb.ylen - W) < TOL, f"Overall Y width: expected {W}, got {bb.ylen}"
+        assert abs(bb.zlen - H) < TOL, f"Overall Z height: expected {H}, got {bb.zlen}"
+    
+        # Must be a single solid
+        assert result.solids().size() == 1, f"Solids count: expected 1, got {result.solids().size()}"
+    
+        # Volume check: base block minus half-cylinder pocket (radius=cut_r, length=cut_depth)
+        base_vol = L * W * H
+        cut_vol = 0.5 * math.pi * (cut_r ** 2) * cut_depth
+        expected_vol = base_vol - cut_vol
+        actual_vol = solid.Volume()
+        rel_err = abs(actual_vol - expected_vol) / expected_vol
+        assert rel_err < 0.03, (
+            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f} "
+            f"(relative error {rel_err:.4%})"
+        )
+    
+        # Cylindrical face from the semicylindrical pocket wall
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces >= 1, f"Cylindrical faces: expected >= 1 (pocket wall), got {cyl_faces}"
+    
+        # Probe along X through pocket center should hit internal pocket faces too
+        probe_point = (L / 2.0 + 1e-4, 0.0, 0.0)  # aligned with pocket symmetry plane (Z=0 in world is mid-height since block centered)
+        hits = solid.facesIntersectedByLine(probe_point, (-1, 0, 0))
+        assert len(hits) >= 3, f"Pocket probe intersections: expected >= 3 faces hit, got {len(hits)}"
+    
+        # Center of mass: Y should remain ~0 due to symmetry; Z also ~0; X shifts negative
+        com = cq.Shape.centerOfMass(solid)
+        assert abs(com.y) < 2e-3, f"Center of mass Y: expected ~0, got {com.y}"
+        assert abs(com.z) < 2e-3, f"Center of mass Z: expected ~0, got {com.z}"
+        assert com.x < 0.0, f"Center of mass X: expected < 0 due to pocket on +X side, got {com.x}"
+    
+        # Radius clamp sanity
+        assert cut_r <= req_cut_r + 1e-9, f"Cut radius clamp: expected <= {req_cut_r}, got {cut_r}"
+        assert cut_r > 0, f"Cut radius: expected > 0, got {cut_r}"
+    
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00995759/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_detailed_2/generation_20260227_130550/generated_models/00995759/gpt_generated.stl')

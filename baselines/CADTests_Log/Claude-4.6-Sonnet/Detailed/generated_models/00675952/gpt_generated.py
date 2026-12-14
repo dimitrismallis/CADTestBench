@@ -11,101 +11,128 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base_len   = 1.49593
-        top_len    = 0.910569
-        trap_h     = 0.382114
-        x_shift    = 0.026423
-        extrude_w  = 0.589754
+        base_len = 1.49593
+        top_len  = 0.910569
+        trap_h   = 0.382114
+        x_shift  = 0.026423
+        width    = 0.589754  # extrusion width along Y
     
-        # --- Step 1: Define trapezoid vertices (centered + x_shift) ---
-        # Isosceles trapezoid centered at x_shift, base at z=0, top at z=trap_h
-        bx = base_len / 2.0
-        tx = top_len  / 2.0
+        # --- Step 1: Define the trapezoidal profile vertices ---
+        x_bot_left  = x_shift - base_len / 2
+        x_bot_right = x_shift + base_len / 2
+        x_top_left  = x_shift - top_len / 2
+        x_top_right = x_shift + top_len / 2
     
-        # Vertices in XZ plane (will extrude along Y)
-        # Bottom-left, Bottom-right, Top-right, Top-left
-        v0 = (-bx + x_shift, 0.0)          # bottom-left
-        v1 = ( bx + x_shift, 0.0)          # bottom-right
-        v2 = ( tx + x_shift, trap_h)       # top-right
-        v3 = (-tx + x_shift, trap_h)       # top-left
+        print(f"[Step 1 - Trapezoid vertices]")
+        print(f"  Bottom-left:  ({x_bot_left:.6f}, 0)")
+        print(f"  Bottom-right: ({x_bot_right:.6f}, 0)")
+        print(f"  Top-right:    ({x_top_right:.6f}, {trap_h:.6f})")
+        print(f"  Top-left:     ({x_top_left:.6f}, {trap_h:.6f})")
+        print(f"  Base length:  {x_bot_right - x_bot_left:.6f} (expected {base_len})")
+        print(f"  Top length:   {x_top_right - x_top_left:.6f} (expected {top_len})")
+        print(f"  Height:       {trap_h:.6f}")
+        print(f"  X-shift:      {x_shift:.6f}")
     
-        # --- Step 2: Build the trapezoidal profile on XZ plane ---
-        # Use XZ plane so extrusion goes along Y axis
+        # --- Step 2: Build the trapezoidal wire on the XZ plane and extrude along Y ---
+        # Draw trapezoid as a closed wire in the XZ plane
+        # Points in (X, Z): bottom-left → bottom-right → top-right → top-left → close
+        # Use both=True to extrude symmetrically in +Y and -Y directions
         result = (
             cq.Workplane("XZ")
-            .moveTo(v0[0], v0[1])
-            .lineTo(v1[0], v1[1])
-            .lineTo(v2[0], v2[1])
-            .lineTo(v3[0], v3[1])
+            .moveTo(x_bot_left, 0)
+            .lineTo(x_bot_right, 0)
+            .lineTo(x_top_right, trap_h)
+            .lineTo(x_top_left, trap_h)
             .close()
-            .extrude(extrude_w)
+            .extrude(width / 2, both=True)  # symmetric extrusion: -width/2 to +width/2
         )
     
-        # --- Final object verification ---
-        TOL = 1e-4
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 2 - After extrude] BoundingBox:")
+        print(f"  X: [{bb.xmin:.6f}, {bb.xmax:.6f}] len={bb.xlen:.6f}")
+        print(f"  Y: [{bb.ymin:.6f}, {bb.ymax:.6f}] len={bb.ylen:.6f}")
+        print(f"  Z: [{bb.zmin:.6f}, {bb.zmax:.6f}] len={bb.zlen:.6f}")
     
+        print(f"  Expected X~{base_len:.6f}, Y~{width:.6f}, Z~{trap_h:.6f}")
+    
+        vol = result.val().Volume()
+        trap_area = 0.5 * (base_len + top_len) * trap_h
+        expected_vol = trap_area * width
+        print(f"  Volume: {vol:.6f} (expected {expected_vol:.6f})")
+        print(f"  Faces: {result.faces().size()}")
+    
+        x_pass = abs(bb.xlen - base_len) < 0.001
+        y_pass = abs(bb.ylen - width) < 0.001
+        z_pass = abs(bb.zlen - trap_h) < 0.001
+        v_pass = abs(vol - expected_vol) / expected_vol < 0.01
+        print(f"  X PASS: {x_pass}, Y PASS: {y_pass}, Z PASS: {z_pass}, Vol PASS: {v_pass}")
+    
+        x_center = (bb.xmin + bb.xmax) / 2
+        y_center = (bb.ymin + bb.ymax) / 2
+        print(f"  X center: {x_center:.6f} (expected {x_shift:.6f})")
+        print(f"  Y center: {y_center:.6f} (expected 0.0)")
+        print(f"  X-shift PASS: {abs(x_center - x_shift) < 0.001}")
+        print(f"  Y-center PASS: {abs(y_center) < 0.001}")
+    
+        # --- Final object verification ---
+        TOL = 0.001
         bb = result.val().BoundingBox()
     
-        # Bounding box X: from -bx+x_shift to +bx+x_shift
-        expected_xmin = -bx + x_shift
-        expected_xmax =  bx + x_shift
-        expected_xlen = base_len
-        assert abs(bb.xmin - expected_xmin) < TOL, f"xmin: expected {expected_xmin:.6f}, got {bb.xmin:.6f}"
-        assert abs(bb.xmax - expected_xmax) < TOL, f"xmax: expected {expected_xmax:.6f}, got {bb.xmax:.6f}"
-        assert abs(bb.xlen - expected_xlen) < TOL, f"xlen: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
+        # Bounding box X: should span base_len (bottom base dominates X extent)
+        assert abs(bb.xlen - base_len) < TOL, \
+            f"X length: expected {base_len}, got {bb.xlen}"
     
-        # Bounding box Z: from 0 to trap_h
-        assert abs(bb.zmin - 0.0) < TOL, f"zmin: expected 0.0, got {bb.zmin:.6f}"
-        assert abs(bb.zmax - trap_h) < TOL, f"zmax: expected {trap_h:.6f}, got {bb.zmax:.6f}"
-        assert abs(bb.zlen - trap_h) < TOL, f"zlen: expected {trap_h:.6f}, got {bb.zlen:.6f}"
+        # Bounding box Y: should equal width (extrusion)
+        assert abs(bb.ylen - width) < TOL, \
+            f"Y length (width): expected {width}, got {bb.ylen}"
     
-        # Bounding box Y: extrusion width
-        # XZ plane extrudes along -Y by default in CadQuery, check ylen
-        assert abs(bb.ylen - extrude_w) < TOL, f"ylen: expected {extrude_w:.6f}, got {bb.ylen:.6f}"
+        # Bounding box Z: should equal trap_h
+        assert abs(bb.zlen - trap_h) < TOL, \
+            f"Z length (height): expected {trap_h}, got {bb.zlen}"
     
-        # Volume: trapezoid area * extrude_w
+        # X center should be at x_shift
+        x_center = (bb.xmin + bb.xmax) / 2
+        assert abs(x_center - x_shift) < TOL, \
+            f"X center: expected {x_shift}, got {x_center}"
+    
+        # Y should be centered at 0 (symmetric extrusion)
+        y_center = (bb.ymin + bb.ymax) / 2
+        assert abs(y_center) < TOL, \
+            f"Y center: expected 0.0, got {y_center}"
+    
+        # Z should start at 0 (base of trapezoid)
+        assert abs(bb.zmin) < TOL, \
+            f"Z min: expected 0.0, got {bb.zmin}"
+    
+        # Volume check: trapezoid area × width
         trap_area = 0.5 * (base_len + top_len) * trap_h
-        expected_vol = trap_area * extrude_w
+        expected_vol = trap_area * width
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
             f"Volume: expected {expected_vol:.6f}, got {actual_vol:.6f}"
     
         # Face count: trapezoidal prism has 6 faces
         # (2 trapezoidal end faces + 4 rectangular side faces)
         face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        assert face_count == 6, \
+            f"Face count: expected 6, got {face_count}"
     
         # All faces should be planar
         planar_count = result.faces("%Plane").size()
-        assert planar_count == 6, f"Planar face count: expected 6, got {planar_count}"
+        assert planar_count == 6, \
+            f"Planar face count: expected 6, got {planar_count}"
     
-        # Edge count: trapezoidal prism has 12 edges
-        edge_count = result.edges().size()
-        assert edge_count == 12, f"Edge count: expected 12, got {edge_count}"
+        # No cylindrical faces
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count == 0, \
+            f"Cylindrical face count: expected 0, got {cyl_count}"
     
-        # Vertex count: 8
-        vertex_count = result.vertices().size()
-        assert vertex_count == 8, f"Vertex count: expected 8, got {vertex_count}"
-    
-        # Center of mass should be near x_shift in X, trap_h/2 in Z
-        com = cq.Shape.centerOfMass(result.val())
-        # X center of mass for isosceles trapezoid: x_shift (by symmetry)
-        # Actually for isosceles trapezoid, centroid_x = x_shift
-        # centroid_z = h/3 * (2*top + base) / (top + base)
-        centroid_z = (trap_h / 3.0) * (2.0 * top_len + base_len) / (top_len + base_len)
-        assert abs(com.x - x_shift) < TOL, f"COM x: expected {x_shift:.6f}, got {com.x:.6f}"
-        assert abs(com.z - centroid_z) < TOL, f"COM z: expected {centroid_z:.6f}, got {com.z:.6f}"
-    
-        print("All assertions passed!")
-        print(f"  Bounding box: x=[{bb.xmin:.5f}, {bb.xmax:.5f}], y=[{bb.ymin:.5f}, {bb.ymax:.5f}], z=[{bb.zmin:.5f}, {bb.zmax:.5f}]")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"  Faces: {face_count}, Edges: {edge_count}, Vertices: {vertex_count}")
-        print(f"  COM: ({com.x:.5f}, {com.y:.5f}, {com.z:.5f})")
-    
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00675952/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00675952/gpt_generated.stl')

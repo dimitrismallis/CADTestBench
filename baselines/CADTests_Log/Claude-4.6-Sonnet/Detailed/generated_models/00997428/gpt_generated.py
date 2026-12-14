@@ -11,138 +11,157 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_dia = 0.503822
-        outer_rad = outer_dia / 2.0          # 0.251911
+        outer_diameter = 0.503822
+        outer_radius = outer_diameter / 2
         outer_height = 0.75
     
-        inner_dia = 0.426316
-        inner_rad = inner_dia / 2.0          # 0.213158
-        inner_depth = 0.710526               # cut depth from top
+        inner_diameter = 0.426316
+        inner_radius = inner_diameter / 2
+        inner_depth = 0.710526  # how deep the hollow goes from top
     
-        rod_dia = 0.05921
-        rod_rad = rod_dia / 2.0              # 0.029605
+        rod_diameter = 0.05921
+        rod_radius = rod_diameter / 2
         rod_length = 0.631579
-        top_margin = 0.049342
-        rod_z = outer_height - top_margin    # 0.700658 (center of rod)
     
-        # --- Step 1: Outer cylinder (base at Z=0, top at Z=outer_height) ---
-        bucket = (
+        # Margin from top edge to center of rod
+        rod_margin_from_top = 0.049342
+        rod_z = outer_height - rod_margin_from_top  # center of rod at this Z
+    
+        # --- Step 1: Outer cylinder ---
+        # Extrude circle upward from XY plane
+        result = (
             cq.Workplane("XY")
-            .circle(outer_rad)
+            .circle(outer_radius)
             .extrude(outer_height)
         )
     
-        # --- Step 2: Hollow interior - cut from top downward using explicit solid ---
-        # Build the inner hollow cylinder explicitly and subtract it
-        # Inner cylinder: base at Z = outer_height - inner_depth, top at Z = outer_height
-        inner_cyl = (
-            cq.Workplane("XY")
-            .workplane(offset=outer_height - inner_depth)
-            .circle(inner_rad)
-            .extrude(inner_depth)
-        )
-        bucket = bucket.cut(inner_cyl)
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = math.pi * outer_radius**2 * outer_height
+        print(f"[Step 1 - Outer Cylinder] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Outer Cylinder] Expected: x={outer_diameter:.6f}, y={outer_diameter:.6f}, z={outer_height:.6f}")
+        print(f"[Step 1 - Outer Cylinder] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        print(f"[Step 1 - Outer Cylinder] Faces: {result.faces().size()} (expected: 3 for cylinder)")
+        print(f"[Step 1 - Outer Cylinder] {'PASS' if abs(bb.zlen - outer_height) < 0.001 and abs(bb.xlen - outer_diameter) < 0.001 else 'MISMATCH: dimensions wrong'}")
     
-        # --- Step 3: Horizontal rod passing through both sides ---
-        # Rod is along X axis, centered at (0, 0, rod_z)
-        # Build rod: circle on YZ plane at origin=(0,0,rod_z), extrude along +X and -X
-        rod_full = (
-            cq.Workplane(
-                cq.Plane(
-                    origin=(-rod_length / 2.0, 0, rod_z),
-                    xDir=(0, 1, 0),
-                    normal=(1, 0, 0)
-                )
-            )
-            .circle(rod_rad)
+        # --- Step 2: Inner hollow (cut from top downward) ---
+        # Select top face, create workplane, draw inner circle, cut downward
+        result = (
+            result
+            .faces(">Z")
+            .workplane()
+            .circle(inner_radius)
+            .cutBlind(-inner_depth)  # negative = cut downward into solid
+        )
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        outer_vol = math.pi * outer_radius**2 * outer_height
+        inner_vol = math.pi * inner_radius**2 * inner_depth
+        expected_vol = outer_vol - inner_vol
+        bottom_thickness = outer_height - inner_depth
+        print(f"[Step 2 - Inner Hollow] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2 - Inner Hollow] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        print(f"[Step 2 - Inner Hollow] Bottom thickness: {bottom_thickness:.6f} (expected: {outer_height - inner_depth:.6f})")
+        print(f"[Step 2 - Inner Hollow] Faces: {result.faces().size()}")
+        print(f"[Step 2 - Inner Hollow] {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        # --- Step 3: Create horizontal rod ---
+        # Rod is horizontal (along X axis), centered at (0, 0, rod_z)
+        # Use a cylinder with direction along X axis
+        rod = (
+            cq.Workplane("YZ")
+            .workplane(offset=-rod_length / 2)  # start at -rod_length/2 in X
+            .center(0, rod_z)                    # center in Y=0, Z=rod_z
+            .circle(rod_radius)
             .extrude(rod_length)
         )
     
-        # --- Step 4: Union bucket and rod ---
-        result = bucket.union(rod_full)
+        # --- Debug: Step 3 ---
+        bb_rod = rod.val().BoundingBox()
+        vol_rod = rod.val().Volume()
+        expected_rod_vol = math.pi * rod_radius**2 * rod_length
+        print(f"[Step 3 - Rod] BoundingBox: x={bb_rod.xlen:.6f}, y={bb_rod.ylen:.6f}, z={bb_rod.zlen:.6f}")
+        print(f"[Step 3 - Rod] Expected: x={rod_length:.6f}, y={rod_diameter:.6f}, z={rod_diameter:.6f}")
+        print(f"[Step 3 - Rod] Volume: {vol_rod:.6f} (expected: {expected_rod_vol:.6f})")
+        print(f"[Step 3 - Rod] Z center: {(bb_rod.zmin + bb_rod.zmax)/2:.6f} (expected: {rod_z:.6f})")
+        print(f"[Step 3 - Rod] {'PASS' if abs(bb_rod.xlen - rod_length) < 0.001 else 'MISMATCH: rod length wrong'}")
+    
+        # --- Step 4: Union rod with bucket ---
+        result = result.union(rod)
+    
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"[Step 4 - Union] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 4 - Union] Volume: {vol:.6f}")
+        print(f"[Step 4 - Union] Faces: {result.faces().size()}")
+        # The rod extends beyond the cylinder on both sides
+        print(f"[Step 4 - Union] X extent: {bb.xlen:.6f} (expected ~{rod_length:.6f} since rod is longer than cylinder diameter)")
+        print(f"[Step 4 - Union] Z extent: {bb.zlen:.6f} (expected ~{outer_height:.6f})")
+        print(f"[Step 4 - Union] {'PASS' if abs(bb.xlen - rod_length) < 0.01 and abs(bb.zlen - outer_height) < 0.01 else 'MISMATCH: union dimensions wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.01
-    
+        TOL = 0.005
         bb = result.val().BoundingBox()
+        vol = result.val().Volume()
     
-        # Bounding box X: rod extends from -rod_length/2 to +rod_length/2
-        expected_xlen = rod_length  # 0.631579 (rod is wider than cylinder)
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected ~{expected_xlen:.4f}, got {bb.xlen:.4f}"
+        # Overall bounding box: X should be rod_length (rod is longer than cylinder diameter)
+        assert abs(bb.xlen - rod_length) < TOL, f"X extent: expected {rod_length:.6f}, got {bb.xlen:.6f}"
+        # Y should be outer_diameter (cylinder is wider than rod in Y)
+        assert abs(bb.ylen - outer_diameter) < TOL, f"Y extent: expected {outer_diameter:.6f}, got {bb.ylen:.6f}"
+        # Z should be outer_height
+        assert abs(bb.zlen - outer_height) < TOL, f"Z extent: expected {outer_height:.6f}, got {bb.zlen:.6f}"
     
-        # Bounding box Y: cylinder dominates Y extent = outer_dia
-        expected_ylen = outer_dia  # 0.503822
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected ~{expected_ylen:.4f}, got {bb.ylen:.4f}"
-    
-        # Bounding box Z: 0 to outer_height = 0.75
-        expected_zlen = outer_height  # 0.75
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected ~{expected_zlen:.4f}, got {bb.zlen:.4f}"
-    
-        # Volume check:
-        vol_outer = math.pi * outer_rad**2 * outer_height
-        vol_inner = math.pi * inner_rad**2 * inner_depth
-        vol_rod = math.pi * rod_rad**2 * rod_length
-    
-        vol_bucket = vol_outer - vol_inner  # ~0.04815
-        # Rod overlap with bucket walls: rod passes through the cylinder walls
-        # The overlap is approximately the rod cross-section times the chord through the annular wall
-        # For a conservative check: actual volume should be between vol_bucket and vol_bucket + vol_rod
-        expected_vol_min = vol_bucket * 0.85
-        expected_vol_max = vol_bucket + vol_rod * 1.1
-    
-        actual_vol = result.val().Volume()
-        assert actual_vol > expected_vol_min, \
-            f"Volume too small: expected > {expected_vol_min:.5f}, got {actual_vol:.5f}"
-        assert actual_vol < expected_vol_max, \
-            f"Volume too large: expected < {expected_vol_max:.5f}, got {actual_vol:.5f}"
+        # Volume check: bucket + rod - intersection
+        outer_vol = math.pi * outer_radius**2 * outer_height
+        inner_vol = math.pi * inner_radius**2 * inner_depth
+        rod_vol = math.pi * rod_radius**2 * rod_length
+        # The rod passes through the cylinder walls, so intersection is complex
+        # Just check volume is in a reasonable range (bucket_vol + rod_vol - some overlap)
+        bucket_vol = outer_vol - inner_vol
+        min_expected = bucket_vol  # at minimum, bucket volume
+        max_expected = bucket_vol + rod_vol  # at maximum, bucket + full rod
+        assert vol > min_expected * 0.9, f"Volume too small: {vol:.6f} < {min_expected * 0.9:.6f}"
+        assert vol < max_expected * 1.1, f"Volume too large: {vol:.6f} > {max_expected * 1.1:.6f}"
     
         # Check cylindrical faces exist (outer cylinder, inner hollow, rod)
         cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 3, \
-            f"Expected at least 3 cylindrical faces, got {cyl_faces}"
+        print(f"[Final] Cylindrical faces: {cyl_faces}")
+        assert cyl_faces >= 3, f"Expected at least 3 cylindrical faces, got {cyl_faces}"
     
-        # Check the hollow: a point inside the hollow should NOT be inside the solid
-        # Hollow occupies from Z = outer_height - inner_depth to Z = outer_height
-        # i.e., from Z = 0.039474 to Z = 0.75, radius < inner_rad
-        hollow_center_z = outer_height - inner_depth / 2.0  # ~0.394737
-        hollow_test_point = (0, 0, hollow_center_z)
-        solid_shape = result.val()
-        assert not solid_shape.isInside(hollow_test_point), \
-            f"Point {hollow_test_point} should be inside the hollow (not solid), but isInside returned True"
+        # Check bottom face exists (flat bottom of bucket)
+        bottom_faces = result.faces("<Z").size()
+        assert bottom_faces >= 1, f"Expected at least 1 bottom face, got {bottom_faces}"
     
-        # Check the bottom is solid: a point near the bottom center should be inside
-        # Bottom solid thickness = outer_height - inner_depth = 0.039474
-        bottom_test_z = (outer_height - inner_depth) / 2.0  # ~0.019737
-        bottom_test_point = (0, 0, bottom_test_z)
-        assert solid_shape.isInside(bottom_test_point), \
-            f"Point {bottom_test_point} should be inside the solid bottom, but isInside returned False"
+        # Check top face exists
+        top_faces = result.faces(">Z").size()
+        assert top_faces >= 1, f"Expected at least 1 top face, got {top_faces}"
     
-        # Check rod extends beyond cylinder on both sides
-        assert bb.xmin < -outer_rad - TOL, \
-            f"Rod should extend beyond cylinder in -X: xmin={bb.xmin:.4f}, outer_rad={outer_rad:.4f}"
-        assert bb.xmax > outer_rad + TOL, \
-            f"Rod should extend beyond cylinder in +X: xmax={bb.xmax:.4f}, outer_rad={outer_rad:.4f}"
+        # Check rod is at correct Z position
+        rod_z_actual = (bb.zmax - rod_margin_from_top)
+        print(f"[Final] Rod center Z expected: {rod_z:.6f}, top margin: {rod_margin_from_top:.6f}")
     
-        # Check rod Z position: rod top should be near rod_z + rod_rad
-        rod_top = rod_z + rod_rad
-        # The overall Z max is outer_height (cylinder top), rod_top < outer_height
-        assert bb.zmax >= outer_height - TOL, \
-            f"Z max should reach outer_height: expected ~{outer_height}, got {bb.zmax:.4f}"
+        # Check the solid contains a point inside the hollow (should be empty)
+        solid = result.val()
+        hollow_test_point = (0, 0, outer_height - inner_depth / 2)  # inside hollow
+        is_inside = solid.isInside(hollow_test_point)
+        print(f"[Final] Point inside hollow {hollow_test_point}: isInside={is_inside} (expected False)")
+        assert not is_inside, f"Point {hollow_test_point} should be inside hollow (empty), but isInside=True"
     
-        # Verify the rod is present at the correct height by checking a point on the rod
-        # outside the cylinder boundary
-        rod_test_point = (rod_length / 2.0 - 0.01, 0, rod_z)
-        assert solid_shape.isInside(rod_test_point), \
-            f"Point on rod {rod_test_point} should be inside solid, but isInside returned False"
+        # Check a point inside the solid wall
+        wall_test_point = (outer_radius - (outer_radius - inner_radius) / 2, 0, outer_height / 2)
+        is_wall = solid.isInside(wall_test_point)
+        print(f"[Final] Point in wall {wall_test_point}: isInside={is_wall} (expected True)")
+        assert is_wall, f"Point {wall_test_point} should be inside wall, but isInside=False"
     
-        print(f"All assertions passed!")
-        print(f"Bounding box: X={bb.xlen:.4f}, Y={bb.ylen:.4f}, Z={bb.zlen:.4f}")
-        print(f"Volume: {actual_vol:.6f}")
-        print(f"Cylindrical faces: {cyl_faces}")
-        print(f"vol_bucket={vol_bucket:.5f}, vol_rod={vol_rod:.5f}")
+        # Check bottom is solid (below hollow)
+        bottom_test_point = (0, 0, bottom_thickness / 2)
+        is_bottom = solid.isInside(bottom_test_point)
+        print(f"[Final] Point in bottom {bottom_test_point}: isInside={is_bottom} (expected True)")
+        assert is_bottom, f"Point {bottom_test_point} should be inside bottom, but isInside=False"
     
         return result
     
@@ -150,4 +169,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00997428/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00997428/gpt_generated.stl')

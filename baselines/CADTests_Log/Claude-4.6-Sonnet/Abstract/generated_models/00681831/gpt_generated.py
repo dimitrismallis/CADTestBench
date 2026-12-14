@@ -12,142 +12,141 @@ def create_cad()-> cq.Workplane:
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         R = 20.0          # circle radius
-        height = 10.0     # extrusion height
+        extrude_h = 10.0  # extrusion height
     
-        # Trapezoid cutout (isosceles, centered at top of circle)
-        # Bottom edge (inner, shorter): width = 6, at y = 10
-        # Top edge (outer, wider): width = 14, at y = 20 (at circle boundary)
-        trap_bottom_half = 3.0    # half-width of bottom (inner) edge
-        trap_top_half = 7.0       # half-width of top (outer) edge
-        trap_y_bottom = 10.0      # y-position of bottom edge
-        trap_y_top = R            # y-position of top edge (at circle boundary)
+        # Trapezoid cutout parameters (at top of circle, symmetric about Y-axis)
+        # The trapezoid is an isosceles trapezoid with:
+        # - wider edge (top) at y = 18, width = 8
+        # - narrower edge (bottom) at y = 12, width = 4
+        # All corners are inside the circle (verified: max dist = 18.44 < 20)
+        y_top = 18.0
+        y_bot = 12.0
+        trap_top_w = 8.0
+        trap_bot_w = 4.0
+        trap_h = y_top - y_bot  # 6.0
     
-        # --- Step 1: Build the 2D profile using Sketch API ---
-        # Start with a circle, then subtract the trapezoid
-        s = (
-            cq.Sketch()
-            .circle(R)
-            .polygon(
-                [
-                    (-trap_bottom_half, trap_y_bottom),
-                    ( trap_bottom_half, trap_y_bottom),
-                    ( trap_top_half,    trap_y_top),
-                    (-trap_top_half,    trap_y_top),
-                ],
-                mode="s"
-            )
+        x_top_r = trap_top_w / 2    # +4.0
+        x_top_l = -trap_top_w / 2   # -4.0
+        x_bot_r = trap_bot_w / 2    # +2.0
+        x_bot_l = -trap_bot_w / 2   # -2.0
+    
+        print(f"[Params] R={R}, extrude_h={extrude_h}")
+        print(f"[Params] Trapezoid: top=({x_top_l},{y_top}) to ({x_top_r},{y_top}), bot=({x_bot_l},{y_bot}) to ({x_bot_r},{y_bot})")
+        print(f"[Params] Top corner dist: {math.sqrt(x_top_r**2 + y_top**2):.3f} (must < {R})")
+        print(f"[Params] Bot corner dist: {math.sqrt(x_bot_r**2 + y_bot**2):.3f} (must < {R})")
+    
+        # --- Step 1: Create the full cylinder ---
+        cylinder = cq.Workplane("XY").circle(R).extrude(extrude_h)
+    
+        # --- Debug: Step 1 ---
+        bb1 = cylinder.val().BoundingBox()
+        vol1 = cylinder.val().Volume()
+        circle_vol = math.pi * R**2 * extrude_h
+        print(f"[Step 1 - Cylinder] BoundingBox: x={bb1.xlen:.3f}, y={bb1.ylen:.3f}, z={bb1.zlen:.3f}")
+        print(f"[Step 1 - Cylinder] Volume: {vol1:.3f} (expected: {circle_vol:.3f})")
+        print(f"[Step 1 - Cylinder] {'PASS' if abs(vol1 - circle_vol)/circle_vol < 0.01 else 'MISMATCH'}")
+        print(f"[Step 1 - Cylinder] Faces: {cylinder.faces().size()} (expected: 3)")
+    
+        # --- Step 2: Create the trapezoid prism (cutter) ---
+        # Draw the trapezoid as a closed wire on XY plane, then extrude it
+        trap_cutter = (
+            cq.Workplane("XY")
+            .moveTo(x_top_l, y_top)
+            .lineTo(x_top_r, y_top)
+            .lineTo(x_bot_r, y_bot)
+            .lineTo(x_bot_l, y_bot)
+            .close()
+            .extrude(extrude_h)
         )
     
-        # --- Step 2: Extrude the sketch ---
-        result = cq.Workplane("XY").placeSketch(s).extrude(height)
+        # --- Debug: Step 2 ---
+        bb2 = trap_cutter.val().BoundingBox()
+        vol2 = trap_cutter.val().Volume()
+        trap_area = 0.5 * (trap_top_w + trap_bot_w) * trap_h
+        trap_vol_expected = trap_area * extrude_h
+        print(f"[Step 2 - Cutter] BoundingBox: x={bb2.xlen:.3f}, y={bb2.ylen:.3f}, z={bb2.zlen:.3f}")
+        print(f"[Step 2 - Cutter] Volume: {vol2:.3f} (expected: {trap_vol_expected:.3f})")
+        print(f"[Step 2 - Cutter] {'PASS' if abs(vol2 - trap_vol_expected)/trap_vol_expected < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Cutter] Faces: {trap_cutter.faces().size()} (expected: 6 for prism)")
+    
+        # --- Step 3: Cut the trapezoid from the cylinder ---
+        result = cylinder.cut(trap_cutter)
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = circle_vol - trap_vol_expected
+        print(f"[Step 3 - Cut] BoundingBox: x={bb.xlen:.3f}, y={bb.ylen:.3f}, z={bb.zlen:.3f}")
+        print(f"[Step 3 - Cut] Volume: {vol:.3f} (expected: {expected_vol:.3f})")
+        print(f"[Step 3 - Cut] Volume PASS/MISMATCH: {'PASS' if abs(vol - expected_vol)/expected_vol < 0.02 else 'MISMATCH'}")
+    
+        face_count = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        plane_faces = result.faces("%Plane").size()
+        print(f"[Step 3 - Cut] Total faces: {face_count}")
+        print(f"[Step 3 - Cut] Cylindrical faces: {cyl_faces}")
+        print(f"[Step 3 - Cut] Planar faces: {plane_faces}")
+        # Expected faces:
+        # - 1 cylindrical outer surface (arc, not full circle)
+        # - 1 bottom flat face (annular with trapezoid hole)
+        # - 1 top flat face (annular with trapezoid hole)
+        # - 4 trapezoid side walls (planar)
+        # Total: ~7 faces
+        print(f"[Step 3 - Cut] Face count check: {'PASS (>=7)' if face_count >= 7 else 'MISMATCH'}")
+    
+        print(f"[Step 3 - BBox] xmin={bb.xmin:.3f}, xmax={bb.xmax:.3f}")
+        print(f"[Step 3 - BBox] ymin={bb.ymin:.3f}, ymax={bb.ymax:.3f}")
+        print(f"[Step 3 - BBox] zmin={bb.zmin:.3f}, zmax={bb.zmax:.3f}")
     
         # --- Final object verification ---
-        TOL = 0.1
+        TOL = 0.5
     
-        # Bounding box checks
-        bb = result.val().BoundingBox()
+        # Bounding box: full circle diameter in X and Y (trapezoid is internal)
+        assert abs(bb.xlen - 2*R) < TOL, f"X span: expected ~{2*R}, got {bb.xlen:.3f}"
+        assert abs(bb.ylen - 2*R) < TOL, f"Y span: expected ~{2*R}, got {bb.ylen:.3f}"
+        assert abs(bb.zlen - extrude_h) < 0.1, f"Z span: expected {extrude_h}, got {bb.zlen:.3f}"
     
-        # X extent: should be 2*R = 40 (circle diameter, trapezoid doesn't exceed it in X)
-        assert abs(bb.xlen - 2 * R) < TOL, f"X extent: expected {2*R}, got {bb.xlen}"
+        # Volume: less than full cylinder, close to expected
+        assert vol < circle_vol, f"Volume should be less than full cylinder ({circle_vol:.1f}), got {vol:.1f}"
+        assert abs(vol - expected_vol) / expected_vol < 0.02, \
+            f"Volume: expected ~{expected_vol:.1f}, got {vol:.1f}"
     
-        # Y min: circle extends to -R on the bottom (no cutout there)
-        assert abs(bb.ymin - (-R)) < TOL, f"Y min: expected {-R}, got {bb.ymin}"
-    
-        # Y max: The trapezoid cuts into the top of the circle. The remaining solid's
-        # highest Y point is where the trapezoid's slanted side meets the circle arc.
-        # Trapezoid side line from (trap_bottom_half, trap_y_bottom) to (trap_top_half, trap_y_top):
-        # x = trap_bottom_half + (y - trap_y_bottom) * (trap_top_half - trap_bottom_half) / (trap_y_top - trap_y_bottom)
-        # Intersection with circle x^2 + y^2 = R^2:
-        # Line: x = 3 + 0.4*(y-10)
-        # (3 + 0.4*(y-10))^2 + y^2 = 400
-        # Let u = y-10: (3 + 0.4*u)^2 + (u+10)^2 = 400
-        # 1.16u^2 + 22.4u - 291 = 0
-        a_coef = 1.16
-        b_coef = 22.4
-        c_coef = -291.0
-        discriminant = b_coef**2 - 4*a_coef*c_coef
-        u_sol = (-b_coef + math.sqrt(discriminant)) / (2 * a_coef)
-        y_max_expected = u_sol + 10.0  # convert back from u = y-10
-    
-        assert abs(bb.ymax - y_max_expected) < TOL, \
-            f"Y max: expected ~{y_max_expected:.4f}, got {bb.ymax}"
-    
-        # Z extent: should equal extrusion height
-        assert abs(bb.zlen - height) < TOL, f"Z extent: expected {height}, got {bb.zlen}"
-    
-        # Volume check:
-        full_circle_area = math.pi * R ** 2
-        full_cyl_vol = full_circle_area * height
-        actual_vol = result.val().Volume()
-    
-        # The cutout must reduce volume: actual < full cylinder
-        assert actual_vol < full_cyl_vol, \
-            f"Volume should be less than full cylinder {full_cyl_vol:.2f}, got {actual_vol:.2f}"
-    
-        # The cutout trapezoid (clipped to circle) area is at most the full trapezoid area
-        trap_parallel_bottom = 2 * trap_bottom_half   # = 6
-        trap_parallel_top = 2 * trap_top_half          # = 14
-        trap_height_2d = trap_y_top - trap_y_bottom    # = 10
-        trap_area = 0.5 * (trap_parallel_bottom + trap_parallel_top) * trap_height_2d  # = 100
-        min_expected_vol = (full_circle_area - trap_area) * height
-        assert actual_vol > min_expected_vol, \
-            f"Volume {actual_vol:.2f} should be > {min_expected_vol:.2f} (full cyl minus full trapezoid)"
-    
-        # Volume should be > 85% of full cylinder (small cutout)
-        assert actual_vol > 0.85 * full_cyl_vol, \
-            f"Volume {actual_vol:.2f} should be > 85% of full cylinder {0.85*full_cyl_vol:.2f}"
-    
-        # Face count analysis:
-        # The trapezoid top corners (±7, 20) lie outside the circle (7²+20²=449>400),
-        # so the trapezoid is clipped by the circle boundary. The resulting faces are:
-        # 1. Bottom flat face (disk with notch)
-        # 2. Top flat face (disk with notch)
-        # 3. Outer cylindrical wall (one continuous cylindrical face — OCCT merges the two arcs)
-        # 4. Left slanted trapezoid wall
-        # 5. Right slanted trapezoid wall
-        # 6. Bottom horizontal trapezoid wall (inner shorter edge)
-        # Total = 6 faces
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
-    
-        # Check cylindrical face exists (outer circle wall)
-        cyl_faces = result.faces("%Cylinder").size()
+        # Face counts
+        assert face_count >= 7, f"Expected at least 7 faces, got {face_count}"
         assert cyl_faces >= 1, f"Expected at least 1 cylindrical face, got {cyl_faces}"
+        assert plane_faces >= 6, f"Expected at least 6 planar faces, got {plane_faces}"
     
-        # Check planar faces: bottom + top + 3 trapezoid walls = 5 planar faces
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 5, f"Expected 5 planar faces, got {planar_faces}"
-    
-        # Check the solid is NOT inside the trapezoid cutout region (midpoint of trapezoid)
-        cutout_point = cq.Vector(0, (trap_y_bottom + trap_y_top) / 2, height / 2)
+        # Point inside trapezoid region should NOT be inside solid
+        trap_mid_y = (y_top + y_bot) / 2   # 15.0
+        trap_mid_x = 0.0
+        trap_mid_z = extrude_h / 2          # 5.0
         solid = result.val()
-        assert not solid.isInside(cutout_point), \
-            f"Point {cutout_point} should be outside (in cutout), but is inside the solid"
+        point_in_trap = cq.Vector(trap_mid_x, trap_mid_y, trap_mid_z)
+        is_inside = solid.isInside(point_in_trap)
+        print(f"[Final] Point in trapezoid ({trap_mid_x},{trap_mid_y},{trap_mid_z}) isInside: {is_inside} (expected False)")
+        assert not is_inside, f"Point in trapezoid cutout should NOT be inside solid, but isInside={is_inside}"
     
-        # Check a point inside the solid (bottom of circle, away from cutout)
-        inside_point = cq.Vector(0, -R / 2, height / 2)
-        assert solid.isInside(inside_point), \
-            f"Point {inside_point} should be inside the solid, but is not"
+        # Point well inside the circle body (away from trapezoid) should be inside
+        point_in_circle = cq.Vector(0.0, -10.0, extrude_h / 2)
+        is_inside_circle = solid.isInside(point_in_circle)
+        print(f"[Final] Point in circle body (0,-10,5) isInside: {is_inside_circle} (expected True)")
+        assert is_inside_circle, f"Point inside circle body should be inside solid, but isInside={is_inside_circle}"
     
-        # Check symmetry: center of mass X should be ~0 (symmetric about Y axis)
+        # Z extents
+        assert abs(bb.zmin) < 0.1, f"Z min should be ~0, got {bb.zmin:.3f}"
+        assert abs(bb.zmax - extrude_h) < 0.1, f"Z max should be ~{extrude_h}, got {bb.zmax:.3f}"
+    
+        # Symmetry: center of mass should be near x=0 (symmetric about Y-axis)
         com = cq.Shape.centerOfMass(solid)
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0 (symmetric), got {com.x}"
+        print(f"[Final] Center of mass: ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
+        assert abs(com.x) < 0.1, f"Center of mass X should be ~0 (symmetric), got {com.x:.3f}"
+        assert abs(com.z - extrude_h/2) < 0.1, f"Center of mass Z should be ~{extrude_h/2}, got {com.z:.3f}"
     
-        # Center of mass Z should be at height/2
-        assert abs(com.z - height / 2) < TOL, \
-            f"Center of mass Z should be {height/2}, got {com.z}"
-    
-        print(f"All assertions passed!")
-        print(f"Volume: {actual_vol:.2f} mm³")
-        print(f"Bounding box: X={bb.xlen:.2f}, Y={bb.ylen:.2f}, Z={bb.zlen:.2f}")
-        print(f"Y max computed: {y_max_expected:.4f}, actual: {bb.ymax:.4f}")
-        print(f"Face count: {face_count}, Cylindrical: {cyl_faces}, Planar: {planar_faces}")
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-    
+        print("[Final] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00681831/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00681831/gpt_generated.stl')

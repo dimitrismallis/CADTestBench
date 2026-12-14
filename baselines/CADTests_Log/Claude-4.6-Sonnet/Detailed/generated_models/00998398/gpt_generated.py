@@ -14,7 +14,7 @@ def create_cad()-> cq.Workplane:
         extrude_length  = 0.75
         mid_length      = 0.234841
         bottom_length   = 0.11742
-        mid_height      = 0.280088   # not directly used in vertex coords but defined
+        mid_height      = 0.280088   # not directly used in vertex coords but kept for reference
         top_height      = 0.204477
         bottom_height   = 0.279461
         mid_shift       = 0.004644
@@ -22,118 +22,157 @@ def create_cad()-> cq.Workplane:
     
         # --- Step 1: Compute pentagon vertices ---
         # Top vertex
-        top       = (0,                                  top_height)
+        v_top   = (0,                                    top_height)
         # Middle left
-        mid_left  = (-mid_length/2 + mid_shift,          0)
+        v_ml    = (-mid_length/2 + mid_shift,            0)
         # Bottom left
-        bot_left  = (-bottom_length/2 + bottom_shift,   -bottom_height)
+        v_bl    = (-bottom_length/2 + bottom_shift,      -bottom_height)
         # Bottom right
-        bot_right = ( bottom_length/2 + bottom_shift,   -bottom_height)
+        v_br    = ( bottom_length/2 + bottom_shift,      -bottom_height)
         # Middle right
-        mid_right = ( mid_length/2 + mid_shift,          0)
+        v_mr    = ( mid_length/2 + mid_shift,             0)
     
-        # Order: top -> mid_right -> bot_right -> bot_left -> mid_left -> close
-        pts = [top, mid_right, bot_right, bot_left, mid_left]
+        print(f"[Step 1 - Vertices]")
+        print(f"  Top:          {v_top}")
+        print(f"  Middle Left:  {v_ml}")
+        print(f"  Bottom Left:  {v_bl}")
+        print(f"  Bottom Right: {v_br}")
+        print(f"  Middle Right: {v_mr}")
     
-        # --- Step 2: Build the pentagon profile and extrude ---
-        # Use moveTo + lineTo to draw the closed pentagon wire, then extrude
+        # Compute bottom edge length (shortest edge)
+        bottom_edge_len = math.dist(v_bl, v_br)
+        print(f"  Bottom edge length: {bottom_edge_len:.6f} (expected ~{bottom_length:.6f})")
+        print(f"  [Step 1] {'PASS' if abs(bottom_edge_len - bottom_length) < 0.001 else 'MISMATCH: bottom edge length'}")
+    
+        # Pentagon bounding box in 2D
+        all_x = [v_top[0], v_ml[0], v_bl[0], v_br[0], v_mr[0]]
+        all_y = [v_top[1], v_ml[1], v_bl[1], v_br[1], v_mr[1]]
+        pent_width  = max(all_x) - min(all_x)
+        pent_height = max(all_y) - min(all_y)
+        print(f"  Pentagon 2D bounding box: width={pent_width:.6f}, height={pent_height:.6f}")
+        print(f"  Expected height = top_height + bottom_height = {top_height + bottom_height:.6f}")
+    
+        # --- Step 2: Sketch the irregular pentagon ---
+        # Draw: top -> middle_right -> bottom_right -> bottom_left -> middle_left -> close (back to top)
         result = (
             cq.Workplane("XY")
-            .moveTo(*pts[0])
-            .lineTo(*pts[1])
-            .lineTo(*pts[2])
-            .lineTo(*pts[3])
-            .lineTo(*pts[4])
+            .moveTo(v_top[0], v_top[1])
+            .lineTo(v_mr[0],  v_mr[1])
+            .lineTo(v_br[0],  v_br[1])
+            .lineTo(v_bl[0],  v_bl[1])
+            .lineTo(v_ml[0],  v_ml[1])
             .close()
-            .extrude(extrude_length)
         )
     
+        # --- Debug: Step 2 ---
+        wire_count = result.wires().size()
+        print(f"\n[Step 2 - Pentagon Sketch]")
+        print(f"  Wire count: {wire_count} (expected: 1)")
+        print(f"  [Step 2] {'PASS' if wire_count == 1 else 'MISMATCH: wire count'}")
+    
+        # --- Step 3: Extrude the pentagon ---
+        result = result.extrude(extrude_length)
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        edge_count = result.edges().size()
+        vertex_count = result.vertices().size()
+    
+        print(f"\n[Step 3 - Extruded Prism]")
+        print(f"  BoundingBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}] xlen={bb.xlen:.4f}")
+        print(f"               y=[{bb.ymin:.4f}, {bb.ymax:.4f}] ylen={bb.ylen:.4f}")
+        print(f"               z=[{bb.zmin:.4f}, {bb.zmax:.4f}] zlen={bb.zlen:.4f}")
+        print(f"  Expected xlen ~ {pent_width:.4f}")
+        print(f"  Expected ylen ~ {pent_height:.4f}")
+        print(f"  Expected zlen = {extrude_length:.4f}")
+        print(f"  Volume: {vol:.6f}")
+        print(f"  Face count: {face_count} (expected: 7 for pentagonal prism)")
+        print(f"  Edge count: {edge_count} (expected: 15 for pentagonal prism)")
+        print(f"  Vertex count: {vertex_count} (expected: 10 for pentagonal prism)")
+    
+        # Approximate area of pentagon using shoelace formula
+        verts_2d = [v_top, v_mr, v_br, v_bl, v_ml]
+        n = len(verts_2d)
+        area_2d = 0.0
+        for i in range(n):
+            x1, y1 = verts_2d[i]
+            x2, y2 = verts_2d[(i+1) % n]
+            area_2d += (x1 * y2 - x2 * y1)
+        area_2d = abs(area_2d) / 2.0
+        expected_vol = area_2d * extrude_length
+        print(f"  Pentagon area (shoelace): {area_2d:.6f}")
+        print(f"  Expected volume: {expected_vol:.6f}")
+        print(f"  Volume match: {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+    
+        print(f"  xlen match: {'PASS' if abs(bb.xlen - pent_width) < 0.001 else 'MISMATCH'}")
+        print(f"  ylen match: {'PASS' if abs(bb.ylen - pent_height) < 0.001 else 'MISMATCH'}")
+        print(f"  zlen match: {'PASS' if abs(bb.zlen - extrude_length) < 0.001 else 'MISMATCH'}")
+        print(f"  Face count: {'PASS' if face_count == 7 else 'MISMATCH'}")
+        print(f"  Edge count: {'PASS' if edge_count == 15 else 'MISMATCH'}")
+        print(f"  Vertex count: {'PASS' if vertex_count == 10 else 'MISMATCH'}")
+    
         # --- Final object verification ---
-        TOL = 1e-4
+        TOL = 0.001
+        TOL_VOL = 0.01  # 1% tolerance
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        # Bounding box checks
+        assert abs(bb.xlen - pent_width) < TOL, \
+            f"X extent: expected {pent_width:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.ylen - pent_height) < TOL, \
+            f"Y extent: expected {pent_height:.6f}, got {bb.ylen:.6f}"
+        assert abs(bb.zlen - extrude_length) < TOL, \
+            f"Z extent (extrude): expected {extrude_length:.6f}, got {bb.zlen:.6f}"
     
-        # Bounding box X: from min(all x coords) to max(all x coords)
-        all_x = [p[0] for p in pts]
-        all_y = [p[1] for p in pts]
-        expected_xmin = min(all_x)
-        expected_xmax = max(all_x)
-        expected_ymin = min(all_y)
-        expected_ymax = max(all_y)
-        expected_xlen = expected_xmax - expected_xmin
-        expected_ylen = expected_ymax - expected_ymin
-        expected_zlen = extrude_length
+        # Volume check
+        assert abs(vol - expected_vol) / expected_vol < TOL_VOL, \
+            f"Volume: expected ~{expected_vol:.6f}, got {vol:.6f}"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"BBox X length: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"BBox Y length: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"BBox Z length: expected {expected_zlen:.6f}, got {bb.zlen:.6f}"
+        # Topology checks for a pentagonal prism
+        assert face_count == 7, \
+            f"Face count: expected 7 (2 pentagons + 5 rectangles), got {face_count}"
+        assert edge_count == 15, \
+            f"Edge count: expected 15, got {edge_count}"
+        assert vertex_count == 10, \
+            f"Vertex count: expected 10, got {vertex_count}"
     
-        # Z extents: extrude goes from 0 to extrude_length
+        # Bottom edge length check (shortest edge of pentagon)
+        # The bottom edge should be bottom_length long
+        assert abs(bottom_edge_len - bottom_length) < TOL, \
+            f"Bottom edge length: expected {bottom_length:.6f}, got {bottom_edge_len:.6f}"
+    
+        # Extrude is "almost two times" the pentagon height
+        pent_total_height = top_height + bottom_height
+        ratio = extrude_length / pent_total_height
+        assert 1.0 < ratio < 2.5, \
+            f"Extrude/pentagon-height ratio: expected between 1.0 and 2.5, got {ratio:.4f}"
+    
+        # Z range: extrusion starts at 0, ends at extrude_length
         assert abs(bb.zmin - 0.0) < TOL, \
-            f"BBox zmin: expected 0.0, got {bb.zmin:.6f}"
+            f"Z min: expected 0.0, got {bb.zmin:.6f}"
         assert abs(bb.zmax - extrude_length) < TOL, \
-            f"BBox zmax: expected {extrude_length:.6f}, got {bb.zmax:.6f}"
+            f"Z max: expected {extrude_length:.6f}, got {bb.zmax:.6f}"
     
-        # Face count: a pentagonal prism has 7 faces (2 pentagons + 5 rectangles)
-        n_faces = result.faces().size()
-        assert n_faces == 7, f"Face count: expected 7, got {n_faces}"
+        # Pentagon Y range: from -bottom_height to top_height
+        assert abs(bb.ymin - (-bottom_height)) < TOL, \
+            f"Y min: expected {-bottom_height:.6f}, got {bb.ymin:.6f}"
+        assert abs(bb.ymax - top_height) < TOL, \
+            f"Y max: expected {top_height:.6f}, got {bb.ymax:.6f}"
     
-        # Edge count: a pentagonal prism has 15 edges (5 top + 5 bottom + 5 vertical)
-        n_edges = result.edges().size()
-        assert n_edges == 15, f"Edge count: expected 15, got {n_edges}"
+        # Check that a point inside the prism is actually inside
+        centroid_x = sum(all_x) / 5
+        centroid_y = sum(all_y) / 5
+        inside_pt = (centroid_x, centroid_y, extrude_length / 2)
+        solid_shape = result.val()
+        assert solid_shape.isInside(inside_pt), \
+            f"Centroid point {inside_pt} should be inside the prism"
     
-        # Vertex count: a pentagonal prism has 10 vertices
-        n_verts = result.vertices().size()
-        assert n_verts == 10, f"Vertex count: expected 10, got {n_verts}"
-    
-        # Volume: area of pentagon × extrude_length
-        # Compute area using shoelace formula
-        def shoelace(pts_list):
-            n = len(pts_list)
-            area = 0.0
-            for i in range(n):
-                x1, y1 = pts_list[i]
-                x2, y2 = pts_list[(i+1) % n]
-                area += x1 * y2 - x2 * y1
-            return abs(area) / 2.0
-    
-        pent_area = shoelace(pts)
-        expected_vol = pent_area * extrude_length
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Bottom edge length (shortest edge): distance between bot_left and bot_right
-        bottom_edge_len = math.sqrt((bot_right[0] - bot_left[0])**2 + (bot_right[1] - bot_left[1])**2)
-        expected_bottom_edge = bottom_length  # since both y coords are equal, it's just the x difference
-        assert abs(bottom_edge_len - expected_bottom_edge) < TOL, \
-            f"Bottom edge length: expected {expected_bottom_edge:.6f}, got {bottom_edge_len:.6f}"
-    
-        # Check the bottom edge is indeed the shortest horizontal edge
-        # bot_left x = -bottom_length/2 + bottom_shift, bot_right x = bottom_length/2 + bottom_shift
-        # difference = bottom_length = 0.11742
-        computed_bottom = (bottom_length/2 + bottom_shift) - (-bottom_length/2 + bottom_shift)
-        assert abs(computed_bottom - bottom_length) < TOL, \
-            f"Bottom edge computed: expected {bottom_length:.6f}, got {computed_bottom:.6f}"
-    
-        # Planar faces: all 7 faces of a prism are planar
-        n_planar = result.faces("%Plane").size()
-        assert n_planar == 7, f"Planar face count: expected 7, got {n_planar}"
-    
-        print("All assertions passed!")
-        print(f"  BBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}], y=[{bb.ymin:.4f}, {bb.ymax:.4f}], z=[{bb.zmin:.4f}, {bb.zmax:.4f}]")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"  Faces: {n_faces}, Edges: {n_edges}, Vertices: {n_verts}")
-        print(f"  Bottom edge length: {bottom_edge_len:.6f}")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00998398/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00998398/gpt_generated.stl')

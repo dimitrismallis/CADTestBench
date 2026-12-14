@@ -10,138 +10,133 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_width = 0.75       # X dimension of rectangle
-        rect_height = 0.75      # Y dimension of rectangle
-        semi_radius = 0.75 / 2  # = 0.375, semicircle radius
-        extrude_h = 0.16071     # extrusion height
-        hole_dia = 0.267857     # hole diameter
-        hole_radius = hole_dia / 2
+        rect_width = 0.75
+        rect_height = 0.75
+        semicircle_radius = 0.75 / 2  # = 0.375
+        extrude_height = 0.16071
+        hole_diameter = 0.267857
+        hole_radius = hole_diameter / 2
     
-        # --- Step 1: Build the U-shaped profile ---
-        # Rectangle: Y from 0 to 0.75, X from -0.375 to 0.375
-        # Semicircle: center at (0, 0), radius 0.375, lower half (Y <= 0)
+        # --- Step 1: Build the 2D profile (rectangle + semicircle) ---
+        # Strategy: draw the closed profile as a wire, then extrude
+        # Rectangle spans x: [-0.375, 0.375], y: [0, 0.75]
+        # Semicircle centered at (0, 0), radius 0.375, lower half (y <= 0)
         #
-        # Outline (CCW when viewed from +Z):
-        #   Start at (-0.375, 0)
-        #   Line up to (-0.375, 0.75)
-        #   Line right to (0.375, 0.75)
-        #   Line down to (0.375, 0)
-        #   Semicircle arc from (0.375, 0) through (0, -0.375) to (-0.375, 0)
-        #   Close
+        # Profile outline (clockwise from top-left):
+        # Start at top-left: (-0.375, 0.75)
+        # -> top-right: (0.375, 0.75)
+        # -> bottom-right of rect: (0.375, 0)
+        # -> semicircle arc from (0.375, 0) through (0, -0.375) to (-0.375, 0)
+        # -> back to top-left: (-0.375, 0.75)
     
-        result = (
+        half_w = rect_width / 2  # 0.375
+    
+        profile = (
             cq.Workplane("XY")
-            .moveTo(-semi_radius, 0)
-            .lineTo(-semi_radius, rect_height)
-            .lineTo(semi_radius, rect_height)
-            .lineTo(semi_radius, 0)
-            .threePointArc((0, -semi_radius), (-semi_radius, 0))
+            .moveTo(-half_w, rect_height)   # top-left
+            .lineTo(half_w, rect_height)    # top-right
+            .lineTo(half_w, 0)              # bottom-right of rect
+            .threePointArc((0, -semicircle_radius), (-half_w, 0))  # semicircle arc
+            .lineTo(-half_w, rect_height)   # back to top-left
             .close()
-            .extrude(extrude_h)
         )
     
-        # --- Step 2: Circular cutout at center of semicircle ---
-        # The semicircle center is at world (0, 0, z).
-        # After faces(">Z").workplane(), origin projects to (0, 0, extrude_h).
-        # moveTo(0, 0) keeps us at workplane origin = world (0, 0).
+        # --- Debug: Step 1 ---
+        wire_count = profile.wires().size()
+        print(f"[Step 1 - Profile] Wire count: {wire_count} (expected: 1)")
+        print(f"[Step 1 - Profile] {'PASS' if wire_count >= 1 else 'MISMATCH: no wires found'}")
+    
+        # --- Step 2: Extrude the profile ---
+        solid = profile.extrude(extrude_height)
+    
+        # --- Debug: Step 2 ---
+        bb = solid.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 2 - Extrude] Expected: x~{rect_width:.5f}, y~{rect_height + semicircle_radius:.5f}, z~{extrude_height:.5f}")
+        expected_xlen = rect_width
+        expected_ylen = rect_height + semicircle_radius  # 0.75 + 0.375 = 1.125
+        expected_zlen = extrude_height
+        print(f"[Step 2 - Extrude] X: {'PASS' if abs(bb.xlen - expected_xlen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Y: {'PASS' if abs(bb.ylen - expected_ylen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Z: {'PASS' if abs(bb.zlen - expected_zlen) < 0.01 else 'MISMATCH'}")
+        vol = solid.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {vol:.6f}")
+        face_count = solid.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count}")
+    
+        # --- Step 3: Add circular cutout at center of semicircle ---
+        # Center of semicircle is at (0, 0) in XY, which is at the bottom of the rectangle
+        # The hole goes through the full extrude height
+        # We need to position the workplane at the top face (>Z) and cut down
         result = (
-            result
+            solid
             .faces(">Z")
             .workplane()
-            .moveTo(0, 0)
-            .hole(hole_dia, extrude_h)
+            .moveTo(0, 0)   # center of workplane (which is projected from origin)
+            .hole(hole_diameter, extrude_height)
         )
+    
+        # --- Debug: Step 3 ---
+        bb2 = result.val().BoundingBox()
+        print(f"[Step 3 - Hole] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        vol2 = result.val().Volume()
+        print(f"[Step 3 - Hole] Volume after hole: {vol2:.6f}")
+        hole_vol = math.pi * hole_radius**2 * extrude_height
+        print(f"[Step 3 - Hole] Expected volume reduction (hole): {hole_vol:.6f}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 3 - Hole] Cylindrical faces: {cyl_faces} (expected >= 1)")
+        print(f"[Step 3 - Hole] {'PASS' if cyl_faces >= 1 else 'MISMATCH: no cylindrical faces'}")
+    
+        # Check hole is at correct location by checking if center of semicircle is inside
+        # The hole should make the point (0, 0, extrude_height/2) NOT inside the solid
+        test_point_in_hole = (0, 0, extrude_height / 2)
+        is_inside = result.val().isInside(test_point_in_hole)
+        print(f"[Step 3 - Hole] Point {test_point_in_hole} inside solid: {is_inside} (expected: False - should be in hole)")
+        print(f"[Step 3 - Hole] Hole location: {'PASS' if not is_inside else 'MISMATCH: point should be in hole'}")
     
         # --- Final object verification ---
-        TOL = 0.001
-    
-        solid = result.val()
-        bb = solid.BoundingBox()
+        TOL = 0.01
     
         # Bounding box checks
-        assert abs(bb.xlen - rect_width) < TOL, \
-            f"X extent: expected {rect_width}, got {bb.xlen}"
-        assert abs(bb.ylen - (rect_height + semi_radius)) < TOL, \
-            f"Y extent: expected {rect_height + semi_radius}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_h) < TOL, \
-            f"Z extent: expected {extrude_h}, got {bb.zlen}"
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - rect_width) < TOL, \
+            f"X extent: expected {rect_width}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - (rect_height + semicircle_radius)) < TOL, \
+            f"Y extent: expected {rect_height + semicircle_radius}, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - extrude_height) < TOL, \
+            f"Z extent: expected {extrude_height}, got {bb_final.zlen}"
     
-        # Z bounds
-        assert abs(bb.zmin - 0) < TOL, f"Z min: expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - extrude_h) < TOL, f"Z max: expected {extrude_h}, got {bb.zmax}"
-    
-        # Volume check:
-        # U-shape area = rectangle area + semicircle area - hole area
+        # Volume check: base solid minus hole
+        # Base solid = rectangle area + semicircle area, extruded
         rect_area = rect_width * rect_height
-        semi_area = math.pi * semi_radius**2 / 2
-        hole_area = math.pi * hole_radius**2
-        u_area = rect_area + semi_area
-        expected_vol = (u_area - hole_area) * extrude_h
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.5f}, got {actual_vol:.5f}"
+        semi_area = math.pi * semicircle_radius**2 / 2
+        base_vol = (rect_area + semi_area) * extrude_height
+        hole_vol = math.pi * hole_radius**2 * extrude_height
+        expected_vol = base_vol - hole_vol
+        actual_vol = result.val().Volume()
+        print(f"[Final] Expected volume: {expected_vol:.6f}, Actual volume: {actual_vol:.6f}")
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
+            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
     
-        # Check cylindrical faces (hole wall + outer curved face of semicircle)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 2, \
-            f"Expected at least 2 cylindrical faces (semicircle + hole), got {cyl_faces}"
+        # Cylindrical faces: at least 1 for the hole
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count >= 1, \
+            f"Cylindrical faces: expected >= 1, got {cyl_count}"
     
-        # Check the hole exists: a point at center of semicircle (0,0) at mid-height
-        # should be OUTSIDE the solid (it's in the hole void)
-        hole_center_inside = solid.isInside((0, 0, extrude_h / 2))
-        assert not hole_center_inside, \
-            "Hole center (0,0,mid-height) should be outside the solid (inside the hole)"
+        # Hole is present: center of semicircle should NOT be inside solid
+        assert not result.val().isInside((0, 0, extrude_height / 2)), \
+            "Hole check failed: center of semicircle should be hollow"
     
-        # Check a point in the rectangle body is inside the solid
-        rect_center_inside = solid.isInside((0, rect_height / 2, extrude_h / 2))
-        assert rect_center_inside, \
-            "Rectangle center should be inside the solid"
+        # The solid body should be present at a point clearly inside the tag body
+        # e.g., at (0, 0.5, extrude_height/2) which is inside the rectangle part
+        assert result.val().isInside((0, 0.5, extrude_height / 2)), \
+            "Body check failed: point inside rectangle body should be solid"
     
-        # Check a point in the semicircle body (between hole edge and semicircle edge)
-        # is inside the solid
-        check_r = (hole_radius + semi_radius) / 2  # midpoint between hole edge and semi edge
-        semi_body_inside = solid.isInside((check_r, 0, extrude_h / 2))
-        assert semi_body_inside, \
-            f"Semicircle body at r={check_r:.4f} from center should be inside the solid"
-    
-        # Check hole goes through: point just inside hole radius at mid-height is void
-        small_r = hole_radius * 0.3  # well inside the hole
-        inside_hole = solid.isInside((small_r, 0, extrude_h / 2))
-        assert not inside_hole, \
-            f"Point at r={small_r:.4f} (inside hole) should be outside the solid"
-    
-        # Verify hole by shooting a line through the solid material (not through the void).
-        # A vertical line through a point in the semicircle body (between hole and edge)
-        # should intersect the top and bottom faces of the solid.
-        faces_hit = solid.facesIntersectedByLine(
-            (check_r, 0, -1.0),   # start point below solid, in solid material region
-            (0, 0, 1),             # direction upward
-            direction="AlongAxis"
-        )
-        assert len(faces_hit) >= 2, \
-            f"Vertical line through solid material should intersect >=2 faces, got {len(faces_hit)}"
-    
-        # Verify the hole diameter indirectly: the hole radius is hole_radius.
-        # A point just outside the hole (at hole_radius * 1.1) should be inside solid.
-        just_outside_hole = solid.isInside((hole_radius * 1.1, 0, extrude_h / 2))
-        assert just_outside_hole, \
-            f"Point just outside hole edge (r={hole_radius*1.1:.4f}) should be inside solid"
-    
-        # A point just inside the hole (at hole_radius * 0.9) should be outside solid.
-        just_inside_hole = solid.isInside((hole_radius * 0.9, 0, extrude_h / 2))
-        assert not just_inside_hole, \
-            f"Point just inside hole edge (r={hole_radius*0.9:.4f}) should be outside solid"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: X={bb.xlen:.5f}, Y={bb.ylen:.5f}, Z={bb.zlen:.5f}")
-        print(f"Volume: {actual_vol:.5f} (expected {expected_vol:.5f})")
-        print(f"Cylindrical faces: {cyl_faces}")
-        print(f"Faces hit by vertical line through solid material: {len(faces_hit)}")
-    
+        print("[Final] All assertions PASSED")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00031303/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00031303/gpt_generated.stl')

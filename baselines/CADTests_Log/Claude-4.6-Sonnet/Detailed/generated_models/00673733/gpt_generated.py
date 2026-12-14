@@ -11,81 +11,132 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        width = 0.75          # height of cylinder along Y-axis
-        diameter = 0.249945
-        radius = diameter / 2.0   # 0.1249725
+        width = 0.75          # cylinder height/length
+        diameter = 0.249945   # cylinder diameter
+        radius = diameter / 2  # 0.1249725
         z_offset = 0.125404   # translation of second cylinder along Z
+        half_width = width / 2  # 0.375
     
-        # --- Step 1: Create first cylinder with axis along Y ---
-        # CadQuery cylinder default axis is Z, so we use direct=(0,1,0) to orient along Y
-        # centered=True means it's centered at origin along its axis
-        cyl1 = cq.Workplane("XY").cylinder(width, radius, direct=(0, 1, 0))
+        print(f"[Params] width={width}, diameter={diameter}, radius={radius:.6f}")
+        print(f"[Params] z_offset={z_offset}, half_width={half_width}")
     
-        # --- Step 2: Create second cylinder, same dimensions, translated by z_offset along Z ---
-        cyl2 = cq.Workplane("XY").cylinder(width, radius, direct=(0, 1, 0)).translate((0, 0, z_offset))
+        # --- Step 1: Create Cylinder 1 ---
+        # Cylinder oriented along Y-axis using XZ plane.
+        # Extrusion from XZ plane goes in -Y direction (0 to -0.75).
+        # We then translate +width so it spans 0 to +width in Y,
+        # allowing the final -half_width translation to center it.
+        cyl1 = (
+            cq.Workplane("XZ")
+            .circle(radius)
+            .extrude(width)
+            .translate((0, width, 0))  # shift to span Y: 0 to +width
+        )
     
-        # --- Step 3: Subtract second cylinder from first to form crescent ---
+        # --- Debug: Step 1 ---
+        bb1 = cyl1.val().BoundingBox()
+        print(f"[Step 1 - Cyl1] BoundingBox: x={bb1.xlen:.6f}, y={bb1.ylen:.6f}, z={bb1.zlen:.6f}")
+        print(f"[Step 1 - Cyl1] ymin={bb1.ymin:.6f}, ymax={bb1.ymax:.6f}")
+        print(f"[Step 1 - Cyl1] Expected: x~{diameter:.6f}, y~{width:.6f}, z~{diameter:.6f}")
+        vol1 = cyl1.val().Volume()
+        expected_vol1 = math.pi * radius**2 * width
+        print(f"[Step 1 - Cyl1] Volume: {vol1:.6f}, Expected: {expected_vol1:.6f}")
+        print(f"[Step 1 - Cyl1] Faces: {cyl1.faces().size()} (expected 3)")
+        pass1 = (abs(bb1.xlen - diameter) < 0.001 and 
+                  abs(bb1.ylen - width) < 0.001 and 
+                  abs(bb1.ymin) < 0.001 and 
+                  abs(bb1.ymax - width) < 0.001)
+        print(f"[Step 1 - Cyl1] {'PASS' if pass1 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Create Cylinder 2 (same dims, translated by z_offset along Z) ---
+        # Same construction as cyl1 but also offset in Z by z_offset
+        cyl2 = (
+            cq.Workplane("XZ")
+            .circle(radius)
+            .extrude(width)
+            .translate((0, width, z_offset))  # shift Y same as cyl1, plus Z offset
+        )
+    
+        # --- Debug: Step 2 ---
+        bb2 = cyl2.val().BoundingBox()
+        print(f"[Step 2 - Cyl2] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Cyl2] zmin={bb2.zmin:.6f}, zmax={bb2.zmax:.6f}")
+        print(f"[Step 2 - Cyl2] Expected zmin~{-radius+z_offset:.6f}, zmax~{radius+z_offset:.6f}")
+        vol2 = cyl2.val().Volume()
+        print(f"[Step 2 - Cyl2] Volume: {vol2:.6f}, Expected: {expected_vol1:.6f}")
+        pass2 = abs(vol2 - expected_vol1) < 0.0001
+        print(f"[Step 2 - Cyl2] {'PASS' if pass2 else 'MISMATCH: volume wrong'}")
+    
+        # --- Step 3: Subtract Cylinder 2 from Cylinder 1 to form crescent ---
         crescent = cyl1.cut(cyl2)
     
-        # --- Step 4: Translate by half the width in negative Y direction ---
-        # half width = 0.75 / 2 = 0.375
-        half_width = width / 2.0
+        # --- Debug: Step 3 ---
+        bb3 = crescent.val().BoundingBox()
+        vol3 = crescent.val().Volume()
+        print(f"[Step 3 - Crescent] BoundingBox: x={bb3.xlen:.6f}, y={bb3.ylen:.6f}, z={bb3.zlen:.6f}")
+        print(f"[Step 3 - Crescent] ymin={bb3.ymin:.6f}, ymax={bb3.ymax:.6f}")
+        print(f"[Step 3 - Crescent] Volume: {vol3:.6f}")
+        print(f"[Step 3 - Crescent] Volume < Cyl1 volume: {vol3 < vol1}")
+        print(f"[Step 3 - Crescent] Faces: {crescent.faces().size()}")
+        pass3 = vol3 < vol1 and vol3 > 0
+        print(f"[Step 3 - Crescent] {'PASS' if pass3 else 'MISMATCH: crescent volume issue'}")
+    
+        # --- Step 4: Translate by half width in negative Y direction to center ---
+        # Crescent spans Y: 0 to +width. Translating by -half_width centers it at -half_width to +half_width
         result = crescent.translate((0, -half_width, 0))
+    
+        # --- Debug: Step 4 ---
+        bb4 = result.val().BoundingBox()
+        vol4 = result.val().Volume()
+        print(f"[Step 4 - Translated] BoundingBox: x={bb4.xlen:.6f}, y={bb4.ylen:.6f}, z={bb4.zlen:.6f}")
+        print(f"[Step 4 - Translated] ymin={bb4.ymin:.6f}, ymax={bb4.ymax:.6f}")
+        print(f"[Step 4 - Translated] Volume: {vol4:.6f}")
+        print(f"[Step 4 - Translated] Expected ymin~{-half_width:.6f}, ymax~{half_width:.6f}")
+        pass4 = (abs(bb4.ymin - (-half_width)) < 0.001 and 
+                  abs(bb4.ymax - half_width) < 0.001)
+        print(f"[Step 4 - Translated] {'PASS' if pass4 else 'MISMATCH: Y translation wrong'}")
     
         # --- Final object verification ---
         TOL = 0.001
     
-        # Check bounding box
         bb = result.val().BoundingBox()
     
-        # After translation by -0.375 in Y, the cylinder (originally centered at Y=0,
-        # spanning -0.375 to +0.375 in Y) should now span -0.75 to 0 in Y
-        assert abs(bb.ymin - (-width)) < TOL, f"Y min: expected {-width}, got {bb.ymin}"
-        assert abs(bb.ymax - 0.0) < TOL, f"Y max: expected 0.0, got {bb.ymax}"
-        assert abs(bb.ylen - width) < TOL, f"Y length: expected {width}, got {bb.ylen}"
+        # X extent should equal diameter
+        assert abs(bb.xlen - diameter) < TOL, f"X extent: expected ~{diameter}, got {bb.xlen}"
     
-        # X extent should be approximately the diameter (crescent is within original cylinder bounds in X)
-        assert bb.xlen <= diameter + TOL, f"X length should be <= diameter {diameter}, got {bb.xlen}"
-        assert bb.xlen > 0, f"X length should be positive, got {bb.xlen}"
+        # Y extent should equal width
+        assert abs(bb.ylen - width) < TOL, f"Y extent (width): expected ~{width}, got {bb.ylen}"
     
-        # Z extent: crescent is cut from +Z side, so zmax < radius, zmin ~ -radius
-        assert bb.zlen <= diameter + TOL, f"Z length should be <= diameter {diameter}, got {bb.zlen}"
-        assert bb.zlen > 0, f"Z length should be positive, got {bb.zlen}"
-        # The crescent opens toward +Z, so zmax should be less than full radius
-        assert bb.zmax < radius, f"Z max should be less than radius {radius} (cut from +Z side), got {bb.zmax}"
-        # zmin should be approximately -radius (uncut side)
-        assert abs(bb.zmin - (-radius)) < TOL, f"Z min: expected ~{-radius}, got {bb.zmin}"
+        # Y should be centered: ymin = -half_width, ymax = +half_width
+        assert abs(bb.ymin - (-half_width)) < TOL, f"Y min: expected ~{-half_width}, got {bb.ymin}"
+        assert abs(bb.ymax - half_width) < TOL, f"Y max: expected ~{half_width}, got {bb.ymax}"
     
-        # Volume check: crescent should be less than full cylinder volume
-        full_cyl_vol = math.pi * radius**2 * width
-        crescent_vol = result.val().Volume()
-        assert crescent_vol < full_cyl_vol, f"Crescent volume {crescent_vol} should be less than full cylinder {full_cyl_vol}"
-        assert crescent_vol > 0, f"Crescent volume should be positive, got {crescent_vol}"
+        # Volume: crescent is less than full cylinder (material removed)
+        vol = result.val().Volume()
+        assert vol > 0, f"Volume must be positive, got {vol}"
+        assert vol < expected_vol1, f"Crescent volume must be less than full cylinder: {vol} >= {expected_vol1}"
     
-        print(f"Crescent volume: {crescent_vol:.6f}")
-        print(f"Full cylinder volume: {full_cyl_vol:.6f}")
-        print(f"Bounding box: x=[{bb.xmin:.4f},{bb.xmax:.4f}], y=[{bb.ymin:.4f},{bb.ymax:.4f}], z=[{bb.zmin:.4f},{bb.zmax:.4f}]")
-        print(f"Z offset between cylinder centers: {z_offset}, radius: {radius}")
-        print(f"Overlap distance: {2*radius - z_offset:.6f}")
+        # Z extent: crescent should be less than full diameter (cyl2 cuts into it from one side)
+        assert bb.zlen < diameter + TOL, f"Z extent should be <= diameter: {bb.zlen}"
+        assert bb.zlen > 0, f"Z extent must be positive: {bb.zlen}"
     
-        # Verify the shape is a crescent (not empty, not full cylinder)
-        vol_ratio = crescent_vol / full_cyl_vol
-        assert 0.0 < vol_ratio < 1.0, f"Volume ratio should be between 0 and 1, got {vol_ratio}"
+        # Face count: crescent has more faces than a plain cylinder (cut adds faces)
+        face_count = result.faces().size()
+        assert face_count >= 3, f"Face count should be >= 3, got {face_count}"
     
-        # Check center of mass
-        com = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        # Verify crescent shape: a point inside cyl1 but outside cyl2 should be inside result
+        # Point at z slightly below z_offset (in cyl1 but not cyl2 after centering)
+        test_point_inside = cq.Vector(0, 0, -radius * 0.5)  # near bottom of cyl1 in Z
+        assert result.val().isInside(test_point_inside), \
+            f"Point {test_point_inside} should be inside crescent"
     
-        # COM z should be negative (crescent opens toward +Z, material is on -Z side)
-        assert com.z < 0, f"Center of mass Z should be negative (crescent opens toward +Z), got {com.z}"
+        # Verify a point that was cut away is NOT inside result
+        # Point at z = radius + z_offset/2 (inside cyl2 region, should be cut away)
+        test_point_outside = cq.Vector(0, 0, radius * 0.9 + z_offset)
+        assert not result.val().isInside(test_point_outside), \
+            f"Point {test_point_outside} should be outside crescent (cut region)"
     
-        # COM y: after translation, cylinder spans y=[-0.75, 0.0], so COM y should be at -0.375
-        # (midpoint of the Y range, since the crescent is uniform along Y)
-        assert abs(com.y - (-half_width)) < TOL * 10, \
-            f"COM Y: expected ~{-half_width:.4f}, got {com.y:.4f}"
-    
-        # COM x should be near 0 (symmetric about X=0)
-        assert abs(com.x) < TOL, f"COM X should be ~0 (symmetric), got {com.x}"
+        print(f"[Final] All assertions passed!")
+        print(f"[Final] Volume={vol:.6f}, Faces={face_count}, BBox=({bb.xlen:.4f}, {bb.ylen:.4f}, {bb.zlen:.4f})")
     
         return result
     
@@ -93,4 +144,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00673733/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00673733/gpt_generated.stl')

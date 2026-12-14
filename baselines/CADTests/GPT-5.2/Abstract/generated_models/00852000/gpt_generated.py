@@ -4,61 +4,120 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        sq_size = 60.0
-        sq_height = 8.0
+        side = 60.0
+        height = 6.0
     
-        wall = 2.0  # shell thickness (hollowing) while keeping top
+        wall = 1.5  # inward shell thickness (closed shell, keep top)
     
-        # Bottom center boss
-        bottom_boss_d = 16.0
-        bottom_boss_h = sq_height - 1.0  # slightly less than square
+        bottom_boss_d = 14.0
+        bottom_boss_h = 5.0
     
-        # Top corner bosses
-        corner_boss_d = 14.0  # slightly smaller than first circle
-        corner_boss_h = sq_height - 2.0  # slightly less than square
-        corner_offset = 10.0  # distance from each edge
+        top_boss_d = 12.0
+        top_boss_h = 4.5
     
-        # --- Base square, slightly extruded ---
-        base = cq.Workplane("XY").rect(sq_size, sq_size).extrude(sq_height)
+        corner_offset = 18.0
     
-        # --- Hollow out inside WITHOUT removing the top ---
-        # Remove the bottom face and shell inward (negative thickness) -> open bottom, top intact
-        hollow = base.faces("<Z").shell(-wall)
+        # --- Step 1: Create square and slightly extrude it ---
+        # Note: In this environment, extrude appears centered about the sketch plane.
+        result = cq.Workplane("XY").rect(side, side).extrude(height)
     
-        # --- Bottom centered circle, extruded slightly less than the square ---
-        bottom_boss = (
-            cq.Workplane("XY")
+        # --- Step 2: Hollow out the inside WITHOUT removing the top (closed shell) ---
+        result = result.shell(-wall)
+    
+        # --- Step 3: Bottom-centered boss, extruded slightly less than the square ---
+        result = (
+            result
+            .faces("<Z").workplane(centerOption="CenterOfMass")
             .circle(bottom_boss_d / 2.0)
-            .extrude(bottom_boss_h)
+            .extrude(bottom_boss_h, combine=True)
         )
     
-        # --- Four top circles near corners, symmetric, slightly less extruded than square ---
+        # --- Step 4: Four symmetric top bosses near corners, slightly less extruded than the square ---
         pts = [
-            ( sq_size/2 - corner_offset,  sq_size/2 - corner_offset),
-            (-sq_size/2 + corner_offset,  sq_size/2 - corner_offset),
-            (-sq_size/2 + corner_offset, -sq_size/2 + corner_offset),
-            ( sq_size/2 - corner_offset, -sq_size/2 + corner_offset),
+            ( corner_offset,  corner_offset),
+            (-corner_offset,  corner_offset),
+            (-corner_offset, -corner_offset),
+            ( corner_offset, -corner_offset),
         ]
-    
-        top_bosses = (
-            cq.Workplane("XY", origin=(0, 0, sq_height))  # start at top surface
+        result = (
+            result
+            .faces(">Z").workplane(centerOption="CenterOfMass")
             .pushPoints(pts)
-            .circle(corner_boss_d / 2.0)
-            .extrude(corner_boss_h)
+            .circle(top_boss_d / 2.0)
+            .extrude(top_boss_h, combine=True)
         )
     
-        final_result = hollow.union(bottom_boss).union(top_bosses)
-        return final_result
+        # --- Final object verification ---
+        TOL = 1e-2
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Overall X/Y should remain the square side.
+        assert abs(bb.xlen - side) < TOL, f"X length: expected {side}, got {bb.xlen}"
+        assert abs(bb.ylen - side) < TOL, f"Y length: expected {side}, got {bb.ylen}"
+    
+        # Z extents: base is centered about Z=0 => zmin=-height/2, zmax=+height/2 initially.
+        # Top bosses extend upward by top_boss_h from the top face.
+        expected_zmin = -height / 2.0
+        expected_zmax = height / 2.0 + top_boss_h
+        expected_zlen = expected_zmax - expected_zmin
+        assert abs(bb.zmin - expected_zmin) < TOL, f"Z min: expected {expected_zmin}, got {bb.zmin}"
+        assert abs(bb.zmax - expected_zmax) < TOL, f"Z max: expected {expected_zmax}, got {bb.zmax}"
+        assert abs(bb.zlen - expected_zlen) < TOL, f"Z length: expected {expected_zlen}, got {bb.zlen}"
+    
+        # Single solid
+        assert result.solids().size() == 1, f"Solids: expected 1, got {result.solids().size()}"
+    
+        # Boss cylindrical faces: 1 bottom + 4 top = 5 (bosses added after shell)
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces == 5, f"Cylindrical faces: expected 5 (5 bosses), got {cyl_faces}"
+    
+        # Planar faces should be more than 2 due to inner shell faces
+        plane_faces = result.faces("%Plane").size()
+        assert plane_faces > 2, f"Planar faces: expected >2 due to shell, got {plane_faces}"
+    
+        # Symmetry in X/Y
+        com = cq.Shape.centerOfMass(solid)
+        assert abs(com.x) < 0.05, f"Center of mass X: expected ~0, got {com.x}"
+        assert abs(com.y) < 0.05, f"Center of mass Y: expected ~0, got {com.y}"
+    
+        # Volume check (approx)
+        outer_vol = side * side * height
+        inner_side = side - 2.0 * wall
+        inner_h = height - 2.0 * wall
+        assert inner_side > 0 and inner_h > 0, "Shell thickness too large for given base dimensions"
+        inner_vol = inner_side * inner_side * inner_h
+        base_shell_vol = outer_vol - inner_vol
+    
+        bottom_boss_vol = math.pi * (bottom_boss_d / 2.0) ** 2 * bottom_boss_h
+        top_boss_vol_total = 4.0 * math.pi * (top_boss_d / 2.0) ** 2 * top_boss_h
+        expected_vol = base_shell_vol + bottom_boss_vol + top_boss_vol_total
+    
+        actual_vol = solid.Volume()
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.03, (
+            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        )
+    
+        # Hollow sanity checks:
+        # (0,0,0) should be in the void (not in solid) due to closed shell cavity.
+        assert not solid.isInside((0, 0, 0), tolerance=1e-6), (
+            "Expected (0,0,0) to be hollow (not inside solid)"
+        )
+        # A point inside bottom boss material: halfway up from bottom face within boss radius.
+        z_bottom = -height / 2.0
+        assert solid.isInside((0, 0, z_bottom + bottom_boss_h * 0.5), tolerance=1e-6), (
+            "Expected point within bottom boss to be inside solid"
+        )
+    
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad/generation_20260217_113157/generated_models/00852000/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_abstract_2/generation_20260227_130644/generated_models/00852000/gpt_generated.stl')

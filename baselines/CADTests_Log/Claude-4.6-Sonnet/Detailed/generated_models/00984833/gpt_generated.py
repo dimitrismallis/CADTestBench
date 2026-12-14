@@ -4,97 +4,119 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         length = 0.475652
-        width_narrow = 0.049547   # top tier (narrower)
-        width_wide   = 0.198188   # base tier (wider)
-        height       = 0.317101   # height of each tier
+        width_base = 0.198188   # wider bottom rectangle
+        width_top  = 0.049547   # narrower top rectangle
+        height     = 0.317101   # extrusion height for each tier
     
-        # --- Step 1: Base tier (wider rectangle), centered at origin in XY ---
-        # centered=True means the box is centered at (0,0,0)
-        # So it spans Z from -height/2 to +height/2
-        base = (
-            cq.Workplane("XY")
-            .box(length, width_wide, height, centered=True)
-        )
+        # --- Step 1: Create the base (wider) rectangle, centered at origin ---
+        # Box centered at origin: spans X: [-length/2, length/2], Y: [-width_base/2, width_base/2], Z: [0, height]
+        # Use centered=(True, True, False) so it sits on XY plane and grows upward
+        base = cq.Workplane("XY").box(length, width_base, height, centered=(True, True, False))
     
-        # --- Step 2: Top tier (narrower rectangle), centered in XY, placed on top ---
-        # The base top face is at Z = +height/2
-        # The top tier should sit on top, so its bottom is at Z = +height/2
-        # Using centered=(True, True, False) so it starts at Z=height/2 and goes up
+        # --- Debug: Step 1 ---
+        bb1 = base.val().BoundingBox()
+        vol1 = base.val().Volume()
+        expected_vol1 = length * width_base * height
+        print(f"[Step 1 - Base rect] BoundingBox: x={bb1.xlen:.6f}, y={bb1.ylen:.6f}, z={bb1.zlen:.6f}")
+        print(f"[Step 1 - Base rect] Expected:    x={length:.6f}, y={width_base:.6f}, z={height:.6f}")
+        print(f"[Step 1 - Base rect] Volume: {vol1:.8f} (expected: {expected_vol1:.8f})")
+        print(f"[Step 1 - Base rect] Faces: {base.faces().size()} (expected: 6)")
+        print(f"[Step 1 - Base rect] {'PASS' if abs(bb1.xlen - length) < 1e-4 and abs(bb1.ylen - width_base) < 1e-4 and abs(bb1.zlen - height) < 1e-4 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Create the top (narrower) rectangle, centered at same XY, placed on top ---
+        # The top tier sits at Z = height to Z = 2*height
+        # Centered in X and Y at origin, offset in Z by height
         top = (
             cq.Workplane("XY")
-            .transformed(offset=cq.Vector(0, 0, height / 2))
-            .box(length, width_narrow, height, centered=(True, True, False))
+            .workplane(offset=height)
+            .box(length, width_top, height, centered=(True, True, False))
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = top.val().BoundingBox()
+        vol2 = top.val().Volume()
+        expected_vol2 = length * width_top * height
+        print(f"[Step 2 - Top rect]  BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Top rect]  Expected:    x={length:.6f}, y={width_top:.6f}, z={height:.6f}")
+        print(f"[Step 2 - Top rect]  Z range: zmin={bb2.zmin:.6f}, zmax={bb2.zmax:.6f}")
+        print(f"[Step 2 - Top rect]  Expected Z:  zmin={height:.6f}, zmax={2*height:.6f}")
+        print(f"[Step 2 - Top rect]  Volume: {vol2:.8f} (expected: {expected_vol2:.8f})")
+        print(f"[Step 2 - Top rect]  Faces: {top.faces().size()} (expected: 6)")
+        print(f"[Step 2 - Top rect]  {'PASS' if abs(bb2.xlen - length) < 1e-4 and abs(bb2.ylen - width_top) < 1e-4 and abs(bb2.zlen - height) < 1e-4 else 'MISMATCH: dimensions wrong'}")
+        print(f"[Step 2 - Top rect]  Z placement: {'PASS' if abs(bb2.zmin - height) < 1e-4 and abs(bb2.zmax - 2*height) < 1e-4 else 'MISMATCH: Z placement wrong'}")
     
         # --- Step 3: Union the two tiers ---
         result = base.union(top)
     
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        expected_vol3 = expected_vol1 + expected_vol2  # no overlap since they are stacked
+        total_height = 2 * height
+        print(f"[Step 3 - Union]     BoundingBox: x={bb3.xlen:.6f}, y={bb3.ylen:.6f}, z={bb3.zlen:.6f}")
+        print(f"[Step 3 - Union]     Expected:    x={length:.6f}, y={width_base:.6f}, z={total_height:.6f}")
+        print(f"[Step 3 - Union]     Z range: zmin={bb3.zmin:.6f}, zmax={bb3.zmax:.6f}")
+        print(f"[Step 3 - Union]     Volume: {vol3:.8f} (expected: {expected_vol3:.8f})")
+        face_count = result.faces().size()
+        print(f"[Step 3 - Union]     Faces: {face_count}")
+        print(f"[Step 3 - Union]     {'PASS' if abs(bb3.xlen - length) < 1e-4 and abs(bb3.ylen - width_base) < 1e-4 and abs(bb3.zlen - total_height) < 1e-4 else 'MISMATCH: bounding box wrong'}")
+        print(f"[Step 3 - Union]     Volume check: {'PASS' if abs(vol3 - expected_vol3) / expected_vol3 < 0.01 else 'MISMATCH: volume wrong'}")
+    
         # --- Final object verification ---
         TOL = 1e-4
-    
         bb = result.val().BoundingBox()
     
-        # Bounding box checks
-        expected_xlen = length
-        expected_ylen = width_wide   # wider dimension dominates Y
-        expected_zlen = height * 2   # two tiers stacked
+        # Overall bounding box
+        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
+        assert abs(bb.ylen - width_base) < TOL, f"Y length: expected {width_base} (base width), got {bb.ylen}"
+        assert abs(bb.zlen - 2 * height) < TOL, f"Z length: expected {2*height}, got {bb.zlen}"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen}, got {bb.ylen}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen}, got {bb.zlen}"
+        # Z extents: starts at 0, ends at 2*height
+        assert abs(bb.zmin - 0.0) < TOL, f"Z min: expected 0.0, got {bb.zmin}"
+        assert abs(bb.zmax - 2 * height) < TOL, f"Z max: expected {2*height}, got {bb.zmax}"
     
-        # Z extents: base centered at 0, so zmin = -height/2, zmax = +height + height/2
-        assert abs(bb.zmin - (-height / 2)) < TOL, \
-            f"Z min: expected {-height/2}, got {bb.zmin}"
-        assert abs(bb.zmax - (height * 3 / 2)) < TOL, \
-            f"Z max: expected {height * 3 / 2}, got {bb.zmax}"
-    
-        # Volume check: sum of two rectangular boxes
-        vol_base = length * width_wide   * height
-        vol_top  = length * width_narrow * height
-        expected_vol = vol_base + vol_top
+        # Volume: sum of both tiers (no overlap)
+        expected_total_vol = length * width_base * height + length * width_top * height
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        assert abs(actual_vol - expected_total_vol) / expected_total_vol < 0.01, \
+            f"Volume: expected {expected_total_vol:.8f}, got {actual_vol:.8f}"
     
-        # The object should be a single solid (union)
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
+        # The top tier is narrower: check that a point in the base tier but outside top tier is inside the solid
+        # Base tier: Y spans [-width_base/2, width_base/2], top tier: Y spans [-width_top/2, width_top/2]
+        # A point at Y = width_base/2 * 0.9 (outside top tier) at Z = height/2 (in base tier) should be inside
+        y_outside_top = width_base / 2 * 0.9
+        z_in_base = height / 2
+        point_in_base_only = cq.Vector(0, y_outside_top, z_in_base)
+        assert result.val().isInside(point_in_base_only), \
+            f"Point {point_in_base_only} should be inside base tier but is not"
     
-        # Face count: two rectangular boxes unioned sharing a partial face
-        # Base box: 6 faces; top box: 6 faces; the shared interface creates splits
-        # The top face of base is partially covered by the narrower top box
-        # Expect more than 6 faces due to the step geometry
-        face_count = result.faces().size()
-        assert face_count >= 8, \
-            f"Expected at least 8 faces for tiered shape, got {face_count}"
+        # A point at Y = width_base/2 * 0.9 at Z = height * 1.5 (in top tier) should be OUTSIDE
+        z_in_top = height * 1.5
+        point_outside_top = cq.Vector(0, y_outside_top, z_in_top)
+        assert not result.val().isInside(point_outside_top), \
+            f"Point {point_outside_top} should be outside top tier but is inside"
     
-        # Center of mass should be at X=0, Y=0 (symmetric), Z somewhere between tiers
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y}"
+        # A point at Y = 0 (center) at Z = height * 1.5 (in top tier) should be inside
+        point_in_top = cq.Vector(0, 0, z_in_top)
+        assert result.val().isInside(point_in_top), \
+            f"Point {point_in_top} should be inside top tier but is not"
     
-        # The top tier is narrower in Y — check that the top face is narrower
-        top_faces = result.faces(">Z")
-        top_bb = top_faces.val().BoundingBox()
-        assert abs(top_bb.ylen - width_narrow) < TOL, \
-            f"Top face Y width: expected {width_narrow}, got {top_bb.ylen}"
-        assert abs(top_bb.xlen - length) < TOL, \
-            f"Top face X length: expected {length}, got {top_bb.xlen}"
+        # Face count: tiered shape should have more than 6 faces
+        assert result.faces().size() > 6, \
+            f"Face count: expected > 6 for tiered shape, got {result.faces().size()}"
     
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00984833/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00984833/gpt_generated.stl')

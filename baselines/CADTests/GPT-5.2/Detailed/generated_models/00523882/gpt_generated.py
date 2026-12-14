@@ -9,52 +9,107 @@ def create_cad()-> cq.Workplane:
     import numpy as np
     import cadquery as cq
     
-    def right_trapezoid_prism(base_len, top_len, height, width):
-        """
-        Creates a right trapezoidal prism:
-        - 2D trapezoid lies in XY plane
-        - base is along X at y=0 from x=0..base_len
-        - top is along X at y=height from x=0..top_len
-        - left side is vertical (x=0), right side is slanted
-        - extruded along +Z by 'width'
-        """
-        profile = (
-            cq.Workplane("XY")
-            .moveTo(0, 0)
-            .lineTo(base_len, 0)
-            .lineTo(top_len, height)
-            .lineTo(0, height)
-            .close()
-        )
-        return profile.extrude(width)
-    
     def create_cad() -> cq.Workplane:
-        # --- Parameters (units as given) ---
-        b1, t1, h1, w1 = 1.11043, 0.55953, 0.625913, 1.0011
-        b2, t2, h2, w2 = 1.27908, 0.619642, 0.75, 0.201835
+        # --- Parameters ---
+        b1 = 1.11043
+        t1 = 0.55953
+        h1 = 0.625913
+        w1 = 1.0011
     
-        # --- Build prisms ---
-        p1 = right_trapezoid_prism(b1, t1, h1, w1)
-        p2 = right_trapezoid_prism(b2, t2, h2, w2)
+        b2 = 1.27908
+        t2 = 0.619642
+        h2 = 0.75
+        w2 = 0.201835
     
-        # --- Attach p2 to one side of p1 ---
-        # Put p2's left face (x=0) against p1's rightmost face (x=b1).
-        # Also center p2 in Y relative to p1, and align bottoms (y=0).
-        y_centering = (h1 - h2) / 2.0  # negative means p2 is taller, so it will extend beyond p1
-        attach_translation = (b1, y_centering, 0.0)
+        attach_angle_deg = 12.0
     
-        # Add a small rotation about Z to satisfy "translated and rotated" alignment.
-        # Rotate around p2's left-bottom corner (its local origin) after translation.
-        rot_deg = -7.5
+        def right_trap_prism(base_len: float, top_len: float, height: float, width: float) -> cq.Workplane:
+            return (
+                cq.Workplane("XY")
+                .polyline([
+                    (-base_len / 2.0, 0.0),
+                    ( base_len / 2.0, 0.0),
+                    ( top_len / 2.0, height),
+                    (-base_len / 2.0, height),
+                ])
+                .close()
+                .extrude(width)
+                .translate((0.0, 0.0, -width / 2.0))
+            )
     
-        p2_attached = (
-            p2
-            .translate(attach_translation)
-            .rotate((b1, y_centering, 0.0), (b1, y_centering, 1.0), rot_deg)
-        )
+        # --- Step 1: First trapezoidal prism ---
+        trap1 = right_trap_prism(b1, t1, h1, w1)
     
-        # Union into a single model
-        result = p1.union(p2_attached)
+        # --- Step 2: Second trapezoidal prism ---
+        trap2 = right_trap_prism(b2, t2, h2, w2)
+    
+        # --- Step 3: Rotate + translate prism 2 to attach to prism 1 side ---
+        trap2r = trap2.rotate((0, 0, 0), (0, 0, 1), attach_angle_deg)
+    
+        # Target mating plane: right side of trap1 is x = +b1/2 (vertical planar face)
+        x_target = b1 / 2.0
+    
+        # Use actual face geometry (not bbox) to align:
+        # Pick trap2r face at minimum X; its plane should be the "side" face.
+        f2_minx = trap2r.faces("<X").val()
+        x_face2 = f2_minx.CenterOfBoundBox().x
+    
+        dx = x_target - x_face2
+    
+        # Align bottoms in Y using bbox (rotation changes bbox but bottom is still at some y)
+        bb1 = trap1.val().BoundingBox()
+        bb2r = trap2r.val().BoundingBox()
+        dy = bb1.ymin - bb2r.ymin
+    
+        trap2_pos = trap2r.translate((dx, dy, 0.0))
+    
+        # --- Step 4: Union ---
+        result = trap1.union(trap2_pos)
+    
+        # --- Final object verification ---
+        TOL = 1e-3
+    
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Expect fusion into one solid
+        assert result.solids().size() == 1, f"Solids: expected 1, got {result.solids().size()}"
+    
+        # Bounding box expectations computed from the positioned components
+        bb1p = trap1.val().BoundingBox()
+        bb2p = trap2_pos.val().BoundingBox()
+    
+        expected_xmin = min(bb1p.xmin, bb2p.xmin)
+        expected_xmax = max(bb1p.xmax, bb2p.xmax)
+        expected_ymin = min(bb1p.ymin, bb2p.ymin)
+        expected_ymax = max(bb1p.ymax, bb2p.ymax)
+        expected_zmin = min(bb1p.zmin, bb2p.zmin)
+        expected_zmax = max(bb1p.zmax, bb2p.zmax)
+    
+        assert abs(bb.xmin - expected_xmin) < TOL, f"BB xmin: expected {expected_xmin}, got {bb.xmin}"
+        assert abs(bb.xmax - expected_xmax) < TOL, f"BB xmax: expected {expected_xmax}, got {bb.xmax}"
+        assert abs(bb.ymin - expected_ymin) < TOL, f"BB ymin: expected {expected_ymin}, got {bb.ymin}"
+        assert abs(bb.ymax - expected_ymax) < TOL, f"BB ymax: expected {expected_ymax}, got {bb.ymax}"
+        assert abs(bb.zmin - expected_zmin) < TOL, f"BB zmin: expected {expected_zmin}, got {bb.zmin}"
+        assert abs(bb.zmax - expected_zmax) < TOL, f"BB zmax: expected {expected_zmax}, got {bb.zmax}"
+    
+        # Z symmetry about 0
+        assert abs((bb.zmin + bb.zmax)) < TOL, f"Z symmetry: expected zmin≈-zmax, got zmin={bb.zmin}, zmax={bb.zmax}"
+    
+        # Volume should be sum (mating at a face, no overlap)
+        area1 = (b1 + t1) / 2.0 * h1
+        area2 = (b2 + t2) / 2.0 * h2
+        expected_vol = area1 * w1 + area2 * w2
+        got_vol = solid.Volume()
+        assert abs(got_vol - expected_vol) < 5e-4, f"Volume: expected {expected_vol}, got {got_vol}"
+    
+        # No cylindrical faces expected
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces == 0, f"Cylindrical faces: expected 0, got {cyl_faces}"
+    
+        # Planar face count: 10 if exactly one face pair merges
+        plane_faces = result.faces("%Plane").size()
+        assert plane_faces == 10, f"Planar faces: expected 10, got {plane_faces}"
     
         return result
     
@@ -62,4 +117,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00523882/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_detailed_2/generation_20260227_130550/generated_models/00523882/gpt_generated.stl')

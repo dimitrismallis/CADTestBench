@@ -7,7 +7,7 @@ name = "cadtestbench"
 version = "0.1.0"
 description = "Cadtest-based evaluation benchmark for CAD generation models."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 
 authors = [
@@ -19,14 +19,17 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering",
 ]
 
+# CadQuery and its OpenCascade bindings are pinned: different OCP releases build
+# some models differently and so change benchmark scores. These versions are
+# the reference environment for the benchmark's reported results.
 dependencies = [
-    "cadquery>=2.4",
+    "cadquery==2.8.0",
+    "cadquery-ocp==7.9.3.1.1",
     "numpy>=1.24",
     "trimesh>=4.0",
     "datasets>=2.14",
@@ -55,7 +58,7 @@ cadtestbench = ["py.typed"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

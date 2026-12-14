@@ -10,113 +10,140 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_length = 80.0   # X dimension of base block
-        rect_width  = 40.0   # Y dimension of base block
-        rect_height = 20.0   # Z dimension (height) of base block
+        block_length = 80.0   # X
+        block_width  = 40.0   # Y
+        block_height = 20.0   # Z
     
-        cyl_diameter = rect_length / 4.0   # = 20 mm  (~1/4 of length)
-        cyl_radius   = cyl_diameter / 2.0  # = 10 mm
-        cyl_height   = 30.0                # height of cylinder on top
+        cyl_diameter = block_length / 4.0   # = 20 mm
+        cyl_radius   = cyl_diameter / 2.0   # = 10 mm
+        cyl_height   = 30.0                 # Z extrusion upward
+    
+        total_height = block_height + cyl_height  # = 50 mm
     
         # --- Step 1: Draw rectangle sketch and extrude to form base block ---
-        base = (
-            cq.Workplane("XY")
-            .rect(rect_length, rect_width)
-            .extrude(rect_height)
+        result = cq.Workplane("XY").rect(block_length, block_width).extrude(block_height)
+    
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = block_length * block_width * block_height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Base Block] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Block] Expected:    x={block_length:.2f}, y={block_width:.2f}, z={block_height:.2f}")
+        print(f"[Step 1 - Base Block] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Base Block] Faces: {face_count} (expected: 6 for a box)")
+        print(f"[Step 1 - Base Block] {'PASS' if abs(bb.xlen - block_length) < 0.01 and abs(bb.ylen - block_width) < 0.01 and abs(bb.zlen - block_height) < 0.01 else 'MISMATCH: block dimensions wrong'}")
+        print(f"[Step 1 - Base Block] Volume {'PASS' if abs(vol - expected_vol) < 0.1 else 'MISMATCH'}")
+    
+        # --- Step 2: Select top face, place circle at center, extrude upward ---
+        result = (
+            result
+            .faces(">Z")          # select top face of block
+            .workplane()          # set workplane at top face
+            .circle(cyl_radius)   # draw circle centered at workplane origin (center of top face)
+            .extrude(cyl_height)  # extrude upward to form cylinder
         )
     
-        # --- Step 2: Select top face, draw circle at center, extrude upward ---
-        result = (
-            base
-            .faces(">Z")
-            .workplane()
-            .circle(cyl_radius)
-            .extrude(cyl_height)
-        )
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        block_vol = block_length * block_width * block_height
+        cyl_vol   = math.pi * (cyl_radius ** 2) * cyl_height
+        expected_vol2 = block_vol + cyl_vol
+        face_count2 = result.faces().size()
+        cyl_faces   = result.faces("%Cylinder").size()
+        planar_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Cylinder] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Cylinder] Expected:    x={block_length:.2f}, y={block_width:.2f}, z={total_height:.2f}")
+        print(f"[Step 2 - Cylinder] Volume: {vol2:.4f} (expected: {expected_vol2:.4f})")
+        print(f"[Step 2 - Cylinder] Total faces: {face_count2}")
+        print(f"[Step 2 - Cylinder] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 2 - Cylinder] Planar faces: {planar_faces} (expected: 7: 4 sides + bottom + annular top + cylinder top)")
+        print(f"[Step 2 - Cylinder] BBox Z {'PASS' if abs(bb2.zlen - total_height) < 0.01 else 'MISMATCH: total height wrong'}")
+        print(f"[Step 2 - Cylinder] Volume {'PASS' if abs(vol2 - expected_vol2) / expected_vol2 < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Center of mass check ---
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Step 2 - Cylinder] Center of mass: ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
+        print(f"[Step 2 - Cylinder] CoM X/Y symmetry {'PASS' if abs(com.x) < 0.1 and abs(com.y) < 0.1 else 'MISMATCH: not symmetric'}")
+    
+        # --- Debug: Bounding box min/max ---
+        print(f"[Step 2 - Cylinder] Z range: [{bb2.zmin:.2f}, {bb2.zmax:.2f}] (expected [0.00, {total_height:.2f}])")
+        print(f"[Step 2 - Cylinder] X range: [{bb2.xmin:.2f}, {bb2.xmax:.2f}] (expected [{-block_length/2:.2f}, {block_length/2:.2f}])")
+        print(f"[Step 2 - Cylinder] Y range: [{bb2.ymin:.2f}, {bb2.ymax:.2f}] (expected [{-block_width/2:.2f}, {block_width/2:.2f}])")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_f = result.val().BoundingBox()
     
-        # 1. Overall bounding box
-        bb = result.val().BoundingBox()
-        total_height = rect_height + cyl_height  # 20 + 30 = 50
-        assert abs(bb.xlen - rect_length) < TOL, \
-            f"BBox X: expected {rect_length}, got {bb.xlen}"
-        assert abs(bb.ylen - rect_width) < TOL, \
-            f"BBox Y: expected {rect_width}, got {bb.ylen}"
-        assert abs(bb.zlen - total_height) < TOL, \
-            f"BBox Z: expected {total_height}, got {bb.zlen}"
+        # Bounding box checks
+        assert abs(bb_f.xlen - block_length) < TOL, \
+            f"X length: expected {block_length}, got {bb_f.xlen:.4f}"
+        assert abs(bb_f.ylen - block_width) < TOL, \
+            f"Y width: expected {block_width}, got {bb_f.ylen:.4f}"
+        assert abs(bb_f.zlen - total_height) < TOL, \
+            f"Z total height: expected {total_height}, got {bb_f.zlen:.4f}"
     
-        # 2. Volume check
-        block_vol = rect_length * rect_width * rect_height
-        cyl_vol   = math.pi * cyl_radius**2 * cyl_height
-        expected_vol = block_vol + cyl_vol
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Z starts at 0 (base on XY plane)
+        assert abs(bb_f.zmin - 0.0) < TOL, \
+            f"Z min: expected 0.0, got {bb_f.zmin:.4f}"
+        assert abs(bb_f.zmax - total_height) < TOL, \
+            f"Z max: expected {total_height}, got {bb_f.zmax:.4f}"
     
-        # 3. Cylindrical face count — the cylinder contributes 1 curved face
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, \
-            f"Cylindrical faces: expected 1, got {cyl_faces}"
+        # X and Y centered at 0
+        assert abs(bb_f.xmin - (-block_length / 2)) < TOL, \
+            f"X min: expected {-block_length/2}, got {bb_f.xmin:.4f}"
+        assert abs(bb_f.xmax - (block_length / 2)) < TOL, \
+            f"X max: expected {block_length/2}, got {bb_f.xmax:.4f}"
+        assert abs(bb_f.ymin - (-block_width / 2)) < TOL, \
+            f"Y min: expected {-block_width/2}, got {bb_f.ymin:.4f}"
+        assert abs(bb_f.ymax - (block_width / 2)) < TOL, \
+            f"Y max: expected {block_width/2}, got {bb_f.ymax:.4f}"
     
-        # 4. Planar face count
-        # Base block: 6 faces, but top face is partially covered by cylinder
-        # Cylinder adds: 1 top circle + 1 bottom circle (coincident with block top, merged)
-        # After union: bottom(1) + 4 sides of block(4) + annular ring on top(1) +
-        #              cylinder curved(1) + cylinder top(1) = 8 planar + 1 cylindrical
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 7, \
-            f"Planar faces: expected at least 7, got {planar_faces}"
+        # Volume check (block + cylinder)
+        vol_f = result.val().Volume()
+        block_vol_f = block_length * block_width * block_height
+        cyl_vol_f   = math.pi * (cyl_radius ** 2) * cyl_height
+        expected_vol_f = block_vol_f + cyl_vol_f
+        assert abs(vol_f - expected_vol_f) / expected_vol_f < 0.005, \
+            f"Volume: expected ~{expected_vol_f:.2f}, got {vol_f:.2f}"
     
-        # 5. The top of the cylinder should be at z = total_height
-        top_face_z = result.faces(">Z").val().Center().z
-        assert abs(top_face_z - total_height) < TOL, \
-            f"Top face Z center: expected {total_height}, got {top_face_z}"
+        # Cylindrical face: exactly 1 (the side of the cylinder)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # 6. Bottom face should be at z = 0
-        bot_face_z = result.faces("<Z").val().Center().z
-        assert abs(bot_face_z - 0.0) < TOL, \
-            f"Bottom face Z center: expected 0.0, got {bot_face_z}"
+        # Planar faces: 4 sides of block + bottom + annular ring on top of block + top of cylinder = 7
+        assert result.faces("%Plane").size() == 7, \
+            f"Planar faces: expected 7, got {result.faces('%Plane').size()}"
     
-        # 7. Center of mass should be near x=0, y=0 (symmetric)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected ~0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected ~0, got {com.y}"
+        # Total faces: 7 planar + 1 cylindrical = 8
+        assert result.faces().size() == 8, \
+            f"Total faces: expected 8, got {result.faces().size()}"
     
-        # 8. Cylinder top circular edge check
-        circ_edges = result.edges("%Circle").size()
-        assert circ_edges >= 2, \
-            f"Circular edges: expected at least 2 (top + bottom of cylinder), got {circ_edges}"
+        # Cylinder diameter check: cylinder should be contained within block footprint
+        assert cyl_radius * 2 <= block_length / 4 + TOL, \
+            f"Cylinder diameter {cyl_radius*2} should be ~1/4 of block length {block_length}"
     
-        # 9. Point inside the cylinder portion should be inside the solid
-        cyl_interior_pt = (0, 0, rect_height + cyl_height / 2.0)
-        assert result.val().isInside(cyl_interior_pt), \
-            f"Point {cyl_interior_pt} should be inside the cylinder portion"
+        # Center of mass should be on Z axis (x=0, y=0) due to symmetry
+        com_f = cq.Shape.centerOfMass(result.val())
+        assert abs(com_f.x) < 0.1, f"CoM X: expected ~0, got {com_f.x:.4f}"
+        assert abs(com_f.y) < 0.1, f"CoM Y: expected ~0, got {com_f.y:.4f}"
     
-        # 10. Point inside the base block should be inside the solid
-        block_interior_pt = (rect_length / 4.0, rect_width / 4.0, rect_height / 2.0)
-        assert result.val().isInside(block_interior_pt), \
-            f"Point {block_interior_pt} should be inside the base block"
+        # Point inside block should be inside the solid
+        assert result.val().isInside((0, 0, 10)), \
+            "Point (0,0,10) should be inside the block"
+        # Point inside cylinder should be inside the solid
+        assert result.val().isInside((0, 0, 35)), \
+            "Point (0,0,35) should be inside the cylinder"
+        # Point outside should NOT be inside
+        assert not result.val().isInside((50, 0, 10)), \
+            "Point (50,0,10) should be outside the solid"
     
-        # 11. Point outside the solid (above cylinder, off-center) should NOT be inside
-        outside_pt = (rect_length / 2.0, rect_width / 2.0, rect_height + cyl_height / 2.0)
-        assert not result.val().isInside(outside_pt), \
-            f"Point {outside_pt} should be outside the solid"
-    
-        print("All assertions passed!")
-        print(f"  Base block: {rect_length} x {rect_width} x {rect_height} mm")
-        print(f"  Cylinder:   diameter={cyl_diameter} mm, height={cyl_height} mm")
-        print(f"  Total height: {total_height} mm")
-        print(f"  Volume: {actual_vol:.2f} mm³ (expected {expected_vol:.2f} mm³)")
-        print(f"  Cylindrical faces: {cyl_faces}")
-        print(f"  Planar faces: {planar_faces}")
-        print(f"  Circular edges: {circ_edges}")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00681754/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00681754/gpt_generated.stl')

@@ -4,95 +4,130 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
+    
         # --- Parameters ---
-        rect_length = 80.0   # X dimension
-        rect_width  = 50.0   # Y dimension
-        rect_height = 10.0   # Z dimension (extrusion depth)
-        hole_diam   = 15.0   # diameter of the center hole
-        hole_radius = hole_diam / 2.0
+        length = 80.0
+        width  = 50.0
+        height = 10.0
+        hole_diameter = 20.0
+        hole_radius   = hole_diameter / 2.0
     
-        # --- Step 1: Create a sketch of a rectangle and extrude it ---
-        result = (
-            cq.Workplane("XY")
-            .rect(rect_length, rect_width)   # 2D rectangle sketch centered at origin
-            .extrude(rect_height)            # extrude upward in +Z
-        )
+        # ---------------------------------------------------------------
+        # Step 1: Create a rectangle sketch and extrude it
+        # ---------------------------------------------------------------
+        result = cq.Workplane("XY").rect(length, width).extrude(height)
     
-        # --- Step 2: Add a circular through-hole at the center of the rectangle ---
-        result = (
-            result
-            .faces(">Z")          # select the top face
-            .workplane()          # set workplane on top face
-            .hole(hole_diam)      # drill a through-hole centered at workplane origin (center of rectangle)
-        )
-    
-        # --- Final object verification ---
-        TOL = 0.01
-    
-        # 1. Bounding box check
+        # --- Debug: Step 1 ---
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - rect_length) < TOL, \
-            f"X length: expected {rect_length}, got {bb.xlen}"
-        assert abs(bb.ylen - rect_width) < TOL, \
-            f"Y length: expected {rect_width}, got {bb.ylen}"
-        assert abs(bb.zlen - rect_height) < TOL, \
-            f"Z height: expected {rect_height}, got {bb.zlen}"
+        vol = result.val().Volume()
+        expected_vol = length * width * height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Extrude Rectangle]")
+        print(f"  BoundingBox: x={bb.xlen:.3f}, y={bb.ylen:.3f}, z={bb.zlen:.3f}")
+        print(f"  Expected:    x={length:.3f}, y={width:.3f}, z={height:.3f}")
+        print(f"  Volume:      {vol:.3f}  (expected: {expected_vol:.3f})")
+        print(f"  Face count:  {face_count}  (expected: 6 for a plain box)")
+        print(f"  BBox PASS: {abs(bb.xlen - length) < 0.01 and abs(bb.ylen - width) < 0.01 and abs(bb.zlen - height) < 0.01}")
+        print(f"  Volume PASS: {abs(vol - expected_vol) < 0.1}")
+        print(f"  Faces  PASS: {face_count == 6}")
     
-        # 2. Volume check: box volume minus cylinder volume
-        box_vol      = rect_length * rect_width * rect_height
-        hole_vol     = math.pi * hole_radius**2 * rect_height
-        expected_vol = box_vol - hole_vol
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # ---------------------------------------------------------------
+        # Step 2: Add a circular through-hole at the center
+        # ---------------------------------------------------------------
+        result = result.faces(">Z").workplane().hole(hole_diameter)
     
-        # 3. Cylindrical face check — exactly 1 cylindrical face (the hole wall)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, \
-            f"Cylindrical faces: expected 1 (hole wall), got {cyl_faces}"
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        hole_vol = math.pi * hole_radius**2 * height
+        expected_vol2 = expected_vol - hole_vol
+        face_count2   = result.faces().size()
+        cyl_faces     = result.faces("%Cylinder").size()
+        circ_edges    = result.edges("%Circle").size()
+        print(f"\n[Step 2 - Circular Hole at Center]")
+        print(f"  BoundingBox: x={bb2.xlen:.3f}, y={bb2.ylen:.3f}, z={bb2.zlen:.3f}")
+        print(f"  Expected:    x={length:.3f}, y={width:.3f}, z={height:.3f}")
+        print(f"  Volume:      {vol2:.3f}  (expected: ~{expected_vol2:.3f})")
+        print(f"  Face count:  {face_count2}  (expected: 7 — 6 box faces + 1 cylinder)")
+        print(f"  Cylindrical faces: {cyl_faces}  (expected: 1)")
+        print(f"  Circular edges:    {circ_edges}  (expected: 2 — top & bottom of hole)")
+        print(f"  BBox PASS:  {abs(bb2.xlen - length) < 0.01 and abs(bb2.ylen - width) < 0.01 and abs(bb2.zlen - height) < 0.01}")
+        print(f"  Volume PASS: {abs(vol2 - expected_vol2) / expected_vol2 < 0.01}")
+        print(f"  CylFace PASS: {cyl_faces == 1}")
+        print(f"  CircEdge PASS: {circ_edges == 2}")
     
-        # 4. Planar face count: top, bottom, 4 sides = 6 planar faces
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 6, \
-            f"Planar faces: expected 6, got {planar_faces}"
+        # ---------------------------------------------------------------
+        # Verify hole is at center (0, 0) by checking the cylinder face center
+        # ---------------------------------------------------------------
+        cyl_face = result.faces("%Cylinder").val()
+        cyl_center = cyl_face.Center()
+        print(f"\n[Step 2 - Hole Center Check]")
+        print(f"  Cylinder face center: ({cyl_center.x:.3f}, {cyl_center.y:.3f}, {cyl_center.z:.3f})")
+        print(f"  Expected center:      (0.000, 0.000, {height/2:.3f})")
+        print(f"  Center PASS: {abs(cyl_center.x) < 0.01 and abs(cyl_center.y) < 0.01}")
     
-        # 5. Total face count: 6 planar + 1 cylindrical = 7
-        total_faces = result.faces().size()
-        assert total_faces == 7, \
-            f"Total faces: expected 7, got {total_faces}"
+        # ---------------------------------------------------------------
+        # Final object verification
+        # ---------------------------------------------------------------
+        TOL = 0.01
+        bb_f  = result.val().BoundingBox()
+        vol_f = result.val().Volume()
+        hole_vol_f     = math.pi * hole_radius**2 * height
+        expected_vol_f = length * width * height - hole_vol_f
     
-        # 6. Hole passes through center: check that the center point (0,0,5) is NOT inside the solid
-        center_point = (0.0, 0.0, rect_height / 2.0)
-        is_inside = result.val().isInside(center_point)
-        assert not is_inside, \
-            f"Center point {center_point} should be inside the hole (not solid), but isInside returned True"
+        # Bounding box must still match the original rectangle dimensions
+        assert abs(bb_f.xlen - length) < TOL, \
+            f"X dimension: expected {length}, got {bb_f.xlen:.4f}"
+        assert abs(bb_f.ylen - width) < TOL, \
+            f"Y dimension: expected {width}, got {bb_f.ylen:.4f}"
+        assert abs(bb_f.zlen - height) < TOL, \
+            f"Z dimension: expected {height}, got {bb_f.zlen:.4f}"
     
-        # 7. A point clearly inside the solid (near corner, away from hole) IS inside
-        corner_point = (rect_length / 2.0 - 5.0, rect_width / 2.0 - 5.0, rect_height / 2.0)
-        assert result.val().isInside(corner_point), \
-            f"Corner point {corner_point} should be inside the solid, but isInside returned False"
+        # Volume must account for the removed cylinder
+        assert abs(vol_f - expected_vol_f) / expected_vol_f < 0.01, \
+            f"Volume: expected ~{expected_vol_f:.2f}, got {vol_f:.2f}"
     
-        # 8. Circular edges: top ring + bottom ring of hole = 2 circular edges
-        circ_edges = result.edges("%Circle").size()
-        assert circ_edges == 2, \
-            f"Circular edges: expected 2 (top and bottom of hole), got {circ_edges}"
+        # Exactly one cylindrical face (the hole wall)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # 9. Center of mass should be at (0, 0, height/2) due to symmetry
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y}"
-        assert abs(com.z - rect_height / 2.0) < TOL, \
-            f"Center of mass Z: expected {rect_height/2.0}, got {com.z}"
+        # Exactly 2 circular edges (top and bottom rim of hole)
+        assert result.edges("%Circle").size() == 2, \
+            f"Circular edges: expected 2, got {result.edges('%Circle').size()}"
     
+        # Total face count: 6 box faces + 1 cylinder = 7
+        assert result.faces().size() == 7, \
+            f"Total faces: expected 7, got {result.faces().size()}"
+    
+        # Hole must be centered at (0, 0)
+        cyl_face_f  = result.faces("%Cylinder").val()
+        center_f    = cyl_face_f.Center()
+        assert abs(center_f.x) < TOL, \
+            f"Hole center X: expected 0, got {center_f.x:.4f}"
+        assert abs(center_f.y) < TOL, \
+            f"Hole center Y: expected 0, got {center_f.y:.4f}"
+    
+        # Hole must pass through the solid (check a point inside the hole is NOT inside the solid)
+        solid = result.val()
+        hole_interior_point = (0.0, 0.0, height / 2.0)   # dead center of hole
+        assert not solid.isInside(hole_interior_point), \
+            "Hole interior point should NOT be inside the solid — hole may not have been cut"
+    
+        # A point clearly inside the solid body (away from hole) should be inside
+        solid_interior_point = (length / 2.0 - 5.0, width / 2.0 - 5.0, height / 2.0)
+        assert solid.isInside(solid_interior_point), \
+            "Solid interior point should be inside the solid"
+    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
+    
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00670334/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00670334/gpt_generated.stl')

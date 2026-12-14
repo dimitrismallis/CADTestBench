@@ -4,125 +4,143 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
-    import numpy as np
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         diameter = 0.374906
         height = 0.1875
-        radius = diameter / 2
     
-        # Circle center
-        cx = diameter / 2                           # 0.187453
-        cy = diameter * 2 - 0.187124               # 0.562688
+        # Circle parameters
+        cx = diameter / 2
+        cy = diameter * 2 - 0.187124
+        r = diameter / 2
     
         # Polygon points
-        p0 = (0.0, 0.0)
-        p1 = (0.0, diameter)                        # (0, 0.374906)
-        p2x = (diameter * 0.7) + 0.01883 - 0.0001  # ~0.280533
-        p2 = (p2x, diameter)
+        px0, py0 = 0.0, 0.0
+        px1, py1 = 0.0, diameter
+        px2 = diameter * 0.7 + 0.01883 - 0.0001
+        py2 = diameter
     
-        # The circle bottom is at cy - radius = 0.562688 - 0.187453 = 0.375235
-        # The polygon top is at y = diameter = 0.374906
-        # Gap = 0.375235 - 0.374906 = 0.000329 — they don't overlap!
-        # Fix: extend polygon top edge up to cy so it overlaps the circle
+        print(f"[Params] diameter={diameter}, height={height}")
+        print(f"[Params] Circle center=({cx:.6f}, {cy:.6f}), radius={r:.6f}")
+        print(f"[Params] Polygon pts: ({px0},{py0}), ({px1},{py1:.6f}), ({px2:.6f},{py2:.6f})")
     
-        # We'll build the combined shape by extending the polygon to overlap the circle,
-        # then union them. Extend p1 and p2 y-coordinate to cy to guarantee overlap.
-        p1_ext = (0.0, cy)
-        p2_ext = (p2x, cy)
-    
-        # --- Step 1: Build the polygon solid (extended to overlap circle) ---
-        poly_solid = (
+        # --- Step 1: Build polygon face via Workplane wire ---
+        # Create a closed triangular wire and convert to face
+        poly_wire = (
             cq.Workplane("XY")
-            .moveTo(p0[0], p0[1])
-            .lineTo(p1_ext[0], p1_ext[1])
-            .lineTo(p2_ext[0], p2_ext[1])
+            .moveTo(px0, py0)
+            .lineTo(px1, py1)
+            .lineTo(px2, py2)
             .close()
-            .extrude(height)
+            .val()  # get the Wire object
         )
     
-        # --- Step 2: Build the circle solid ---
-        circle_solid = (
-            cq.Workplane("XY")
-            .moveTo(cx, cy)
-            .circle(radius)
-            .extrude(height)
-        )
+        # --- Debug: Step 1 ---
+        bb_pw = poly_wire.BoundingBox()
+        print(f"[Step 1 - Poly Wire] BoundingBox: x=[{bb_pw.xmin:.4f},{bb_pw.xmax:.4f}], y=[{bb_pw.ymin:.4f},{bb_pw.ymax:.4f}]")
+        print(f"[Step 1 - Poly Wire] xlen={bb_pw.xlen:.4f} (expected~{px2:.4f}), ylen={bb_pw.ylen:.4f} (expected~{diameter:.4f})")
     
-        # --- Step 3: Union the two overlapping solids ---
-        result = poly_solid.union(circle_solid)
+        # --- Step 2: Build circle wire ---
+        circle_wire = cq.Wire.makeCircle(r, cq.Vector(cx, cy, 0), cq.Vector(0, 0, 1))
     
-        # --- Step 4: Translate to center vertically ---
-        result = result.translate((0, 0, -height / 2))
+        # --- Debug: Step 2 ---
+        bb_cw = circle_wire.BoundingBox()
+        print(f"[Step 2 - Circle Wire] BoundingBox: x=[{bb_cw.xmin:.4f},{bb_cw.xmax:.4f}], y=[{bb_cw.ymin:.4f},{bb_cw.ymax:.4f}]")
+        print(f"[Step 2 - Circle Wire] xlen={bb_cw.xlen:.4f} (expected~{2*r:.4f}), ylen={bb_cw.ylen:.4f} (expected~{2*r:.4f})")
+    
+        # --- Step 3: Create faces from wires ---
+        poly_face = cq.Face.makeFromWires(poly_wire)
+        circle_face = cq.Face.makeFromWires(circle_wire)
+    
+        # --- Debug: Step 3 ---
+        bb_pf = poly_face.BoundingBox()
+        bb_cf = circle_face.BoundingBox()
+        print(f"[Step 3 - Poly Face] BoundingBox: x=[{bb_pf.xmin:.4f},{bb_pf.xmax:.4f}], y=[{bb_pf.ymin:.4f},{bb_pf.ymax:.4f}]")
+        print(f"[Step 3 - Circle Face] BoundingBox: x=[{bb_cf.xmin:.4f},{bb_cf.xmax:.4f}], y=[{bb_cf.ymin:.4f},{bb_cf.ymax:.4f}]")
+        print(f"[Step 3 - Poly Face] Area={poly_face.Area():.6f}")
+        print(f"[Step 3 - Circle Face] Area={circle_face.Area():.6f} (expected~{math.pi*r*r:.6f})")
+    
+        # --- Step 4: Extrude each face using Shell + Solid approach ---
+        # Use cq.Shell and cq.Solid via the correct API
+        # Build extrusion vector
+        extrude_vec = cq.Vector(0, 0, height)
+    
+        # Use cq.Workplane to extrude each face by adding as pending wire and extruding
+        # Approach: use the wire directly in a Workplane and extrude
+        poly_solid_wp = cq.Workplane("XY").add(poly_wire).toPending().extrude(height)
+        circle_solid_wp = cq.Workplane("XY").add(circle_wire).toPending().extrude(height)
+    
+        # --- Debug: Step 4 ---
+        bb_ps = poly_solid_wp.val().BoundingBox()
+        bb_cs = circle_solid_wp.val().BoundingBox()
+        print(f"[Step 4 - Poly Solid] BoundingBox: x=[{bb_ps.xmin:.4f},{bb_ps.xmax:.4f}], y=[{bb_ps.ymin:.4f},{bb_ps.ymax:.4f}], z=[{bb_ps.zmin:.4f},{bb_ps.zmax:.4f}]")
+        print(f"[Step 4 - Circle Solid] BoundingBox: x=[{bb_cs.xmin:.4f},{bb_cs.xmax:.4f}], y=[{bb_cs.ymin:.4f},{bb_cs.ymax:.4f}], z=[{bb_cs.zmin:.4f},{bb_cs.zmax:.4f}]")
+        print(f"[Step 4 - Poly Solid] Volume={poly_solid_wp.val().Volume():.6f}")
+        print(f"[Step 4 - Circle Solid] Volume={circle_solid_wp.val().Volume():.6f} (expected~{math.pi*r*r*height:.6f})")
+    
+        # --- Step 5: Union the two solids ---
+        combined_wp = poly_solid_wp.union(circle_solid_wp)
+    
+        # --- Debug: Step 5 ---
+        bb_comb = combined_wp.val().BoundingBox()
+        print(f"[Step 5 - Combined] BoundingBox: x=[{bb_comb.xmin:.4f},{bb_comb.xmax:.4f}], y=[{bb_comb.ymin:.4f},{bb_comb.ymax:.4f}], z=[{bb_comb.zmin:.4f},{bb_comb.zmax:.4f}]")
+        print(f"[Step 5 - Combined] Volume={combined_wp.val().Volume():.6f}")
+        poly_vol = poly_solid_wp.val().Volume()
+        circle_vol = circle_solid_wp.val().Volume()
+        print(f"[Step 5 - Combined] poly_vol={poly_vol:.6f}, circle_vol={circle_vol:.6f}, sum={poly_vol+circle_vol:.6f}")
+        print(f"[Step 5 - Combined] {'PASS' if combined_wp.val().Volume() <= poly_vol + circle_vol + 0.001 else 'MISMATCH: volume too large'}")
+    
+        # --- Step 6: Translate to center vertically (shift by -height/2 in Z) ---
+        result = combined_wp.translate((0, 0, -height / 2))
+    
+        # --- Debug: Step 6 ---
+        bb_final = result.val().BoundingBox()
+        z_center = (bb_final.zmin + bb_final.zmax) / 2
+        print(f"[Step 6 - Centered] BoundingBox: x=[{bb_final.xmin:.4f},{bb_final.xmax:.4f}], y=[{bb_final.ymin:.4f},{bb_final.ymax:.4f}], z=[{bb_final.zmin:.4f},{bb_final.zmax:.4f}]")
+        print(f"[Step 6 - Centered] zlen={bb_final.zlen:.4f} (expected {height:.4f})")
+        print(f"[Step 6 - Centered] z_center={z_center:.6f} (expected 0.0)")
+        print(f"[Step 6 - Centered] Volume={result.val().Volume():.6f}")
+        print(f"[Step 6 - Centered] {'PASS' if abs(z_center) < 0.001 and abs(bb_final.zlen - height) < 0.001 else 'MISMATCH: centering or height wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.01
+        TOL = 0.001
     
         bb = result.val().BoundingBox()
-    
-        # Z should span from -height/2 to +height/2
-        assert abs(bb.zlen - height) < TOL, \
-            f"Z height: expected {height}, got {bb.zlen}"
-        assert abs(bb.zmin - (-height / 2)) < TOL, \
-            f"Z min: expected {-height/2}, got {bb.zmin}"
-        assert abs(bb.zmax - (height / 2)) < TOL, \
-            f"Z max: expected {height/2}, got {bb.zmax}"
-    
-        # X bounding box: from 0 to diameter (cx + radius = diameter/2 + diameter/2)
-        expected_xmin = 0.0
-        expected_xmax = cx + radius  # = diameter = 0.374906
-        assert abs(bb.xmin - expected_xmin) < TOL, \
-            f"X min: expected {expected_xmin}, got {bb.xmin}"
-        assert abs(bb.xmax - expected_xmax) < TOL, \
-            f"X max: expected {expected_xmax}, got {bb.xmax}"
-    
-        # Y bounding box: from 0 to cy + radius
-        expected_ymin = 0.0
-        expected_ymax = cy + radius  # 0.562688 + 0.187453 = 0.750141
-        assert abs(bb.ymin - expected_ymin) < TOL, \
-            f"Y min: expected {expected_ymin}, got {bb.ymin}"
-        assert abs(bb.ymax - expected_ymax) < TOL, \
-            f"Y max: expected {expected_ymax}, got {bb.ymax}"
-    
-        # Volume check: combined area * height
-        # Extended triangle area = 0.5 * p2x * cy
-        tri_area = 0.5 * p2x * cy
-        circle_area = math.pi * radius ** 2
         vol = result.val().Volume()
-        # Union volume <= sum of both, >= max of both
-        max_vol = (tri_area + circle_area) * height
-        min_vol = max(tri_area, circle_area) * height
-        assert vol > min_vol * 0.9, \
-            f"Volume too small: {vol} < {min_vol * 0.9}"
-        assert vol < max_vol * 1.1, \
-            f"Volume too large: {vol} > {max_vol * 1.1}"
     
-        # Check it's a single solid
-        solids = result.solids().size()
-        assert solids == 1, f"Expected 1 solid, got {solids}"
+        # Height check
+        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height:.4f}, got {bb.zlen:.4f}"
     
-        # Check the shape contains the circle center point (at z=0)
-        center_point = cq.Vector(cx, cy, 0)
-        assert result.val().isInside(center_point), \
-            f"Circle center should be inside the shape"
+        # Vertical centering check
+        z_ctr = (bb.zmin + bb.zmax) / 2
+        assert abs(z_ctr) < TOL, f"Z center: expected 0.0, got {z_ctr:.6f}"
     
-        # Check the polygon centroid is inside
-        poly_centroid = cq.Vector(
-            (p0[0] + p1_ext[0] + p2_ext[0]) / 3,
-            (p0[1] + p1_ext[1] + p2_ext[1]) / 3,
-            0
-        )
-        assert result.val().isInside(poly_centroid), \
-            f"Polygon centroid should be inside the shape"
+        # Volume positive
+        assert vol > 0, f"Volume should be positive, got {vol}"
     
-        print(f"Bounding box: X=[{bb.xmin:.4f}, {bb.xmax:.4f}], "
-              f"Y=[{bb.ymin:.4f}, {bb.ymax:.4f}], Z=[{bb.zmin:.4f}, {bb.zmax:.4f}]")
-        print(f"Volume: {vol:.6f}")
-        print(f"Solids: {solids}")
+        # Volume should be <= sum of parts (union removes overlap)
+        assert vol <= poly_vol + circle_vol + TOL, \
+            f"Combined volume {vol:.6f} should be <= sum {poly_vol + circle_vol:.6f}"
+    
+        # Volume should be >= largest single component
+        assert vol >= max(poly_vol, circle_vol) - TOL, \
+            f"Combined volume {vol:.6f} should be >= max component {max(poly_vol, circle_vol):.6f}"
+    
+        # X extent: should reach from near 0 to ~diameter (circle right edge = cx + r = diameter)
+        assert bb.xmin <= TOL, f"X min should be near 0, got {bb.xmin:.4f}"
+        assert abs(bb.xmax - diameter) < TOL, \
+            f"X max should be ~{diameter:.4f} (cx+r), got {bb.xmax:.4f}"
+    
+        # Y extent: should start at 0 (polygon bottom) and reach cy+r (circle top)
+        expected_ymax = cy + r
+        assert bb.ymin <= TOL, f"Y min should be near 0, got {bb.ymin:.4f}"
+        assert abs(bb.ymax - expected_ymax) < TOL, \
+            f"Y max should be ~{expected_ymax:.4f}, got {bb.ymax:.4f}"
+    
+        print(f"[Final] All assertions passed! vol={vol:.6f}, bbox=({bb.xlen:.4f},{bb.ylen:.4f},{bb.zlen:.4f})")
     
         return result
     
@@ -130,4 +148,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00857821/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00857821/gpt_generated.stl')

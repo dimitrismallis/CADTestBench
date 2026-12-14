@@ -11,25 +11,26 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        side = 0.32592
-        extrude_h = 0.023387
+        side = 0.32592       # square side length = triangle leg length
+        extrude_h = 0.023387 # extrusion height
     
-        # --- Step 1: Define the combined profile vertices ---
-        # Square bottom-left at origin: (0,0), (side,0), (side,side), (0,side)
-        # Triangle on top of square with right angle at (side, side):
-        #   vertices: (0, side), (side, side), (side, 2*side)
-        # Combined shape (square + triangle merged):
-        #   (0, 0) -> (side, 0) -> (side, 2*side) -> (0, side) -> close
-        # This is a quadrilateral (irregular rhombus)
+        # --- Step 1: Define the combined 2D profile (square + right triangle on top) ---
+        # Square vertices: (0,0), (side,0), (side,side), (0,side)
+        # Triangle attached to top edge of square:
+        #   Right angle at (0, side), legs along x and y of length 'side'
+        #   Triangle vertices: (0, side), (side, side), (0, 2*side)
+        # Combined polygon (shared edge (0,side)-(side,side) is internal):
+        #   (0, 0) -> (side, 0) -> (side, side) -> (0, 2*side) -> (0, 0)
+        # This is a 4-vertex irregular quadrilateral (irregular rhombus)
     
         pts = [
             (0, 0),
             (side, 0),
-            (side, 2 * side),
-            (0, side),
+            (side, side),
+            (0, 2 * side),
         ]
     
-        # --- Step 2: Create the 2D profile as a closed polygon ---
+        # Build the profile using a closed polyline
         result = (
             cq.Workplane("XY")
             .moveTo(pts[0][0], pts[0][1])
@@ -40,69 +41,110 @@ def create_cad()-> cq.Workplane:
             .extrude(extrude_h)
         )
     
+        # --- Debug: Step 1 - Profile and extrusion ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Extrusion] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Extrusion] Expected: x={side:.6f}, y={2*side:.6f}, z={extrude_h:.6f}")
+        print(f"[Step 1 - Extrusion] xlen match: {'PASS' if abs(bb.xlen - side) < 1e-4 else 'MISMATCH'}")
+        print(f"[Step 1 - Extrusion] ylen match: {'PASS' if abs(bb.ylen - 2*side) < 1e-4 else 'MISMATCH'}")
+        print(f"[Step 1 - Extrusion] zlen match: {'PASS' if abs(bb.zlen - extrude_h) < 1e-4 else 'MISMATCH'}")
+    
+        # Volume: area of polygon * height
+        # Polygon area = square area + triangle area = side^2 + 0.5*side^2 = 1.5*side^2
+        poly_area = 1.5 * side * side
+        expected_vol = poly_area * extrude_h
+        actual_vol = result.val().Volume()
+        print(f"[Step 1 - Extrusion] Volume: {actual_vol:.8f}, Expected: {expected_vol:.8f}")
+        print(f"[Step 1 - Extrusion] Volume match: {'PASS' if abs(actual_vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+    
+        # Face count: extruded polygon with 4 sides = 2 end faces + 4 side faces = 6 faces
+        face_count = result.faces().size()
+        print(f"[Step 1 - Extrusion] Face count: {face_count} (expected 6)")
+        print(f"[Step 1 - Extrusion] Face count match: {'PASS' if face_count == 6 else 'MISMATCH'}")
+    
+        # Edge count: 4-sided polygon extruded = 4 bottom + 4 top + 4 vertical = 12 edges
+        edge_count = result.edges().size()
+        print(f"[Step 1 - Extrusion] Edge count: {edge_count} (expected 12)")
+        print(f"[Step 1 - Extrusion] Edge count match: {'PASS' if edge_count == 12 else 'MISMATCH'}")
+    
+        # Vertex count: 4 bottom + 4 top = 8 vertices
+        vert_count = result.vertices().size()
+        print(f"[Step 1 - Extrusion] Vertex count: {vert_count} (expected 8)")
+        print(f"[Step 1 - Extrusion] Vertex count match: {'PASS' if vert_count == 8 else 'MISMATCH'}")
+    
+        # --- Debug: Check key geometry points ---
+        # Bottom face should be at z=0, top face at z=extrude_h
+        bb_zmin = bb.zmin
+        bb_zmax = bb.zmax
+        print(f"[Step 1 - Extrusion] Z range: {bb_zmin:.6f} to {bb_zmax:.6f}")
+        print(f"[Step 1 - Extrusion] Z range match: {'PASS' if abs(bb_zmin) < 1e-5 and abs(bb_zmax - extrude_h) < 1e-5 else 'MISMATCH'}")
+    
+        # Check that the apex point (0, 2*side) is in the bounding box
+        print(f"[Step 1 - Extrusion] Y max: {bb.ymax:.6f}, Expected: {2*side:.6f}")
+        print(f"[Step 1 - Extrusion] Y max match: {'PASS' if abs(bb.ymax - 2*side) < 1e-4 else 'MISMATCH'}")
+    
+        # Check isInside for a point inside the square region
+        pt_in_square = (side/2, side/2, extrude_h/2)
+        in_square = result.val().isInside(pt_in_square)
+        print(f"[Step 1 - Extrusion] Point in square region {pt_in_square}: {in_square} (expected True)")
+    
+        # Check isInside for a point inside the triangle region
+        pt_in_tri = (side/4, side + side/4, extrude_h/2)
+        in_tri = result.val().isInside(pt_in_tri)
+        print(f"[Step 1 - Extrusion] Point in triangle region {pt_in_tri}: {in_tri} (expected True)")
+    
+        # Check isInside for a point outside (upper right corner of bounding box)
+        pt_outside = (side * 0.9, side * 1.8, extrude_h/2)
+        in_outside = result.val().isInside(pt_outside)
+        print(f"[Step 1 - Extrusion] Point outside {pt_outside}: {in_outside} (expected False)")
+    
         # --- Final object verification ---
         TOL = 1e-4
-    
         bb = result.val().BoundingBox()
     
         # Bounding box checks
-        assert abs(bb.xlen - side) < TOL, f"X extent: expected {side}, got {bb.xlen}"
-        assert abs(bb.ylen - 2 * side) < TOL, f"Y extent: expected {2*side}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_h) < TOL, f"Z extent: expected {extrude_h}, got {bb.zlen}"
+        assert abs(bb.xlen - side) < TOL, f"X length: expected {side}, got {bb.xlen}"
+        assert abs(bb.ylen - 2 * side) < TOL, f"Y length: expected {2*side}, got {bb.ylen}"
+        assert abs(bb.zlen - extrude_h) < TOL, f"Z length: expected {extrude_h}, got {bb.zlen}"
     
-        # Bounding box origin checks
-        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
-        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
-        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
+        # Z position checks
+        assert abs(bb.zmin) < TOL, f"Z min: expected 0, got {bb.zmin}"
+        assert abs(bb.zmax - extrude_h) < TOL, f"Z max: expected {extrude_h}, got {bb.zmax}"
     
-        # Volume check: area of quadrilateral * extrude_h
-        # Quadrilateral vertices: (0,0), (side,0), (side,2*side), (0,side)
-        # Area using shoelace formula:
-        # A = 0.5 * |x0(y1-y3) + x1(y2-y0) + x2(y3-y1) + x3(y0-y2)|
-        x = [0, side, side, 0]
-        y = [0, 0, 2*side, side]
-        n = len(x)
-        area = 0.5 * abs(sum(x[i]*(y[(i+1)%n] - y[(i-1)%n]) for i in range(n)))
-        expected_vol = area * extrude_h
+        # Volume check: 1.5 * side^2 * extrude_h
+        poly_area = 1.5 * side * side
+        expected_vol = poly_area * extrude_h
         actual_vol = result.val().Volume()
         assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+            f"Volume: expected {expected_vol:.8f}, got {actual_vol:.8f}"
     
-        # Face count: 6 faces (2 flat end faces + 4 side faces for quadrilateral prism)
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        # Face count: 6 faces (2 end caps + 4 side faces)
+        assert result.faces().size() == 6, \
+            f"Face count: expected 6, got {result.faces().size()}"
     
-        # Edge count: 12 edges (4 top + 4 bottom + 4 vertical)
-        edge_count = result.edges().size()
-        assert edge_count == 12, f"Edge count: expected 12, got {edge_count}"
+        # Edge count: 12 edges
+        assert result.edges().size() == 12, \
+            f"Edge count: expected 12, got {result.edges().size()}"
     
         # Vertex count: 8 vertices
-        vertex_count = result.vertices().size()
-        assert vertex_count == 8, f"Vertex count: expected 8, got {vertex_count}"
+        assert result.vertices().size() == 8, \
+            f"Vertex count: expected 8, got {result.vertices().size()}"
     
-        # Check the shape is a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, f"Solid count: expected 1, got {solid_count}"
+        # Planar faces: all 6 should be planar
+        assert result.faces("%Plane").size() == 6, \
+            f"Planar faces: expected 6, got {result.faces('%Plane').size()}"
     
-        # Check that the top face (max Z) is planar
-        top_faces = result.faces(">Z")
-        assert top_faces.size() == 1, f"Top face count: expected 1, got {top_faces.size()}"
+        # No cylindrical faces
+        assert result.faces("%Cylinder").size() == 0, \
+            f"Cylindrical faces: expected 0, got {result.faces('%Cylinder').size()}"
     
-        # Check the point (side/2, side/2, extrude_h/2) is inside the solid (center of square portion)
-        center_pt = (side/2, side/2, extrude_h/2)
-        assert result.val().isInside(center_pt), \
-            f"Center point {center_pt} should be inside the solid"
-    
-        # Check that the point (side/2, 1.5*side, extrude_h/2) is inside (triangle portion center approx)
-        # Triangle region: roughly around (side*0.75, side*1.25)
-        tri_pt = (side * 0.8, side * 1.2, extrude_h / 2)
-        assert result.val().isInside(tri_pt), \
-            f"Triangle region point {tri_pt} should be inside the solid"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.5f} x {bb.ylen:.5f} x {bb.zlen:.5f}")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"Faces: {face_count}, Edges: {edge_count}, Vertices: {vertex_count}")
+        # Containment checks
+        assert result.val().isInside((side/2, side/2, extrude_h/2)), \
+            "Point in square region should be inside the solid"
+        assert result.val().isInside((side/4, side + side/4, extrude_h/2)), \
+            "Point in triangle region should be inside the solid"
+        assert not result.val().isInside((side * 0.9, side * 1.8, extrude_h/2)), \
+            "Point in upper-right outside region should NOT be inside the solid"
     
         return result
     
@@ -110,4 +152,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00672359/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00672359/gpt_generated.stl')

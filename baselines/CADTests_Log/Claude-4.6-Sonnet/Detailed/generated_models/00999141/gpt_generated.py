@@ -18,109 +18,138 @@ def create_cad()-> cq.Workplane:
         extrude_h  = 0.011084
         translate_x = -0.018474  # final translation left
     
-        # --- Step 1: Compute trapezoid vertices in XY plane ---
+        # --- Step 1: Compute trapezoid vertices ---
         # Bottom edge centered at x=0
         bx_left  = -bottom_len / 2.0
         bx_right =  bottom_len / 2.0
-        by       = 0.0
+        by = 0.0
     
-        # Top edge center shifted right by top_shift
-        top_cx   = top_shift
-        tx_left  = top_cx - top_len / 2.0
-        tx_right = top_cx + top_len / 2.0
-        ty       = height
+        # Top edge centered at x = top_shift
+        tx_left  = top_shift - top_len / 2.0
+        tx_right = top_shift + top_len / 2.0
+        ty = height
     
-        # Vertices in order (CCW): bottom-left, bottom-right, top-right, top-left
-        v0 = (bx_left,  by)
-        v1 = (bx_right, by)
-        v2 = (tx_right, ty)
-        v3 = (tx_left,  ty)
+        print(f"[Step 1 - Vertices]")
+        print(f"  Bottom left:  ({bx_left:.6f}, {by})")
+        print(f"  Bottom right: ({bx_right:.6f}, {by})")
+        print(f"  Top left:     ({tx_left:.6f}, {ty})")
+        print(f"  Top right:    ({tx_right:.6f}, {ty})")
     
-        # --- Step 2: Build the trapezoid sketch and extrude ---
+        # Verify base angle (left side)
+        dx_left = tx_left - bx_left
+        base_angle_left = math.degrees(math.atan2(height, abs(dx_left)))
+        print(f"  Left base angle: {base_angle_left:.2f}° (expected ~70°)")
+    
+        # Verify base angle (right side)
+        dx_right = bx_right - tx_right
+        base_angle_right = math.degrees(math.atan2(height, abs(dx_right)))
+        print(f"  Right base angle: {base_angle_right:.2f}° (expected ~70°)")
+    
+        # --- Step 2: Create the trapezoid sketch and extrude ---
+        # Use Workplane XY, draw the trapezoid as a closed wire, then extrude
         result = (
             cq.Workplane("XY")
-            .moveTo(v0[0], v0[1])
-            .lineTo(v1[0], v1[1])
-            .lineTo(v2[0], v2[1])
-            .lineTo(v3[0], v3[1])
+            .moveTo(bx_left, by)
+            .lineTo(bx_right, by)
+            .lineTo(tx_right, ty)
+            .lineTo(tx_left, ty)
             .close()
             .extrude(extrude_h)
         )
     
-        # --- Step 3: Translate the extruded shape left by 0.018474 ---
-        result = result.translate((translate_x, 0, 0))
-    
-        # --- Final object verification ---
-        TOL = 1e-4
-    
-        solid = result.val()
-        bb = solid.BoundingBox()
-    
-        # After translation, X bounds shift by translate_x
-        expected_xmin = bx_left  + translate_x
-        expected_xmax = bx_right + translate_x
-        expected_ymin = 0.0
-        expected_ymax = height
-        expected_zmin = 0.0
-        expected_zmax = extrude_h
-    
-        assert abs(bb.xmin - expected_xmin) < TOL, f"xmin: expected {expected_xmin:.6f}, got {bb.xmin:.6f}"
-        assert abs(bb.xmax - expected_xmax) < TOL, f"xmax: expected {expected_xmax:.6f}, got {bb.xmax:.6f}"
-        assert abs(bb.xlen - bottom_len) < TOL, f"xlen: expected {bottom_len:.6f}, got {bb.xlen:.6f}"
-        assert abs(bb.ymin - expected_ymin) < TOL, f"ymin: expected {expected_ymin:.6f}, got {bb.ymin:.6f}"
-        assert abs(bb.ymax - expected_ymax) < TOL, f"ymax: expected {expected_ymax:.6f}, got {bb.ymax:.6f}"
-        assert abs(bb.ylen - height) < TOL, f"ylen: expected {height:.6f}, got {bb.ylen:.6f}"
-        assert abs(bb.zmin - expected_zmin) < TOL, f"zmin: expected {expected_zmin:.6f}, got {bb.zmin:.6f}"
-        assert abs(bb.zmax - expected_zmax) < TOL, f"zmax: expected {expected_zmax:.6f}, got {bb.zmax:.6f}"
-        assert abs(bb.zlen - extrude_h) < TOL, f"zlen: expected {extrude_h:.6f}, got {bb.zlen:.6f}"
-    
-        # Volume: trapezoid area * extrude_h
-        # Trapezoid area = 0.5 * (bottom_len + top_len) * height
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        print(f"\n[Step 2 - Extrude]")
+        print(f"  BoundingBox: x=[{bb.xmin:.6f}, {bb.xmax:.6f}] xlen={bb.xlen:.6f}")
+        print(f"               y=[{bb.ymin:.6f}, {bb.ymax:.6f}] ylen={bb.ylen:.6f}")
+        print(f"               z=[{bb.zmin:.6f}, {bb.zmax:.6f}] zlen={bb.zlen:.6f}")
+        print(f"  Volume: {vol:.8f}")
+        # Expected volume ≈ trapezoid area * extrude_h
         trap_area = 0.5 * (bottom_len + top_len) * height
         expected_vol = trap_area * extrude_h
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected {expected_vol:.6f}, got {actual_vol:.6f}"
+        print(f"  Expected volume: {expected_vol:.8f}")
+        print(f"  Face count: {face_count} (expected 6 for a prism)")
+        print(f"  Volume {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+        print(f"  xlen {'PASS' if abs(bb.xlen - bottom_len) < 0.01 else 'MISMATCH: expected ~' + str(bottom_len)}")
+        print(f"  ylen {'PASS' if abs(bb.ylen - height) < 0.01 else 'MISMATCH: expected ~' + str(height)}")
+        print(f"  zlen {'PASS' if abs(bb.zlen - extrude_h) < 0.01 else 'MISMATCH: expected ~' + str(extrude_h)}")
     
-        # Face count: a prism from a quadrilateral has 6 faces (2 trapezoid + 4 rectangular sides)
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        # --- Step 3: Translate left by 0.018474 ---
+        result = result.translate((translate_x, 0, 0))
     
-        # Check base angle approximately 70 degrees
-        # Left side vector: from v0 to v3 (after translation, same angle)
-        dx_left = tx_left - bx_left   # horizontal run
-        dy_left = ty - by              # vertical rise
-        angle_left = math.degrees(math.atan2(dy_left, dx_left))
-        # Base angle is measured from horizontal bottom edge to left leg
-        # The left leg goes from bottom-left upward and to the right
-        # base angle = atan(height / horizontal_run_of_left_leg)
-        left_leg_run = tx_left - bx_left  # this is negative if leg leans inward
-        # Actually the base angle at bottom-left corner:
-        # vector along bottom: (1, 0), vector along left leg: (tx_left - bx_left, height)
-        left_leg_dx = tx_left - bx_left
-        left_leg_dy = height
-        base_angle_left = math.degrees(math.atan2(left_leg_dy, left_leg_dx))
-        # For isosceles trapezoid with ~70 deg base angle, check it's near 70
-        assert abs(base_angle_left - 70.0) < 5.0, \
-            f"Left base angle: expected ~70 deg, got {base_angle_left:.2f} deg"
+        # --- Debug: Step 3 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        print(f"\n[Step 3 - Translate]")
+        print(f"  BoundingBox: x=[{bb2.xmin:.6f}, {bb2.xmax:.6f}] xlen={bb2.xlen:.6f}")
+        print(f"               y=[{bb2.ymin:.6f}, {bb2.ymax:.6f}] ylen={bb2.ylen:.6f}")
+        print(f"               z=[{bb2.zmin:.6f}, {bb2.zmax:.6f}] zlen={bb2.zlen:.6f}")
+        print(f"  Volume after translate: {vol2:.8f}")
+        # After translation, xmin should be bx_left + translate_x
+        expected_xmin = bx_left + translate_x
+        expected_xmax = bx_right + translate_x
+        print(f"  Expected xmin: {expected_xmin:.6f}, got: {bb2.xmin:.6f} {'PASS' if abs(bb2.xmin - expected_xmin) < 0.001 else 'MISMATCH'}")
+        print(f"  Expected xmax: {expected_xmax:.6f}, got: {bb2.xmax:.6f} {'PASS' if abs(bb2.xmax - expected_xmax) < 0.001 else 'MISMATCH'}")
+        print(f"  Volume preserved {'PASS' if abs(vol2 - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
     
-        # Verify top edge length (xlen of top edge region)
-        # The top face (at y=height) should span top_len in X
-        top_edges = result.edges(">Y")
-        # Check that the top edge at max Y has length close to top_len
-        top_edge_vals = top_edges.vals()
-        # Find the horizontal top edge
-        for e in top_edge_vals:
-            ebb = e.BoundingBox()
-            if abs(ebb.ymin - height) < TOL and abs(ebb.ymax - height) < TOL:
-                if abs(ebb.zmin - ebb.zmax) < TOL:  # horizontal in XY
-                    assert abs(ebb.xlen - top_len) < TOL, \
-                        f"Top edge length: expected {top_len:.6f}, got {ebb.xlen:.6f}"
+        # --- Final object verification ---
+        TOL = 0.001
+        bb_f = result.val().BoundingBox()
+        vol_f = result.val().Volume()
     
-        print("All assertions passed!")
-        print(f"  Bounding box: X=[{bb.xmin:.4f}, {bb.xmax:.4f}], Y=[{bb.ymin:.4f}, {bb.ymax:.4f}], Z=[{bb.zmin:.4f}, {bb.zmax:.4f}]")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"  Left base angle: {base_angle_left:.2f} deg")
+        # Bounding box checks
+        assert abs(bb_f.xlen - bottom_len) < TOL, \
+            f"xlen: expected {bottom_len}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - height) < TOL, \
+            f"ylen: expected {height}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - extrude_h) < TOL, \
+            f"zlen: expected {extrude_h}, got {bb_f.zlen}"
+    
+        # X position after translation
+        assert abs(bb_f.xmin - (bx_left + translate_x)) < TOL, \
+            f"xmin: expected {bx_left + translate_x:.6f}, got {bb_f.xmin:.6f}"
+        assert abs(bb_f.xmax - (bx_right + translate_x)) < TOL, \
+            f"xmax: expected {bx_right + translate_x:.6f}, got {bb_f.xmax:.6f}"
+    
+        # Y position unchanged
+        assert abs(bb_f.ymin - 0.0) < TOL, \
+            f"ymin: expected 0.0, got {bb_f.ymin}"
+        assert abs(bb_f.ymax - height) < TOL, \
+            f"ymax: expected {height}, got {bb_f.ymax}"
+    
+        # Z position: extrude from 0 to extrude_h
+        assert abs(bb_f.zmin - 0.0) < TOL, \
+            f"zmin: expected 0.0, got {bb_f.zmin}"
+        assert abs(bb_f.zmax - extrude_h) < TOL, \
+            f"zmax: expected {extrude_h}, got {bb_f.zmax}"
+    
+        # Volume check
+        trap_area = 0.5 * (bottom_len + top_len) * height
+        expected_vol = trap_area * extrude_h
+        assert abs(vol_f - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.8f}, got {vol_f:.8f}"
+    
+        # Face count: trapezoid prism has 6 faces (2 trapezoid + 4 sides)
+        fc = result.faces().size()
+        assert fc == 6, f"Face count: expected 6, got {fc}"
+    
+        # Base angle check (left side): should be ~70°
+        assert abs(base_angle_left - 70) < 10, \
+            f"Left base angle: expected ~70°, got {base_angle_left:.2f}°"
+        assert abs(base_angle_right - 70) < 10, \
+            f"Right base angle: expected ~70°, got {base_angle_right:.2f}°"
+    
+        # Isosceles check: both base angles should be close to each other
+        assert abs(base_angle_left - base_angle_right) < 5, \
+            f"Not isosceles: left={base_angle_left:.2f}°, right={base_angle_right:.2f}°"
+    
+        print(f"\n[Final Verification] All assertions PASSED")
+        print(f"  Trapezoid plate: bottom={bottom_len}, top={top_len}, height={height}")
+        print(f"  Extruded by {extrude_h}, translated by {translate_x}")
+        print(f"  Final volume: {vol_f:.8f}")
+        print(f"  Final bbox: x=[{bb_f.xmin:.6f}, {bb_f.xmax:.6f}], y=[{bb_f.ymin:.6f}, {bb_f.ymax:.6f}], z=[{bb_f.zmin:.6f}, {bb_f.zmax:.6f}]")
     
         return result
     
@@ -128,4 +157,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00999141/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00999141/gpt_generated.stl')

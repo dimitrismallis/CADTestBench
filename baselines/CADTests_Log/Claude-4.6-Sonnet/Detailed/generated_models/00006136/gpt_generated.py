@@ -4,8 +4,9 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
@@ -13,8 +14,9 @@ def create_cad()-> cq.Workplane:
         height = 0.465517
         depth  = 0.75
     
-        # --- Step 1: Draw right triangle in XY plane ---
-        # Right angle at origin, base along X, height along Y
+        # --- Step 1: Create the right triangle profile ---
+        # Vertices: (0,0), (base, 0), (0, height)
+        # We draw the closed wire manually using lineTo / close
         triangle = (
             cq.Workplane("XY")
             .moveTo(0, 0)
@@ -23,59 +25,80 @@ def create_cad()-> cq.Workplane:
             .close()
         )
     
-        # --- Step 2: Extrude the triangle by depth ---
+        # --- Debug: Step 1 ---
+        wire = triangle.vals()[0]
+        print(f"[Step 1 - Triangle wire] Type: {type(wire)}")
+        print(f"[Step 1 - Triangle wire] Number of wires on stack: {triangle.size()}")
+        # Check bounding box of the wire
+        bb = wire.BoundingBox()
+        print(f"[Step 1 - Triangle wire] BoundingBox: x=[{bb.xmin:.5f}, {bb.xmax:.5f}], y=[{bb.ymin:.5f}, {bb.ymax:.5f}]")
+        print(f"[Step 1 - Triangle wire] xlen={bb.xlen:.5f} (expected {base:.5f}), ylen={bb.ylen:.5f} (expected {height:.5f})")
+        print(f"[Step 1 - Triangle wire] {'PASS' if abs(bb.xlen - base) < 0.001 and abs(bb.ylen - height) < 0.001 else 'MISMATCH: wire dimensions wrong'}")
+    
+        # --- Step 2: Extrude the triangle to form a 3D prism ---
         result = triangle.extrude(depth)
     
-        # --- Final object verification ---
-        TOL = 1e-4
-    
-        # Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - base)   < TOL, f"X length: expected {base}, got {bb.xlen}"
-        assert abs(bb.ylen - height) < TOL, f"Y length: expected {height}, got {bb.ylen}"
-        assert abs(bb.zlen - depth)  < TOL, f"Z length: expected {depth}, got {bb.zlen}"
-    
-        # Volume check: V = 0.5 * base * height * depth
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        print(f"[Step 2 - Extruded prism] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        print(f"[Step 2 - Extruded prism] Expected: x={base:.5f}, y={height:.5f}, z={depth:.5f}")
+        vol = result.val().Volume()
         expected_vol = 0.5 * base * height * depth
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 1e-4, \
-            f"Volume: expected {expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Face count: 5 faces (2 triangular end caps + 3 rectangular side faces)
+        print(f"[Step 2 - Extruded prism] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
         face_count = result.faces().size()
-        assert face_count == 5, f"Face count: expected 5, got {face_count}"
+        print(f"[Step 2 - Extruded prism] Face count: {face_count} (expected: 5 for triangular prism)")
+        print(f"[Step 2 - Extruded prism] BBox PASS: {'PASS' if abs(bb2.xlen - base) < 0.001 and abs(bb2.ylen - height) < 0.001 and abs(bb2.zlen - depth) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Extruded prism] Volume PASS: {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extruded prism] Face count PASS: {'PASS' if face_count == 5 else 'MISMATCH'}")
     
-        # Edge count: 9 edges (3 per triangle × 2 + 3 longitudinal edges)
-        edge_count = result.edges().size()
-        assert edge_count == 9, f"Edge count: expected 9, got {edge_count}"
+        # --- Debug: Face types ---
+        planar_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Extruded prism] Planar faces: {planar_faces} (expected: 5)")
+        edges_count = result.edges().size()
+        print(f"[Step 2 - Extruded prism] Edge count: {edges_count} (expected: 9 for triangular prism)")
+        vertices_count = result.vertices().size()
+        print(f"[Step 2 - Extruded prism] Vertex count: {vertices_count} (expected: 6 for triangular prism)")
     
-        # Vertex count: 6 (3 per triangular face × 2)
-        vertex_count = result.vertices().size()
-        assert vertex_count == 6, f"Vertex count: expected 6, got {vertex_count}"
+        # --- Final object verification ---
+        TOL = 0.001
+        bb_f = result.val().BoundingBox()
     
-        # Check that the right-angle corner exists at origin (z=0)
-        # The point (0, 0, 0) should be inside or on the boundary of the solid
+        assert abs(bb_f.xlen - base) < TOL, \
+            f"X dimension: expected {base}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - height) < TOL, \
+            f"Y dimension: expected {height}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - depth) < TOL, \
+            f"Z dimension: expected {depth}, got {bb_f.zlen}"
+    
+        actual_vol = result.val().Volume()
+        expected_vol_final = 0.5 * base * height * depth
+        assert abs(actual_vol - expected_vol_final) / expected_vol_final < 0.01, \
+            f"Volume: expected ~{expected_vol_final:.6f}, got {actual_vol:.6f}"
+    
+        assert result.faces().size() == 5, \
+            f"Face count: expected 5, got {result.faces().size()}"
+    
+        assert result.faces("%Plane").size() == 5, \
+            f"Planar face count: expected 5, got {result.faces('%Plane').size()}"
+    
+        assert result.edges().size() == 9, \
+            f"Edge count: expected 9, got {result.edges().size()}"
+    
+        assert result.vertices().size() == 6, \
+            f"Vertex count: expected 6, got {result.vertices().size()}"
+    
+        # Verify the right-angle corner exists at origin (z=0 and z=depth)
         solid = result.val()
-        assert solid.isInside((0.01, 0.01, 0.01), tolerance=1e-3), \
-            "Point near origin should be inside the solid"
+        assert solid.isInside((0.001, 0.001, 0.001)), \
+            "Point near right-angle corner should be inside the solid"
+        assert not solid.isInside((base, height, depth / 2)), \
+            "Point at hypotenuse corner should be outside the solid"
     
-        # Check that a point outside the triangle is NOT inside the solid
-        assert not solid.isInside((base, height, depth / 2), tolerance=1e-3), \
-            "Point at (base, height, depth/2) should be outside the solid"
-    
-        # Planar faces: all 5 faces should be planar (triangular prism has no curved faces)
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 5, f"Planar face count: expected 5, got {planar_count}"
-    
-        # Check bounding box origin alignment
-        assert abs(bb.xmin) < TOL, f"X min should be ~0, got {bb.xmin}"
-        assert abs(bb.ymin) < TOL, f"Y min should be ~0, got {bb.ymin}"
-        assert abs(bb.zmin) < TOL, f"Z min should be ~0, got {bb.zmin}"
-    
+        print("\n[Final verification] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00006136/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00006136/gpt_generated.stl')

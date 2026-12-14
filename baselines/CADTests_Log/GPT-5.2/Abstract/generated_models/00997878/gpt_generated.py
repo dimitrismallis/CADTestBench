@@ -4,55 +4,132 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
+    
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        H = 60.0                 # base rectangle height
-        W = 2.0 * H              # base rectangle width (twice height)
-        depth = H / 4.0          # extrusion depth
+        # --- Parameters (proportional, as requested) ---
+        H = 60.0                     # base rectangle height (Y)
+        W = 2.0 * H                  # base rectangle width (X)
+        D = H / 4.0                  # extrusion depth (Z)
     
-        hole_w = (5.0 / 12.0) * W
-        hole_h = (7.0 / 10.0) * H
+        hole_w = (5.0 / 12.0) * W    # each hole width
+        hole_h = (7.0 / 10.0) * H    # each hole height
+        corner_r = min(hole_w, hole_h) * 0.08  # rounded corner radius
     
-        # Corner radius for hole rectangles
-        fillet_r = 0.12 * min(hole_w, hole_h)
+        gap = 0.12 * W
+        half_center_spacing = (hole_w / 2.0) + (gap / 2.0)
     
-        # Hole placement: symmetric about Y axis (vertical centerline in XY sketch)
-        side_margin = 0.10 * W
-        gap_between_holes = 0.08 * W
+        side_margin = (W - (2 * hole_w + gap)) / 2.0
+        top_bottom_margin = (H - hole_h) / 2.0
     
-        # Ensure feasible spacing; otherwise compute equal margins
-        if (2 * hole_w + 2 * side_margin + gap_between_holes) > W:
-            side_margin = (W - 2 * hole_w) / 3.0
+        print("[Step 0 - Params] W x H x D = "
+              f"{W:.2f} x {H:.2f} x {D:.2f}")
+        print("[Step 0 - Params] Hole w x h = "
+              f"{hole_w:.2f} x {hole_h:.2f}, corner_r={corner_r:.2f}")
+        print("[Step 0 - Params] gap={:.2f}, side_margin={:.2f}, top_bottom_margin={:.2f}".format(
+            gap, side_margin, top_bottom_margin
+        ))
+        print("[Step 0 - Params] {}".format(
+            "PASS" if (side_margin > 0 and top_bottom_margin > 0 and corner_r > 0) else "MISMATCH: invalid derived params"
+        ))
     
-        x_center = (W / 2.0) - side_margin - (hole_w / 2.0)
-        hole_centers = [(-x_center, 0.0), (x_center, 0.0)]
+        # --- Step 1: Create the main block ---
+        result = cq.Workplane("XY").box(W, H, D, centered=(True, True, False))
     
-        # --- Sketches ---
-        base_sk = cq.Sketch().rect(W, H)
+        # --- Debug: Step 1 ---
+        s1 = result.val()
+        bb1 = s1.BoundingBox()
+        print(f"[Step 1 - Base block] BoundingBox (x,y,z)=({bb1.xlen:.2f}, {bb1.ylen:.2f}, {bb1.zlen:.2f}) "
+              f"expected=({W:.2f}, {H:.2f}, {D:.2f})")
+        print(f"[Step 1 - Base block] Volume={s1.Volume():.2f} expected={(W*H*D):.2f}")
+        print(f"[Step 1 - Base block] Faces={result.faces().size()} expected=6")
+        print(f"[Step 1 - Base block] {'PASS' if (abs(bb1.xlen-W)<1e-6 and abs(bb1.ylen-H)<1e-6 and abs(bb1.zlen-D)<1e-6) else 'MISMATCH: base dims'}")
     
+        # --- Step 2: Create a rounded-rectangle sketch to use as the hole profile ---
         hole_sk = (
             cq.Sketch()
             .rect(hole_w, hole_h)
             .vertices()
-            .fillet(fillet_r)
+            .fillet(corner_r)
         )
     
-        # Place two holes and subtract from base sketch
-        sk = base_sk
-        for (x, y) in hole_centers:
-            sk = sk.face(hole_sk.moved(x=x, y=y), mode="s")
+        # --- Debug: Step 2 ---
+        print(f"[Step 2 - Hole sketch] Using Sketch rounded-rect: w={hole_w:.2f}, h={hole_h:.2f}, r={corner_r:.2f}")
+        print("[Step 2 - Hole sketch] {}".format(
+            "PASS" if (corner_r < (min(hole_w, hole_h) / 2.0)) else "MISMATCH: fillet radius too large"
+        ))
     
-        # --- Model ---
-        result = cq.Workplane("XY").placeSketch(sk).extrude(depth)
+        # --- Step 3: Cut two symmetric holes through all ---
+        result = (
+            result
+            .faces(">Z").workplane(centerOption="CenterOfMass")
+            .pushPoints([(-half_center_spacing, 0.0), (half_center_spacing, 0.0)])
+            .placeSketch(hole_sk)
+            .cutThruAll()
+        )
+    
+        # --- Debug: Step 3 ---
+        s3 = result.val()
+        bb3 = s3.BoundingBox()
+        cyl_faces = result.faces("%Cylinder").size()
+        face_count = result.faces().size()
+        vol3 = s3.Volume()
+    
+        hole_area = (hole_w * hole_h) - (4.0 * (corner_r ** 2)) + (math.pi * (corner_r ** 2))
+        expected_vol3 = (W * H * D) - (2.0 * hole_area * D)
+    
+        print(f"[Step 3 - Cut holes] BoundingBox (x,y,z)=({bb3.xlen:.2f}, {bb3.ylen:.2f}, {bb3.zlen:.2f}) "
+              f"expected unchanged=({W:.2f}, {H:.2f}, {D:.2f})")
+        print(f"[Step 3 - Cut holes] Volume={vol3:.2f} expected~{expected_vol3:.2f}")
+        print(f"[Step 3 - Cut holes] Faces total={face_count} (should be > 6)")
+        print(f"[Step 3 - Cut holes] Cylindrical faces=%Cylinder count={cyl_faces} (expected 8: 4 rounded corners × 2 holes)")
+        print("[Step 3 - Cut holes] {}".format(
+            "PASS" if (abs(bb3.xlen-W) < 1e-6 and abs(bb3.ylen-H) < 1e-6 and abs(bb3.zlen-D) < 1e-6 and cyl_faces == 8)
+            else "MISMATCH: dims changed and/or cylinder face count not 8"
+        ))
+    
+        # --- Final object verification ---
+        TOL = 1e-3
+    
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Overall dimensions
+        assert abs(bb.xlen - W) < TOL, f"Overall X length: expected {W}, got {bb.xlen}"
+        assert abs(bb.ylen - H) < TOL, f"Overall Y length: expected {H}, got {bb.ylen}"
+        assert abs(bb.zlen - D) < TOL, f"Overall Z length: expected {D}, got {bb.zlen}"
+        assert abs(bb.zmin - 0.0) < TOL, f"Base should start at z=0: expected zmin 0, got {bb.zmin}"
+    
+        # Check rounded corners manifested as cylindrical faces
+        assert result.faces("%Cylinder").size() == 8, (
+            f"Cylindrical faces: expected 8 (rounded corners of 2 holes), got {result.faces('%Cylinder').size()}"
+        )
+    
+        # Volume check (approx)
+        expected_vol = (W * H * D) - (2.0 * hole_area * D)
+        actual_vol = solid.Volume()
+        rel_err = abs(actual_vol - expected_vol) / expected_vol
+        assert rel_err < 0.03, f"Volume: expected ~{expected_vol:.3f}, got {actual_vol:.3f} (rel err {rel_err:.3%})"
+    
+        # Symmetry check
+        com = cq.Shape.centerOfMass(solid)
+        assert abs(com.x) < 5e-3, f"Center of mass X: expected ~0 due to symmetry, got {com.x}"
+        assert abs(com.y) < 5e-3, f"Center of mass Y: expected ~0 due to symmetry, got {com.y}"
+    
+        # Through-hole sanity via ray casting from below each hole center along +Z
+        for x0 in (-half_center_spacing, half_center_spacing):
+            faces_hit = solid.facesIntersectedByLine((x0, 0.0, -1.0), (0, 0, 1))
+            assert len(faces_hit) >= 2, (
+                f"Ray test (+Z) at x={x0:.2f}: expected >=2 face hits (enter/exit), got {len(faces_hit)}"
+            )
+    
         return result
+    
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad/generation_20260217_113157/generated_models/00997878/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt_print_abstract_22/generation_20260226_181757/generated_models/00997878/gpt_generated.stl')

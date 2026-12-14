@@ -10,92 +10,112 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        cyl_radius   = 20.0   # cylinder outer radius (mm)
-        cyl_height   = 30.0   # cylinder height (mm)
-        oct_diameter = 20.0   # octagon circumscribed circle diameter (mm) → radius = 10 mm
+        cyl_radius = 20.0       # cylinder radius in mm
+        cyl_height = 30.0       # cylinder height in mm
+        oct_diameter = 15.0     # octagon circumscribed diameter (vertex-to-vertex) in mm
+        oct_radius = oct_diameter / 2.0  # 7.5 mm circumradius
     
-        # --- Step 1: Create the cylinder ---
-        # Draw a circle on XY plane and extrude upward
-        result = (
-            cq.Workplane("XY")
-            .circle(cyl_radius)
-            .extrude(cyl_height)
-        )
+        # --- Step 1: Create cylinder by extruding a circle ---
+        result = cq.Workplane("XY").circle(cyl_radius).extrude(cyl_height)
     
-        # --- Step 2: Create the octagonal hole ---
-        # Select the top face, place a workplane, draw a regular octagon, cut through all
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol_cyl = math.pi * cyl_radius**2 * cyl_height
+        face_count = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 1 - Cylinder] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Cylinder] Expected BBox: x={2*cyl_radius:.2f}, y={2*cyl_radius:.2f}, z={cyl_height:.2f}")
+        print(f"[Step 1 - Cylinder] Volume: {vol:.2f}, Expected: {expected_vol_cyl:.2f}")
+        print(f"[Step 1 - Cylinder] Face count: {face_count} (expected 3: top, bottom, side)")
+        print(f"[Step 1 - Cylinder] Cylindrical faces: {cyl_faces} (expected 1)")
+        print(f"[Step 1 - Cylinder] BBox PASS" if (
+            abs(bb.xlen - 2*cyl_radius) < 0.1 and
+            abs(bb.ylen - 2*cyl_radius) < 0.1 and
+            abs(bb.zlen - cyl_height) < 0.1
+        ) else "[Step 1 - Cylinder] BBox MISMATCH")
+        print(f"[Step 1 - Cylinder] Volume {'PASS' if abs(vol - expected_vol_cyl) < 1.0 else 'MISMATCH'}")
+        print(f"[Step 1 - Cylinder] Faces {'PASS' if face_count == 3 else 'MISMATCH'}")
+    
+        # --- Step 2: Create octagonal hole by sketching octagon on top face and cutting ---
+        # polygon(nSides, diameter) — diameter is the circumscribed circle diameter (vertex-to-vertex)
         result = (
             result
-            .faces(">Z")
-            .workplane()
-            .polygon(8, oct_diameter)
-            .cutThruAll()
+            .faces(">Z")          # select top face
+            .workplane()          # set workplane on top face
+            .polygon(8, oct_diameter)  # regular octagon, circumscribed diameter=15mm
+            .cutThruAll()         # cut through entire cylinder
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+    
+        # Area of regular octagon with circumradius R = oct_radius:
+        # A = 2 * sqrt(2) * R^2
+        oct_area = 2 * math.sqrt(2) * oct_radius**2
+        expected_vol_final = expected_vol_cyl - oct_area * cyl_height
+    
+        face_count2 = result.faces().size()
+        cyl_faces2 = result.faces("%Cylinder").size()
+        plane_faces2 = result.faces("%Plane").size()
+    
+        print(f"\n[Step 2 - Octagonal Hole] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Octagonal Hole] Expected BBox: x={2*cyl_radius:.2f}, y={2*cyl_radius:.2f}, z={cyl_height:.2f}")
+        print(f"[Step 2 - Octagonal Hole] Volume: {vol2:.2f}, Expected ~{expected_vol_final:.2f}")
+        print(f"[Step 2 - Octagonal Hole] Total faces: {face_count2}")
+        print(f"[Step 2 - Octagonal Hole] Cylindrical faces: {cyl_faces2} (expected 1)")
+        print(f"[Step 2 - Octagonal Hole] Planar faces: {plane_faces2} (expected: 2 caps + 8 octagon walls = 10)")
+        print(f"[Step 2 - Octagonal Hole] BBox {'PASS' if abs(bb2.xlen - 2*cyl_radius) < 0.1 and abs(bb2.ylen - 2*cyl_radius) < 0.1 and abs(bb2.zlen - cyl_height) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 2 - Octagonal Hole] Volume {'PASS' if abs(vol2 - expected_vol_final) / expected_vol_final < 0.02 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.1
+        bb_final = result.val().BoundingBox()
     
-        # 2a. Bounding box: should be 2*cyl_radius × 2*cyl_radius × cyl_height
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - 2 * cyl_radius) < TOL, \
-            f"BBox X: expected {2*cyl_radius}, got {bb.xlen}"
-        assert abs(bb.ylen - 2 * cyl_radius) < TOL, \
-            f"BBox Y: expected {2*cyl_radius}, got {bb.ylen}"
-        assert abs(bb.zlen - cyl_height) < TOL, \
-            f"BBox Z: expected {cyl_height}, got {bb.zlen}"
+        # Bounding box should still match the cylinder outer dimensions
+        assert abs(bb_final.xlen - 2*cyl_radius) < TOL, \
+            f"BBox X: expected {2*cyl_radius:.2f}, got {bb_final.xlen:.2f}"
+        assert abs(bb_final.ylen - 2*cyl_radius) < TOL, \
+            f"BBox Y: expected {2*cyl_radius:.2f}, got {bb_final.ylen:.2f}"
+        assert abs(bb_final.zlen - cyl_height) < TOL, \
+            f"BBox Z: expected {cyl_height:.2f}, got {bb_final.zlen:.2f}"
     
-        # 2b. Volume: cylinder volume minus octagonal prism volume
-        cyl_vol = math.pi * cyl_radius**2 * cyl_height
-        # Regular octagon area with circumradius R = oct_diameter/2
-        R_oct = oct_diameter / 2.0
-        oct_area = 2.0 * math.sqrt(2) * R_oct**2
-        oct_vol  = oct_area * cyl_height
-        expected_vol = cyl_vol - oct_vol
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Volume: cylinder minus octagonal prism
+        oct_area_check = 2 * math.sqrt(2) * oct_radius**2
+        expected_vol_check = math.pi * cyl_radius**2 * cyl_height - oct_area_check * cyl_height
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_vol_check) / expected_vol_check < 0.02, \
+            f"Volume: expected ~{expected_vol_check:.2f}, got {actual_vol:.2f}"
     
-        # 2c. Face count:
-        #   - 1 cylindrical (outer) face
-        #   - 1 top annular face (ring: circle minus octagon)
-        #   - 1 bottom annular face (ring: circle minus octagon)
-        #   - 8 rectangular inner faces (walls of the octagonal hole)
-        #   Total = 11 faces
-        face_count = result.faces().size()
-        assert face_count == 11, \
-            f"Face count: expected 11, got {face_count}"
+        # Should have exactly 1 cylindrical face (outer wall)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # 2d. Cylindrical face count: exactly 1 (outer cylinder wall)
-        cyl_face_count = result.faces("%Cylinder").size()
-        assert cyl_face_count == 1, \
-            f"Cylindrical faces: expected 1, got {cyl_face_count}"
+        # Should have 10 planar faces: 2 annular caps (top/bottom) + 8 octagon side walls
+        assert result.faces("%Plane").size() == 10, \
+            f"Planar faces: expected 10, got {result.faces('%Plane').size()}"
     
-        # 2e. Planar face count: 2 annular rings + 8 octagon walls = 10
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 10, \
-            f"Planar faces: expected 10, got {planar_face_count}"
+        # Total faces = 1 cylindrical + 10 planar = 11
+        assert result.faces().size() == 11, \
+            f"Total faces: expected 11, got {result.faces().size()}"
     
-        # 2f. The object should have exactly 1 solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, \
-            f"Solid count: expected 1, got {solid_count}"
+        # The octagonal hole should pass through: check a point at center is outside the solid
+        center_point = (0, 0, cyl_height / 2)
+        solid_shape = result.val()
+        is_inside = solid_shape.isInside(center_point)
+        assert not is_inside, \
+            f"Center point {center_point} should be OUTSIDE (inside the hole), but isInside={is_inside}"
     
-        # 2g. Center of mass should be at (0, 0, cyl_height/2) by symmetry
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
-        assert abs(com.z - cyl_height / 2.0) < TOL, \
-            f"CoM Z: expected {cyl_height/2.0}, got {com.z}"
+        # A point on the outer cylinder wall region should be inside the solid
+        outer_point = (cyl_radius * 0.8, 0, cyl_height / 2)
+        assert solid_shape.isInside(outer_point), \
+            f"Outer point {outer_point} should be INSIDE the solid, but isInside={solid_shape.isInside(outer_point)}"
     
-        # 2h. A point at the center (0,0,15) should NOT be inside (it's the hole)
-        center_point = (0.0, 0.0, cyl_height / 2.0)
-        assert not result.val().isInside(center_point), \
-            "Center point should be inside the octagonal hole (not inside solid)"
-    
-        # 2i. A point near the outer rim should be inside the solid
-        outer_point = (cyl_radius * 0.85, 0.0, cyl_height / 2.0)
-        assert result.val().isInside(outer_point), \
-            f"Outer point {outer_point} should be inside the solid cylinder wall"
+        print(f"\n[Final Verification] All assertions PASSED.")
+        print(f"[Final Verification] Cylinder radius={cyl_radius}, height={cyl_height}")
+        print(f"[Final Verification] Octagon circumradius={oct_radius}, diameter={oct_diameter}")
+        print(f"[Final Verification] Final volume={actual_vol:.2f} mm³")
     
         return result
     
@@ -103,4 +123,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00997536/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00997536/gpt_generated.stl')

@@ -4,81 +4,121 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        length = 80.0   # longer side (X)
-        width  = 40.0   # shorter side (Y)
-        height = 20.0   # extrusion height (Z)
-        radius = 15.0   # semi-circle radius
+        rect_length = 80.0   # longer side (X direction)
+        rect_width  = 40.0   # shorter side (Y direction)
+        rect_height = 10.0   # extrusion height (Z direction)
+        semi_radius = 15.0   # semi-circle radius (fits within half-width=20)
     
-        # --- Step 1: Create the base rectangular box ---
-        # Box centered at origin: X in [-40, 40], Y in [-20, 20], Z in [0, 20]
-        result = cq.Workplane("XY").box(length, width, height, centered=(True, True, False))
+        # --- Step 1: Create rectangular base ---
+        result = cq.Workplane("XY").rect(rect_length, rect_width).extrude(rect_height)
     
-        # --- Step 2: Create the semi-circular cutout ---
-        # The flat edge of the semi-circle lies on the longer side (front face, Y = -width/2 = -20).
-        # The semi-circle is centered at (0, -20) on the top face workplane,
-        # with the flat edge along Y = -20 and the arc extending inward (+Y direction).
-        # We draw the semi-circle profile on the top face and cut downward through the solid.
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = rect_length * rect_width * rect_height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Rect Base] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Rect Base] Expected: {rect_length} x {rect_width} x {rect_height}")
+        print(f"[Step 1 - Rect Base] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Rect Base] Faces: {face_count} (expected: 6 for a box)")
+        print(f"[Step 1 - Rect Base] {'PASS' if abs(bb.xlen - rect_length) < 0.01 and abs(bb.ylen - rect_width) < 0.01 and abs(bb.zlen - rect_height) < 0.01 else 'MISMATCH: dimensions wrong'}")
+        print(f"[Step 1 - Rect Base] Volume {'PASS' if abs(vol - expected_vol) < 0.1 else 'MISMATCH'}")
+    
+        # --- Step 2: Draw semi-circle on top face ---
+        # The flat edge of the semi-circle lies along the X-axis (longer side).
+        # Semi-circle is centered at origin of the top face workplane.
+        # Profile:
+        #   - Start at (-semi_radius, 0)
+        #   - Arc through (0, semi_radius) to (semi_radius, 0)  [dome in +Y]
+        #   - close() draws the flat line back from (semi_radius, 0) to (-semi_radius, 0)
+        #
+        # This correctly forms a closed semi-circular wire with no zero-length edges.
     
         result = (
             result
-            .faces(">Z")          # select top face
-            .workplane()          # set workplane on top face
-            # Draw the semi-circle: flat edge at y = -width/2 (front), arc going inward
-            # In workplane coords: center at (0, -width/2), flat edge at y = -width/2
-            # Semi-circle: start at (-radius, -width/2), arc through (0, -width/2 + radius), end at (radius, -width/2)
-            .moveTo(-radius, -width / 2)
-            .lineTo(radius, -width / 2)
-            .threePointArc((0, -width / 2 + radius), (-radius, -width / 2))
+            .faces(">Z").workplane()
+            .moveTo(-semi_radius, 0)
+            .threePointArc((0, semi_radius), (semi_radius, 0))
             .close()
-            .cutBlind(-height)    # cut downward through the full height
+            .cutBlind(-rect_height)
         )
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        solid_vol = rect_length * rect_width * rect_height
+        semi_vol = 0.5 * math.pi * semi_radius**2 * rect_height
+        expected_vol_after_cut = solid_vol - semi_vol
+        print(f"[Step 2 - Semi-circle Cut] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Semi-circle Cut] Volume: {vol:.2f} (expected ~{expected_vol_after_cut:.2f})")
+        print(f"[Step 2 - Semi-circle Cut] Faces: {face_count} (expected: 8)")
+        print(f"[Step 2 - Semi-circle Cut] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 2 - Semi-circle Cut] BBox X {'PASS' if abs(bb.xlen - rect_length) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Semi-circle Cut] BBox Y {'PASS' if abs(bb.ylen - rect_width) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Semi-circle Cut] BBox Z {'PASS' if abs(bb.zlen - rect_height) < 0.01 else 'MISMATCH'}")
+        vol_ratio = abs(vol - expected_vol_after_cut) / expected_vol_after_cut
+        print(f"[Step 2 - Semi-circle Cut] Volume ratio error: {vol_ratio:.4f} {'PASS' if vol_ratio < 0.02 else 'MISMATCH'}")
+        print(f"[Step 2 - Semi-circle Cut] Cyl faces {'PASS' if cyl_faces == 1 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
-        # 1. Bounding box: should still be 80 x 40 x 20 (cutout doesn't change outer bounds)
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width)  < TOL, f"Y length: expected {width}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z length: expected {height}, got {bb.zlen}"
+        vol = result.val().Volume()
     
-        # 2. Volume: box minus half-cylinder
-        box_vol        = length * width * height
-        half_cyl_vol   = 0.5 * math.pi * radius**2 * height
-        expected_vol   = box_vol - half_cyl_vol
-        actual_vol     = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Bounding box should still match the original rectangle dimensions
+        # (semi-circle is fully inside the rectangle footprint)
+        assert abs(bb.xlen - rect_length) < TOL, \
+            f"BBox X: expected {rect_length}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - rect_width) < TOL, \
+            f"BBox Y: expected {rect_width}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - rect_height) < TOL, \
+            f"BBox Z: expected {rect_height}, got {bb.zlen:.4f}"
     
-        # 3. Cylindrical face: the semi-circular cutout should produce exactly one cylindrical face
+        # Volume: rectangle minus semi-cylinder
+        solid_vol = rect_length * rect_width * rect_height
+        semi_vol = 0.5 * math.pi * semi_radius**2 * rect_height
+        expected_vol = solid_vol - semi_vol
+        assert abs(vol - expected_vol) / expected_vol < 0.02, \
+            f"Volume: expected ~{expected_vol:.2f}, got {vol:.2f}"
+    
+        # Must have exactly 1 cylindrical face (curved wall of the semi-circle cutout)
         cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, f"Cylindrical faces: expected 1, got {cyl_faces}"
+        assert cyl_faces == 1, \
+            f"Cylindrical faces: expected 1, got {cyl_faces}"
     
-        # 4. The cutout should be open at the front face (Y = -20):
-        #    A point inside the semi-cylinder region should be OUTSIDE the solid
-        test_point_outside = (0, -width / 2 + radius / 2, height / 2)  # inside semi-circle, mid-height
-        assert not result.val().isInside(test_point_outside), \
-            f"Point {test_point_outside} should be outside (in cutout) but is inside"
+        # The semi-circle cutout region should NOT be solid material
+        # Point at center of semi-circle dome (0, semi_radius/2, rect_height/2)
+        test_point_inside_cut = (0, semi_radius / 2, rect_height / 2)
+        shape = result.val()
+        is_inside = shape.isInside(test_point_inside_cut)
+        assert not is_inside, \
+            f"Point {test_point_inside_cut} should be inside the cutout (void), but isInside={is_inside}"
     
-        # 5. A point in the rectangular body away from the cutout should be INSIDE
-        test_point_inside = (length / 4, width / 4, height / 2)
-        assert result.val().isInside(test_point_inside), \
-            f"Point {test_point_inside} should be inside the solid but is not"
+        # A point clearly in the solid region (negative Y side, away from semi-circle)
+        test_point_solid = (0, -rect_width / 4, rect_height / 2)
+        is_inside_solid = shape.isInside(test_point_solid)
+        assert is_inside_solid, \
+            f"Point {test_point_solid} should be inside the solid, but isInside={is_inside_solid}"
     
-        # 6. The flat edge of the semi-circle is on the front face (Y = -20):
-        #    Check that there is a planar face at Y = -width/2 (front face)
-        front_faces = result.faces("<Y").size()
-        assert front_faces >= 1, f"Front face(s) at min Y: expected >= 1, got {front_faces}"
+        # A point at the far end of the rectangle (away from semi-circle) should be solid
+        test_point_far = (rect_length / 3, rect_width / 4, rect_height / 2)
+        is_inside_far = shape.isInside(test_point_far)
+        assert is_inside_far, \
+            f"Point {test_point_far} should be inside the solid, but isInside={is_inside_far}"
     
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00995759/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00995759/gpt_generated.stl')

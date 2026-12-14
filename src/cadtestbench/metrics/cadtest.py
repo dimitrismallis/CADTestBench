@@ -32,13 +32,23 @@ import ast
 import contextlib
 import io
 import os
+import pickle
 import re
+import select
+import signal
+import subprocess
+import time
+import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 import cadquery as cq
 
-from ..constants import eval_sample_stl_filename
+from ..constants import (
+    default_sample_max_memory_mb,
+    default_sample_timeout_s,
+    eval_sample_stl_filename,
+)
 from ..data_source import HFDatasetSource
 from .interface import EvaluationMetric, MetricResult, SampleData
 
@@ -56,7 +66,11 @@ def _group_cadtest_ids(group: Dict[str, Any]) -> List[Any]:
     return list(group.get("cadtest_ids") or [])
 
 
+# Prepended to every cadtest. Cadtests run in the model's namespace, so a module
+# is only available if the preamble or the generated model imports it; numpy is
+# imported here so tests that use ``np`` do not depend on the model's imports.
 ASSERTION_EXEC_PREAMBLE = """import math
+import numpy as np
 _check_pass_msg = None
 def check(condition, pass_msg, fail_msg):
     global _check_pass_msg
@@ -424,6 +438,132 @@ def _run_cadtest_block(
     return out
 
 
+# Per-sample resource limits. Normal samples finish in well under a second; a
+# model can instead send OpenCascade into a runaway operation (e.g. a fillet
+# larger than the face it sits on) that never returns and grows until the OS
+# kills the process. Such a sample is scored like a model that raised during
+# exec: invalid, all cadtests failed. Defaults live in ``constants``.
+_MEMORY_POLL_INTERVAL_S = 1.0
+
+
+def _process_rss_mb(pid: int) -> Optional[float]:
+    """Resident memory of ``pid`` in MB via ``ps`` (macOS and Linux), or None."""
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        return float(out) / 1024.0 if out else None
+    except Exception:
+        return None
+
+
+def _limit_exceeded_result(cadtests: List[Dict[str, Any]], reason: str) -> Dict[str, Any]:
+    msg = f"model exec error: {reason}"
+    return {
+        "cadtests": [
+            _build_cadtest_entry(row, status="fail", message=msg, exception="ModelExecError")
+            for row in cadtests
+        ],
+        "model_compile_error": True,
+        "model_error": msg,
+        "execution_stdout": "",
+    }
+
+
+def _run_cadtest_block_isolated(
+    cadtests: List[Dict[str, Any]],
+    model_source: str,
+    execution_cwd: Optional[Path] = None,
+    model_file_path: Optional[Path] = None,
+    export_stl_path: Optional[Path] = None,
+    timeout_s: Optional[float] = default_sample_timeout_s,
+    max_memory_mb: Optional[float] = default_sample_max_memory_mb,
+) -> Dict[str, Any]:
+    """Run :func:`_run_cadtest_block` in a forked child with time and memory limits.
+
+    The child returns the normal result. If it runs past ``timeout_s``, is seen
+    above ``max_memory_mb`` (resident memory, checked once a second), or dies
+    without a result (e.g. a crash inside OpenCascade, or the model calling
+    ``sys.exit``), the sample is scored as a model exec failure. An exception
+    from the evaluator itself is re-raised here, as it would be in-process, so
+    it is never counted against the model. With both limits disabled, or on
+    platforms without ``fork``, the block runs in-process as before.
+    """
+    kwargs = dict(
+        execution_cwd=execution_cwd,
+        model_file_path=model_file_path,
+        export_stl_path=export_stl_path,
+    )
+    if not hasattr(os, "fork") or (not timeout_s and not max_memory_mb):
+        return _run_cadtest_block(cadtests, model_source, **kwargs)
+
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # Python warns about fork() in multi-threaded processes; the child only
+        # runs the model and cadtests, and a deadlock would hit the timeout.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+
+    if pid == 0:  # child
+        try:
+            os.close(read_fd)
+            try:
+                payload = pickle.dumps(
+                    ("ok", _run_cadtest_block(cadtests, model_source, **kwargs))
+                )
+            except Exception as e:
+                payload = pickle.dumps(("error", f"{type(e).__name__}: {e}"))
+            with os.fdopen(write_fd, "wb") as f:
+                f.write(payload)
+        finally:
+            os._exit(0)
+
+    os.close(write_fd)
+    chunks: List[bytes] = []
+    reason: Optional[str] = None
+    deadline = time.monotonic() + timeout_s if timeout_s else None
+    try:
+        while True:
+            wait = _MEMORY_POLL_INTERVAL_S
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    reason = f"sample exceeded the {timeout_s:g}s time limit"
+                    break
+                wait = min(wait, remaining)
+            ready, _, _ = select.select([read_fd], [], [], wait)
+            if ready:
+                chunk = os.read(read_fd, 1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                continue
+            if max_memory_mb:
+                rss = _process_rss_mb(pid)
+                if rss is not None and rss > max_memory_mb:
+                    reason = (
+                        f"sample exceeded the {max_memory_mb:g} MB memory limit "
+                        f"({rss:.0f} MB)"
+                    )
+                    break
+    finally:
+        os.close(read_fd)
+        if reason is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        _, status = os.waitpid(pid, 0)
+
+    if reason is None:
+        if chunks:
+            kind, value = pickle.loads(b"".join(chunks))
+            if kind == "ok":
+                return value
+            raise RuntimeError(f"cadtest evaluation failed in the sample process: {value}")
+        reason = f"model process ended without a result (wait status {status})"
+    return _limit_exceeded_result(cadtests, reason)
+
+
 def create_code_cadtest_block(model_code: str, cadtests: List[Dict]) -> str:
     """Build a self-contained replay script (model + cadtests) for debugging."""
     model_code = "\n".join(
@@ -489,14 +629,24 @@ class CADTestMetric(EvaluationMetric):
         code_filename_prefix: str = "gpt_generated",
         legacy_code_filename: str = "gpt_generated.py",
         strict_generated_code: bool = False,
+        sample_timeout: Optional[float] = default_sample_timeout_s,
+        sample_max_memory_mb: Optional[float] = default_sample_max_memory_mb,
     ):
         super().__init__("cadtest")
+        for name, limit in (
+            ("sample_timeout", sample_timeout),
+            ("sample_max_memory_mb", sample_max_memory_mb),
+        ):
+            if limit is not None and limit < 0:
+                raise ValueError(f"{name} must be >= 0 (0 disables it), got {limit}")
         self.dataset = dataset
         self.partition = partition
         self.generated_code_subdir = generated_code_subdir
         self.code_filename_prefix = code_filename_prefix
         self.legacy_code_filename = legacy_code_filename
         self.strict_generated_code = strict_generated_code
+        self.sample_timeout = sample_timeout
+        self.sample_max_memory_mb = sample_max_memory_mb
         self._source: Optional[HFDatasetSource] = None
 
     def _get_source(self) -> HFDatasetSource:
@@ -564,12 +714,14 @@ class CADTestMetric(EvaluationMetric):
         if sample_data.eval_sample_dir is not None:
             export_stl = Path(sample_data.eval_sample_dir) / eval_sample_stl_filename
 
-        run = _run_cadtest_block(
+        run = _run_cadtest_block_isolated(
             cadtests,
             model_source=model_code,
             execution_cwd=model_code_path.parent,
             model_file_path=model_code_path,
             export_stl_path=export_stl,
+            timeout_s=self.sample_timeout,
+            max_memory_mb=self.sample_max_memory_mb,
         )
 
         replay_dir = sample_data.eval_sample_dir or sample_data.sample_folder_path

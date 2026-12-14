@@ -10,140 +10,174 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_r = 20.0      # outer radius of hollow cylinder
-        inner_r = 15.0      # inner radius (hole)
-        length  = 100.0     # total length along Z
-        wall    = outer_r - inner_r  # 5 mm wall thickness
+        outer_radius = 15.0
+        inner_radius = 10.0
+        height = 80.0
+        mid_z = height / 2.0  # z=40 (cylinder centered at z=0 goes from -40 to +40)
     
-        # --- Step 1: Create the hollow cylinder (tube) ---
-        # Outer cylinder minus inner cylinder = hollow tube
-        hollow_cyl = (
+        # --- Step 1: Create the outer solid cylinder ---
+        outer_cyl = cq.Workplane("XY").cylinder(height, outer_radius)
+    
+        # --- Debug: Step 1 ---
+        bb = outer_cyl.val().BoundingBox()
+        vol = outer_cyl.val().Volume()
+        expected_vol = math.pi * outer_radius**2 * height
+        print(f"[Step 1 - Outer Cylinder] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Outer Cylinder] Expected bbox: {2*outer_radius:.2f} x {2*outer_radius:.2f} x {height:.2f}")
+        print(f"[Step 1 - Outer Cylinder] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Outer Cylinder] {'PASS' if abs(bb.zlen - height) < 0.1 and abs(bb.xlen - 2*outer_radius) < 0.1 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Create the inner cylinder (to be subtracted) ---
+        inner_cyl = cq.Workplane("XY").cylinder(height, inner_radius)
+    
+        # --- Debug: Step 2 ---
+        bb2 = inner_cyl.val().BoundingBox()
+        vol2 = inner_cyl.val().Volume()
+        expected_vol2 = math.pi * inner_radius**2 * height
+        print(f"[Step 2 - Inner Cylinder] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Inner Cylinder] Volume: {vol2:.2f}, Expected: {expected_vol2:.2f}")
+        print(f"[Step 2 - Inner Cylinder] {'PASS' if abs(bb2.zlen - height) < 0.1 and abs(bb2.xlen - 2*inner_radius) < 0.1 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 3: Subtract inner from outer to create hollow cylinder (tube) ---
+        hollow_cyl = outer_cyl.cut(inner_cyl)
+    
+        # --- Debug: Step 3 ---
+        bb3 = hollow_cyl.val().BoundingBox()
+        vol3 = hollow_cyl.val().Volume()
+        expected_vol3 = math.pi * (outer_radius**2 - inner_radius**2) * height
+        face_count = hollow_cyl.faces().size()
+        cyl_faces = hollow_cyl.faces("%Cylinder").size()
+        print(f"[Step 3 - Hollow Cylinder] BoundingBox: x={bb3.xlen:.2f}, y={bb3.ylen:.2f}, z={bb3.zlen:.2f}")
+        print(f"[Step 3 - Hollow Cylinder] Volume: {vol3:.2f}, Expected: {expected_vol3:.2f}")
+        print(f"[Step 3 - Hollow Cylinder] Total faces: {face_count}, Cylindrical faces: {cyl_faces}")
+        print(f"[Step 3 - Hollow Cylinder] {'PASS' if abs(vol3 - expected_vol3)/expected_vol3 < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        # --- Step 4: Create a semi-circular cutter at the middle of the cylinder ---
+        # The cutter is a cylinder oriented along the Y-axis, placed at z=0 (mid-height),
+        # but we only want to cut a SEMI-circle (half cylinder).
+        # Strategy: create a full cylinder cutter along Y-axis with radius > outer_radius,
+        # then intersect with a box that covers only x >= 0 side (positive X half).
+        # This gives a half-cylinder cutter that removes a semi-circular notch.
+    
+        # Full cylinder cutter along Y-axis (radius slightly larger than outer_radius)
+        cutter_radius = outer_radius + 2.0  # 17mm, ensures full cut through wall
+        cutter_length = 2 * outer_radius + 4.0  # long enough to span the full diameter
+    
+        # Create a cylinder along Y-axis at z=0 (mid-height of our tube)
+        full_cutter = (
+            cq.Workplane("XZ")  # XZ plane, so cylinder axis is along Y
+            .cylinder(cutter_length, cutter_radius)
+        )
+    
+        # --- Debug: Step 4a - Full cutter ---
+        bb4a = full_cutter.val().BoundingBox()
+        print(f"[Step 4a - Full Cutter] BoundingBox: x={bb4a.xlen:.2f}, y={bb4a.ylen:.2f}, z={bb4a.zlen:.2f}")
+        print(f"[Step 4a - Full Cutter] Center: {full_cutter.val().Center()}")
+    
+        # Create a box to keep only the +X half (x >= 0)
+        # Box covers x: 0 to cutter_radius+1, y: full span, z: full span
+        half_box = (
             cq.Workplane("XY")
-            .circle(outer_r)
-            .extrude(length)
-        )
-        hollow_cyl = (
-            hollow_cyl
-            .faces(">Z").workplane()
-            .circle(inner_r)
-            .cutThruAll()
+            .box(cutter_radius + 1, cutter_length + 2, cutter_radius * 2 + 2,
+                 centered=(False, True, True))
         )
     
-        # --- Step 2: Create the semi-circular cutter ---
-        # Cut a semi-circular notch in the MIDDLE of the cylinder (centered at Z = length/2).
-        # The cutter is a half-cylinder: full cylinder of radius outer_r+1, clipped to -Y half,
-        # with height = 2*outer_r (diameter) centered at mid_z.
+        # --- Debug: Step 4b - Half box ---
+        bb4b = half_box.val().BoundingBox()
+        print(f"[Step 4b - Half Box] BoundingBox: x={bb4b.xlen:.2f}, y={bb4b.ylen:.2f}, z={bb4b.zlen:.2f}")
+        print(f"[Step 4b - Half Box] xmin={bb4b.xmin:.2f}, xmax={bb4b.xmax:.2f}")
     
-        mid_z = length / 2.0  # 50 mm
-        cutter_r = outer_r + 1.0  # slightly larger than outer radius for clean cut
-        cut_height = 2 * outer_r  # height of the semi-circular notch = 40 mm
+        # Intersect full cutter with half box to get semi-circular cutter
+        semi_cutter = full_cutter.intersect(half_box)
     
-        # Full cylinder for the cutter, centered at mid_z
-        # Spans from Z = mid_z - outer_r to Z = mid_z + outer_r
-        cutter_bottom_z = mid_z - outer_r  # Z = 30
-        cutter_full = (
-            cq.Workplane("XY", origin=(0, 0, cutter_bottom_z))
-            .circle(cutter_r)
-            .extrude(cut_height)
-        )
+        # --- Debug: Step 4c - Semi-circular cutter ---
+        bb4c = semi_cutter.val().BoundingBox()
+        vol4c = semi_cutter.val().Volume()
+        expected_semi_vol = 0.5 * math.pi * cutter_radius**2 * cutter_length
+        print(f"[Step 4c - Semi Cutter] BoundingBox: x={bb4c.xlen:.2f}, y={bb4c.ylen:.2f}, z={bb4c.zlen:.2f}")
+        print(f"[Step 4c - Semi Cutter] Volume: {vol4c:.2f}, Expected ~{expected_semi_vol:.2f}")
+        print(f"[Step 4c - Semi Cutter] xmin={bb4c.xmin:.2f}, xmax={bb4c.xmax:.2f}")
+        print(f"[Step 4c - Semi Cutter] {'PASS' if abs(bb4c.xmin) < 0.1 else 'MISMATCH: xmin should be ~0'}")
     
-        # Box covering the -Y half to intersect with the cylinder.
-        # Must fully cover the cutter in Z (Z=30 to Z=70) and X.
-        # Box: X centered, Y from -(cutter_r+1) to 0, Z must cover cutter_bottom_z to cutter_bottom_z+cut_height
-        # Use a large Z extent centered at mid_z to ensure full coverage.
-        large_z = cut_height + 10  # 50 mm, more than enough
-        clip_box_neg = (
-            cq.Workplane("XY", origin=(0, -(cutter_r + 1), mid_z))
-            .box(2 * (cutter_r + 1), cutter_r + 1, large_z,
-                 centered=(True, False, True))
-        )
-    
-        # Semi-circular cutter = full cylinder intersected with -Y half box
-        semi_cutter = cutter_full.intersect(clip_box_neg)
-    
-        # --- Step 3: Cut the semi-circular shape from the hollow cylinder ---
+        # --- Step 5: Cut the semi-circular shape from the hollow cylinder ---
         result = hollow_cyl.cut(semi_cutter)
     
+        # --- Debug: Step 5 ---
+        bb5 = result.val().BoundingBox()
+        vol5 = result.val().Volume()
+        face_count5 = result.faces().size()
+        cyl_faces5 = result.faces("%Cylinder").size()
+        plane_faces5 = result.faces("%Plane").size()
+    
+        # Volume after cut: hollow cylinder volume minus the intersection of semi-cutter with hollow cylinder
+        # The semi-cutter intersects the hollow cylinder wall at mid-height
+        # Approximate: hollow_vol - (annular area * cutter_length portion that overlaps)
+        print(f"[Step 5 - Final Cut] BoundingBox: x={bb5.xlen:.2f}, y={bb5.ylen:.2f}, z={bb5.zlen:.2f}")
+        print(f"[Step 5 - Final Cut] Volume: {vol5:.2f} (should be less than {expected_vol3:.2f})")
+        print(f"[Step 5 - Final Cut] Total faces: {face_count5}")
+        print(f"[Step 5 - Final Cut] Cylindrical faces: {cyl_faces5}")
+        print(f"[Step 5 - Final Cut] Planar faces: {plane_faces5}")
+        print(f"[Step 5 - Final Cut] {'PASS' if vol5 < expected_vol3 else 'MISMATCH: volume should decrease after cut'}")
+        print(f"[Step 5 - Final Cut] {'PASS' if abs(bb5.zlen - height) < 0.1 else 'MISMATCH: height should remain'}")
+    
+        # Check that the semi-circular notch is present: point at (outer_radius-1, 0, 0)
+        # should be OUTSIDE the solid (it was cut away)
+        test_point_cut = (outer_radius - 1, 0, 0)  # inside the wall, at mid-height, +X side
+        test_point_intact = (-(outer_radius - 1), 0, 0)  # inside the wall, at mid-height, -X side
+        solid_shape = result.val()
+        is_cut_away = not solid_shape.isInside(test_point_cut)
+        is_intact = solid_shape.isInside(test_point_intact)
+        print(f"[Step 5 - Final Cut] Point {test_point_cut} cut away: {is_cut_away} (expected True)")
+        print(f"[Step 5 - Final Cut] Point {test_point_intact} intact: {is_intact} (expected True)")
+        print(f"[Step 5 - Final Cut] {'PASS' if is_cut_away and is_intact else 'MISMATCH: semi-circular cut not as expected'}")
+    
         # --- Final object verification ---
-        TOL = 0.5  # generous tolerance for complex geometry
+        TOL = 0.5
+        bb_final = result.val().BoundingBox()
     
-        bb = result.val().BoundingBox()
+        # Overall height should remain the same
+        assert abs(bb_final.zlen - height) < TOL, \
+            f"Height: expected {height}, got {bb_final.zlen}"
     
-        # Bounding box checks
-        # X: should span -outer_r to +outer_r = 40 mm total (full tube width preserved)
-        assert abs(bb.xlen - 2 * outer_r) < TOL, \
-            f"X extent: expected {2*outer_r}, got {bb.xlen}"
+        # Overall X and Y extents should remain the same (outer diameter)
+        assert abs(bb_final.xlen - 2 * outer_radius) < TOL, \
+            f"X extent: expected {2*outer_radius}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - 2 * outer_radius) < TOL, \
+            f"Y extent: expected {2*outer_radius}, got {bb_final.ylen}"
     
-        # Y: The semi-circular cut removes the -Y half only at the MIDDLE section.
-        # The top and bottom portions of the tube still have the full -Y wall.
-        # So ymin = -outer_r (wall still present at top/bottom), ymax = +outer_r
-        assert abs(bb.ymin - (-outer_r)) < TOL, \
-            f"Y min: expected {-outer_r}, got {bb.ymin}"
-        assert abs(bb.ymax - outer_r) < TOL, \
-            f"Y max: expected {outer_r}, got {bb.ymax}"
-        assert abs(bb.ylen - 2 * outer_r) < TOL, \
-            f"Y extent: expected {2*outer_r}, got {bb.ylen}"
+        # Volume should be less than hollow cylinder (material was removed)
+        hollow_vol = math.pi * (outer_radius**2 - inner_radius**2) * height
+        assert result.val().Volume() < hollow_vol, \
+            f"Volume should be less than hollow cylinder {hollow_vol:.2f}, got {result.val().Volume():.2f}"
     
-        # Z: should span 0 to length = 100 mm
-        assert abs(bb.zlen - length) < TOL, \
-            f"Z extent: expected {length}, got {bb.zlen}"
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"Z min: expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - length) < TOL, \
-            f"Z max: expected {length}, got {bb.zmax}"
+        # Volume should be positive (solid still exists)
+        assert result.val().Volume() > 0, \
+            f"Volume should be positive, got {result.val().Volume():.2f}"
     
-        # Volume check:
-        # Full hollow cylinder volume = pi*(outer_r^2 - inner_r^2)*length
-        full_hollow_vol = math.pi * (outer_r**2 - inner_r**2) * length
-        # Semi-circular cut volume = half annular cross-section * cut_height
-        # half of pi*(outer_r^2 - inner_r^2) * cut_height
-        semi_cut_vol = 0.5 * math.pi * (outer_r**2 - inner_r**2) * cut_height
-        expected_vol = full_hollow_vol - semi_cut_vol
+        # Should have cylindrical faces (inner and outer walls, plus semi-circular cut surface)
+        assert result.faces("%Cylinder").size() >= 2, \
+            f"Expected at least 2 cylindrical faces, got {result.faces('%Cylinder').size()}"
     
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.1f}, got {actual_vol:.1f}"
+        # The semi-circular notch: point in +X wall at mid-height should be outside
+        solid_shape = result.val()
+        assert not solid_shape.isInside((outer_radius - 1, 0, 0)), \
+            f"Point (outer_radius-1, 0, 0) should be outside (cut away), but is inside"
     
-        # Check cylindrical faces exist (outer and inner surfaces)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 2, \
-            f"Expected at least 2 cylindrical faces, got {cyl_faces}"
+        # The -X side wall at mid-height should still be intact
+        assert solid_shape.isInside((-outer_radius + 1, 0, 0)), \
+            f"Point (-outer_radius+1, 0, 0) should be inside (intact wall), but is outside"
     
-        # Check the semi-circular cut is present at mid_z on the -Y side:
-        # A point in the wall on the -Y side at mid_z should NOT be inside the solid
-        test_point_cut = (0, -(outer_r - wall / 2), mid_z)
-        assert not result.val().isInside(test_point_cut), \
-            f"Point {test_point_cut} should be outside (in the cut region)"
+        # Top and bottom of cylinder should be intact
+        assert solid_shape.isInside((0, outer_radius - 1, height/2 - 2)), \
+            f"Point near top should be inside"
+        assert solid_shape.isInside((0, outer_radius - 1, -(height/2 - 2))), \
+            f"Point near bottom should be inside"
     
-        # A point in the wall on the +Y side at mid_z should be inside the solid
-        test_point_wall = (0, outer_r - wall / 2, mid_z)
-        assert result.val().isInside(test_point_wall), \
-            f"Point {test_point_wall} should be inside the solid (wall on +Y side)"
-    
-        # A point inside the hollow bore should NOT be inside the solid
-        test_point_bore = (0, 0, mid_z)
-        assert not result.val().isInside(test_point_bore), \
-            f"Point {test_point_bore} should be outside (inside the bore)"
-    
-        # A point in the -Y wall near the bottom (Z=5) should still be inside (cut is only at middle)
-        test_point_bottom_wall = (0, -(outer_r - wall / 2), 5.0)
-        assert result.val().isInside(test_point_bottom_wall), \
-            f"Point {test_point_bottom_wall} should be inside (wall preserved at bottom)"
-    
-        # A point in the -Y wall near the top (Z=95) should still be inside
-        test_point_top_wall = (0, -(outer_r - wall / 2), 95.0)
-        assert result.val().isInside(test_point_top_wall), \
-            f"Point {test_point_top_wall} should be inside (wall preserved at top)"
-    
-        print("All assertions passed!")
-        print(f"  Bounding box: X={bb.xlen:.2f}, Y={bb.ylen:.2f}, Z={bb.zlen:.2f}")
-        print(f"  Volume: {actual_vol:.2f} (expected ~{expected_vol:.2f})")
-        print(f"  Cylindrical faces: {cyl_faces}")
-    
+        print("\n[Final Verification] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00520402/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00520402/gpt_generated.stl')

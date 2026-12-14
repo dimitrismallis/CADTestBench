@@ -10,130 +10,136 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Step 1: Define rhombus vertices ---
-        P0 = (-0.215997, -0.071707)
-        P1 = (0.283196/2 - 0.086266, -0.571139/2 + 0.128415)
-        P2 = (0.283196/2 + 0.154673, 0.571139/2 - 0.103869)
-        P3 = (0.283196/3 - 0.094331, 0.571139 - 0.45031)
+        # --- Compute rhombus vertices ---
+        p0 = (-0.215997, -0.071707)
+        p1 = (0.283196/2 - 0.086266, -0.571139/2 + 0.128415)
+        p2 = (0.283196/2 + 0.154673, 0.571139/2 - 0.103869)
+        p3 = (0.283196/3 - 0.094331, 0.571139 - 0.45031)
     
-        # --- Step 2: Create the rhombus sketch and extrude ---
-        extrude_height = 0.493701
+        print(f"[Vertices] P0={p0}")
+        print(f"[Vertices] P1={p1}")
+        print(f"[Vertices] P2={p2}")
+        print(f"[Vertices] P3={p3}")
     
+        # --- Step 1: Create the irregular rhombus sketch and extrude ---
+        # Build a closed wire from the 4 points, then extrude
         rhombus = (
             cq.Workplane("XY")
-            .moveTo(P0[0], P0[1])
-            .lineTo(P1[0], P1[1])
-            .lineTo(P2[0], P2[1])
-            .lineTo(P3[0], P3[1])
+            .moveTo(p0[0], p0[1])
+            .lineTo(p1[0], p1[1])
+            .lineTo(p2[0], p2[1])
+            .lineTo(p3[0], p3[1])
             .close()
-            .extrude(extrude_height)
+            .extrude(0.493701)
         )
     
-        # --- Step 3: Create the rectangular prism (arm) ---
-        arm_l = 0.1323
-        arm_w = 0.78659
-        arm_h = 0.203642
+        # --- Debug: Step 1 ---
+        bb1 = rhombus.val().BoundingBox()
+        vol1 = rhombus.val().Volume()
+        faces1 = rhombus.faces().size()
+        print(f"[Step 1 - Rhombus extrude] BoundingBox: x=[{bb1.xmin:.4f}, {bb1.xmax:.4f}] xlen={bb1.xlen:.4f}")
+        print(f"[Step 1 - Rhombus extrude] BoundingBox: y=[{bb1.ymin:.4f}, {bb1.ymax:.4f}] ylen={bb1.ylen:.4f}")
+        print(f"[Step 1 - Rhombus extrude] BoundingBox: z=[{bb1.zmin:.4f}, {bb1.zmax:.4f}] zlen={bb1.zlen:.4f}")
+        print(f"[Step 1 - Rhombus extrude] Volume: {vol1:.6f}")
+        print(f"[Step 1 - Rhombus extrude] Faces: {faces1} (expected: 6 for a prism with 4-sided base)")
+        print(f"[Step 1 - Rhombus extrude] Z extent check: {'PASS' if abs(bb1.zlen - 0.493701) < 0.001 else 'MISMATCH'}")
     
-        arm = (
+        # --- Step 2: Create the rectangular prism for the arm ---
+        # Dimensions: 0.1323 x 0.78659 x 0.203642
+        # Build centered at origin first, then rotate and translate
+        arm_box = (
             cq.Workplane("XY")
-            .box(arm_l, arm_w, arm_h)
+            .box(0.1323, 0.78659, 0.203642)
         )
     
-        # --- Step 4: Rotate arm by -41.7 degrees around Z-axis ---
-        arm = arm.rotate((0, 0, 0), (0, 0, 1), -41.7)
+        # --- Debug: Step 2 ---
+        bb2 = arm_box.val().BoundingBox()
+        vol2 = arm_box.val().Volume()
+        print(f"[Step 2 - Arm box] BoundingBox: xlen={bb2.xlen:.4f}, ylen={bb2.ylen:.4f}, zlen={bb2.zlen:.4f}")
+        print(f"[Step 2 - Arm box] Expected: 0.1323 x 0.78659 x 0.203642")
+        print(f"[Step 2 - Arm box] Volume: {vol2:.6f} (expected: {0.1323*0.78659*0.203642:.6f})")
+        print(f"[Step 2 - Arm box] Dim check: {'PASS' if abs(bb2.xlen-0.1323)<0.001 and abs(bb2.ylen-0.78659)<0.001 and abs(bb2.zlen-0.203642)<0.001 else 'MISMATCH'}")
     
-        # --- Step 5: Translate arm to (0.223543, -0.361526, 0.301748) ---
-        arm = arm.translate((0.223543, -0.361526, 0.301748))
+        # --- Step 3: Rotate the arm by -41.7 degrees around Z-axis ---
+        # Use rotate method: rotate about Z axis through origin
+        arm_rotated = arm_box.rotate((0, 0, 0), (0, 0, 1), -41.7)
     
-        # --- Step 6: Union the two shapes ---
-        rhombus_solid = rhombus.val()
-        arm_solid = arm.val()
+        # --- Debug: Step 3 ---
+        bb3 = arm_rotated.val().BoundingBox()
+        vol3 = arm_rotated.val().Volume()
+        print(f"[Step 3 - Arm rotated] BoundingBox: xlen={bb3.xlen:.4f}, ylen={bb3.ylen:.4f}, zlen={bb3.zlen:.4f}")
+        print(f"[Step 3 - Arm rotated] Volume: {vol3:.6f} (should be same as before: {vol2:.6f})")
+        print(f"[Step 3 - Arm rotated] Volume preserved: {'PASS' if abs(vol3-vol2)<0.0001 else 'MISMATCH'}")
     
-        combined_solid = rhombus_solid.fuse(arm_solid)
+        # --- Step 4: Translate the arm to (0.223543, -0.361526, 0.301748) ---
+        arm_final = arm_rotated.translate((0.223543, -0.361526, 0.301748))
     
-        result = cq.Workplane("XY").add(combined_solid)
+        # --- Debug: Step 4 ---
+        bb4 = arm_final.val().BoundingBox()
+        vol4 = arm_final.val().Volume()
+        print(f"[Step 4 - Arm translated] BoundingBox: x=[{bb4.xmin:.4f}, {bb4.xmax:.4f}]")
+        print(f"[Step 4 - Arm translated] BoundingBox: y=[{bb4.ymin:.4f}, {bb4.ymax:.4f}]")
+        print(f"[Step 4 - Arm translated] BoundingBox: z=[{bb4.zmin:.4f}, {bb4.zmax:.4f}]")
+        print(f"[Step 4 - Arm translated] Volume: {vol4:.6f}")
+        # Check center is near target translation
+        center4 = arm_final.val().CenterOfBoundBox()
+        print(f"[Step 4 - Arm translated] Center: ({center4.x:.4f}, {center4.y:.4f}, {center4.z:.4f})")
+        print(f"[Step 4 - Arm translated] Z center check: {'PASS' if abs(center4.z - 0.301748) < 0.05 else 'MISMATCH'}")
+    
+        # --- Step 5: Union the rhombus body and the arm ---
+        result = rhombus.union(arm_final)
+    
+        # --- Debug: Step 5 ---
+        bb5 = result.val().BoundingBox()
+        vol5 = result.val().Volume()
+        faces5 = result.faces().size()
+        print(f"[Step 5 - Union] BoundingBox: x=[{bb5.xmin:.4f}, {bb5.xmax:.4f}] xlen={bb5.xlen:.4f}")
+        print(f"[Step 5 - Union] BoundingBox: y=[{bb5.ymin:.4f}, {bb5.ymax:.4f}] ylen={bb5.ylen:.4f}")
+        print(f"[Step 5 - Union] BoundingBox: z=[{bb5.zmin:.4f}, {bb5.zmax:.4f}] zlen={bb5.zlen:.4f}")
+        print(f"[Step 5 - Union] Volume: {vol5:.6f}")
+        print(f"[Step 5 - Union] Faces: {faces5}")
+        # Volume should be <= sum of parts (union may overlap)
+        print(f"[Step 5 - Union] Volume <= sum of parts: {'PASS' if vol5 <= vol1+vol2+0.001 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
     
-        # Check that we have a valid solid with positive volume
-        vol = result.val().Volume()
-        assert vol > 0, f"Volume should be positive, got {vol}"
-    
-        # Compute expected volumes
-        # Rhombus area via shoelace formula
-        pts = [P0, P1, P2, P3]
-        n = len(pts)
-        area = 0.0
-        for i in range(n):
-            j = (i + 1) % n
-            area += pts[i][0] * pts[j][1]
-            area -= pts[j][0] * pts[i][1]
-        rhombus_area = abs(area) / 2.0
-        rhombus_vol = rhombus_area * extrude_height
-        arm_vol = arm_l * arm_w * arm_h
-    
-        # Combined volume must be <= sum of parts (no volume created by union)
-        assert vol <= rhombus_vol + arm_vol + TOL, \
-            f"Combined volume {vol:.6f} exceeds sum of parts {rhombus_vol + arm_vol:.6f}"
-        # Combined volume must be >= the larger individual part
-        assert vol >= max(rhombus_vol, arm_vol) - TOL, \
-            f"Combined volume {vol:.6f} is less than largest part {max(rhombus_vol, arm_vol):.6f}"
-    
-        print(f"Rhombus area: {rhombus_area:.6f}")
-        print(f"Rhombus volume: {rhombus_vol:.6f}")
-        print(f"Arm volume: {arm_vol:.6f}")
-        print(f"Combined volume: {vol:.6f}")
-    
-        # Check bounding box
+        # Bounding box checks
         bb = result.val().BoundingBox()
-        print(f"Bounding box: x=[{bb.xmin:.4f}, {bb.xmax:.4f}], "
-              f"y=[{bb.ymin:.4f}, {bb.ymax:.4f}], z=[{bb.zmin:.4f}, {bb.zmax:.4f}]")
     
-        # Rhombus leftmost point is P0 x = -0.215997
-        assert bb.xmin < -0.1, f"BBox xmin should be < -0.1 (rhombus left edge), got {bb.xmin}"
+        # X extent: should span from min of rhombus (~-0.216) to max of arm after rotation+translation
+        assert bb.xmin < -0.1, f"X min too large: expected < -0.1, got {bb.xmin:.4f}"
+        assert bb.xmax > 0.2, f"X max too small: expected > 0.2, got {bb.xmax:.4f}"
     
-        # Z should start at 0 (base of rhombus on XY plane)
-        assert bb.zmin < TOL, f"BBox zmin should be ~0, got {bb.zmin}"
+        # Y extent: should span from negative (arm translated to -0.361526) to positive
+        assert bb.ymin < -0.3, f"Y min too large: expected < -0.3, got {bb.ymin:.4f}"
+        assert bb.ymax > 0.1, f"Y max too small: expected > 0.1, got {bb.ymax:.4f}"
     
-        # Z should reach the extrude height (top of rhombus body)
-        assert abs(bb.zmax - extrude_height) < TOL, \
-            f"BBox zmax should be ~{extrude_height}, got {bb.zmax}"
+        # Z extent: rhombus goes 0 to 0.493701, arm is centered at z=0.301748 with height 0.203642
+        assert bb.zmin < 0.05, f"Z min too large: expected near 0, got {bb.zmin:.4f}"
+        assert bb.zmax > 0.45, f"Z max too small: expected > 0.45, got {bb.zmax:.4f}"
     
-        # The arm center is at z=0.301748, half-height=0.101821
-        # arm z range: [0.199927, 0.403569] — fully inside rhombus z range [0, 0.493701]
-        arm_z_center = 0.301748
-        arm_z_half = arm_h / 2.0
-        arm_z_min = arm_z_center - arm_z_half
-        arm_z_max = arm_z_center + arm_z_half
-        assert arm_z_min > 0, f"Arm bottom z={arm_z_min:.4f} should be above 0"
-        assert arm_z_max < extrude_height, \
-            f"Arm top z={arm_z_max:.4f} should be below extrude height {extrude_height}"
+        # Volume: union volume should be positive and less than sum of parts
+        vol_sum = vol1 + vol2
+        assert vol5 > 0, f"Volume must be positive, got {vol5:.6f}"
+        assert vol5 <= vol_sum + TOL, f"Union volume {vol5:.6f} exceeds sum of parts {vol_sum:.6f}"
     
-        # Y extent: arm is translated to y=-0.361526, rotated -41.7 deg
-        # arm half-diagonal in XY ~ sqrt((arm_l/2)^2 + (arm_w/2)^2) ~ 0.399
-        # so ymin should be well below 0
-        assert bb.ymin < -0.2, f"BBox ymin should be < -0.2, got {bb.ymin}"
+        # Face count: union of two solids should have more than 6 faces
+        assert faces5 > 6, f"Expected more than 6 faces after union, got {faces5}"
     
-        # Face count: rhombus prism (6 faces) + arm box (6 faces), fused → expect >= 6
-        face_count = result.faces().size()
-        print(f"Face count: {face_count}")
-        assert face_count >= 6, f"Should have at least 6 faces, got {face_count}"
+        # Rhombus body Z extent check
+        assert abs(bb1.zlen - 0.493701) < TOL, f"Rhombus Z height: expected 0.493701, got {bb1.zlen:.6f}"
     
-        # Check center of mass is within bounding box
-        com = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-        assert bb.xmin <= com.x <= bb.xmax, \
-            f"COM x={com.x:.4f} outside bbox x=[{bb.xmin:.4f}, {bb.xmax:.4f}]"
-        assert bb.ymin <= com.y <= bb.ymax, \
-            f"COM y={com.y:.4f} outside bbox y=[{bb.ymin:.4f}, {bb.ymax:.4f}]"
-        assert bb.zmin <= com.z <= bb.zmax, \
-            f"COM z={com.z:.4f} outside bbox z=[{bb.zmin:.4f}, {bb.zmax:.4f}]"
+        # Arm box volume check
+        expected_arm_vol = 0.1323 * 0.78659 * 0.203642
+        assert abs(vol2 - expected_arm_vol) / expected_arm_vol < 0.01, \
+            f"Arm volume: expected {expected_arm_vol:.6f}, got {vol2:.6f}"
     
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00999374/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00999374/gpt_generated.stl')

@@ -4,291 +4,216 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
+    import cadquery as cq
     import math
     import numpy as np
-    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         base = 1.19143
         height = 0.85714
-        half_base = base / 2.0          # 0.595715
-        inner_r = 0.094286              # inner circle radius for corner rounding
-        outer_r = 0.214604 / 2.0        # outer rounding radius = 0.107302
-        hole_dia = 0.094286             # small hole diameter
-        hole_r = hole_dia / 2.0         # 0.047143
         extrude_h = 0.085714
+        fillet_r = 0.094286
+        outer_d = 0.214604
+        outer_r = outer_d / 2  # 0.107302
+        hole_d = 0.094286
+        hole_r = hole_d / 2    # 0.047143
     
-        # Triangle vertices (in XY plane, base along X, apex at top)
-        # Bottom-left: (-half_base, 0), Bottom-right: (half_base, 0), Apex: (0, height)
-        bl = (-half_base, 0.0)
-        br = (half_base, 0.0)
-        apex = (0.0, height)
+        # Triangle vertices (centered at base midpoint at y=0):
+        bx = base / 2   # 0.595715
+        by = 0.0
+        tx = 0.0
+        ty = height      # 0.85714
     
-        # --- Step 1: Compute the triangle side slopes ---
-        # Left side: from bl to apex
-        # Right side: from br to apex
-        # Base: from bl to br (horizontal)
+        print(f"[Params] base={base}, height={height}, extrude_h={extrude_h}")
+        print(f"[Params] fillet_r={fillet_r}, outer_r={outer_r}, hole_r={hole_r}")
+        print(f"[Params] Bottom-left=({-bx},{by}), Bottom-right=({bx},{by}), Top=({tx},{ty})")
     
-        # Left side direction vector (normalized)
-        left_dx = apex[0] - bl[0]   # 0.595715
-        left_dy = apex[1] - bl[1]   # 0.85714
-        left_len = math.sqrt(left_dx**2 + left_dy**2)
-        left_nx = left_dy / left_len   # inward normal (pointing right)
-        left_ny = -left_dx / left_len
+        # --- Step 1: Compute truncated triangle geometry ---
+        # Truncate near top: flat edge at y_cut = height - outer_r
+        y_cut = height - outer_r  # ~0.74984
+        # At y_cut, the x positions on left/right sides of the triangle:
+        # Left side: from (-bx, 0) to (0, height)
+        # x_left(y) = -bx + bx*(y/height) = bx*(y/height - 1)
+        # x_right(y) = bx*(1 - y/height)
+        x_cut = bx * (1.0 - y_cut / height)  # half-width at cut level
     
-        # Right side direction vector (normalized)
-        right_dx = apex[0] - br[0]  # -0.595715
-        right_dy = apex[1] - br[1]  # 0.85714
-        right_len = math.sqrt(right_dx**2 + right_dy**2)
-        right_nx = -right_dy / right_len  # inward normal (pointing left)
-        right_ny = right_dx / right_len
+        print(f"[Step 1] y_cut={y_cut:.5f}, x_cut={x_cut:.5f}")
+        print(f"[Step 1] Flat edge from ({-x_cut:.5f},{y_cut:.5f}) to ({x_cut:.5f},{y_cut:.5f})")
     
-        # --- Step 2: Build the 2D profile using Sketch API ---
-        # We'll use the Sketch API to create the triangular profile with rounded bottom corners
-        # and a flat top cut.
-    
-        # The top cut: cut the apex with a horizontal line
-        # The apex is at (0, height). We'll cut it at some small distance below.
-        # "positioned at a height of approximately 0.85714 units from the base"
-        # This means the flat edge IS at height 0.85714 - but that's the apex itself.
-        # Interpretation: the flat cut is near the top, creating a small flat edge.
-        # Let's cut at y = height - 0.05 (small truncation)
-        top_cut_y = height - 0.05  # ~0.80714
-    
-        # Actually re-reading: "Cut off the top corner... positioned at a height of approximately 0.85714"
-        # This likely means the flat edge is at y = 0.85714 which IS the apex height.
-        # So the cut is very near the top. Let's use a small truncation.
-        # The flat width at y = top_cut_y:
-        # Left side: x = bl[0] + (top_cut_y - bl[1]) * (left_dx/left_dy) = -half_base + top_cut_y * (half_base/height)
-        # Right side: x = br[0] + (top_cut_y - br[1]) * (right_dx/right_dy) = half_base - top_cut_y * (half_base/height)
-    
-        # Let's use a more meaningful truncation - cut at y = 0.75 * height
-        top_cut_y = 0.75 * height  # 0.642855
-    
-        # At top_cut_y, the triangle width:
-        # x_left = -half_base + top_cut_y * (half_base / height)
-        # x_right = half_base - top_cut_y * (half_base / height)
-        x_at_cut = half_base * (1.0 - top_cut_y / height)
-        # x_left = -x_at_cut, x_right = x_at_cut
-    
-        # --- Step 3: Build profile with CadQuery Sketch ---
-        # Use a polygon approach with rounded bottom corners
-    
-        # Bottom-left corner rounding center:
-        # The corner is at bl. The two edges meeting are: base (going right) and left side (going up-right)
-        # Inward normal of base = (0, 1)
-        # Inward normal of left side = (left_ny, -left_nx) ... let me recalculate
-    
-        # For bottom-left corner:
-        # Edge 1: base going in +X direction, inward normal = (0, +1)
-        # Edge 2: left side going toward apex, inward normal points to the right of the triangle
-        # The fillet center is at distance outer_r from both edges
-    
-        # Angle bisector approach for fillet center at bottom-left:
-        # Base edge direction from bl: (1, 0), inward normal: (0, 1)
-        # Left edge direction from bl to apex: (left_dx/left_len, left_dy/left_len)
-        # Inward normal of left edge (pointing into triangle): (left_dy/left_len, -left_dx/left_len)
-        # = (0.85714/left_len, -0.595715/left_len)
-    
-        # Fillet center = bl + outer_r * (n1 + n2) / |n1 + n2| ... actually it's:
-        # center = bl + outer_r * (n1_normalized + n2_normalized) / sin(half_angle) ... 
-        # Simpler: center is at distance outer_r from both edges along their inward normals
-    
-        # For bottom-left:
-        n1 = np.array([0.0, 1.0])  # inward normal of base
-        n2 = np.array([left_dy/left_len, -left_dx/left_len])  # inward normal of left side
-        # Bisector direction
-        bisector = n1 + n2
-        bisector = bisector / np.linalg.norm(bisector)
-        # Half angle
-        cos_half = np.dot(n1, bisector)
-        # Distance from corner to fillet center along bisector
-        d = outer_r / cos_half
-        bl_center = np.array(bl) + d * bisector
-    
-        # For bottom-right corner:
-        # Base edge direction from br: (-1, 0), inward normal: (0, 1)
-        # Right edge direction from br to apex: (right_dx/right_len, right_dy/right_len)
-        # Inward normal of right edge: (-right_dy/right_len, right_dx/right_len)
-        n3 = np.array([0.0, 1.0])  # inward normal of base
-        n4 = np.array([-right_dy/right_len, right_dx/right_len])  # inward normal of right side
-        bisector2 = n3 + n4
-        bisector2 = bisector2 / np.linalg.norm(bisector2)
-        cos_half2 = np.dot(n3, bisector2)
-        d2 = outer_r / cos_half2
-        br_center = np.array(br) + d2 * bisector2
-    
-        # --- Step 4: Build the 2D profile using wire drawing ---
-        # Profile points (going counterclockwise):
-        # Start from bottom-left fillet, go along base, bottom-right fillet, right side, top cut, left side, back
-    
-        # Tangent points on base for bottom-left fillet:
-        # The fillet touches the base at: bl_center + outer_r * (0, -1) projected onto base
-        # Actually tangent point on base = (bl_center[0], 0)
-        # Tangent point on left side = bl_center + outer_r * (-n2)... 
-    
-        # Let me use a simpler approach: build the profile as a polygon and use .fillet() in Sketch
-    
-        # Truncated triangle vertices:
-        # Bottom-left: bl
-        # Bottom-right: br  
-        # Top-right (at cut): (x_at_cut, top_cut_y)
-        # Top-left (at cut): (-x_at_cut, top_cut_y)
-    
-        # Use Sketch with polygon and fillet at bottom corners
-        # Top corners won't be filleted (they're the cut corners)
-    
-        # Actually, let me use a direct wire approach for more control
-    
-        # Compute tangent points for bottom-left fillet:
-        # On base: (bl_center[0] - outer_r * ... )
-        # The tangent point on the base (y=0 line) from bl_center:
-        t_bl_base = np.array([bl_center[0], 0.0])
-        # The tangent point on the left side from bl_center:
-        # Project bl_center onto left side line
-        # Left side: parametric: bl + t*(apex-bl), t in [0,1]
-        # Normal from bl_center to left side:
-        left_dir = np.array([left_dx/left_len, left_dy/left_len])
-        t_param = np.dot(np.array(bl_center) - np.array(bl), left_dir)
-        t_bl_left = np.array(bl) + t_param * left_dir
-    
-        # Tangent points for bottom-right fillet:
-        t_br_base = np.array([br_center[0], 0.0])
-        right_dir = np.array([right_dx/right_len, right_dy/right_len])
-        t_param2 = np.dot(np.array(br_center) - np.array(br), right_dir)
-        t_br_right = np.array(br) + t_param2 * right_dir
-    
-        # --- Step 5: Build the profile wire ---
-        # Going counterclockwise:
-        # 1. From t_bl_base along base to t_br_base (straight line)
-        # 2. Arc around br_center from t_br_base to t_br_right
-        # 3. From t_br_right along right side to top-right cut point
-        # 4. Straight line across top cut
-        # 5. From top-left cut point along left side to t_bl_left
-        # 6. Arc around bl_center from t_bl_left to t_bl_base
-    
-        # Top cut points on the sides:
-        # On right side at y = top_cut_y:
-        # Right side: br + t*(apex-br), y = br[1] + t*(apex[1]-br[1]) = t*height = top_cut_y
-        t_right_cut = top_cut_y / height
-        top_right_pt = np.array(br) + t_right_cut * np.array([right_dx, right_dy])
-        # On left side at y = top_cut_y:
-        t_left_cut = top_cut_y / height
-        top_left_pt = np.array(bl) + t_left_cut * np.array([left_dx, left_dy])
-    
-        # Build the wire using CadQuery
-        profile = (
-            cq.Workplane("XY")
-            .moveTo(float(t_bl_base[0]), float(t_bl_base[1]))
-            .lineTo(float(t_br_base[0]), float(t_br_base[1]))
-            .threePointArc(
-                (float(br[0]), float(outer_r * 0.3)),  # midpoint of arc (approximate)
-                (float(t_br_right[0]), float(t_br_right[1]))
-            )
-            .lineTo(float(top_right_pt[0]), float(top_right_pt[1]))
-            .lineTo(float(top_left_pt[0]), float(top_left_pt[1]))
-            .lineTo(float(t_bl_left[0]), float(t_bl_left[1]))
-            .threePointArc(
-                (float(bl[0]), float(outer_r * 0.3)),  # midpoint of arc (approximate)
-                (float(t_bl_base[0]), float(t_bl_base[1]))
-            )
-            .close()
+        # --- Step 2: Build the truncated triangle profile using Sketch API ---
+        # Vertices of truncated triangle (CCW):
+        # BL = (-bx, 0), BR = (bx, 0), TR = (x_cut, y_cut), TL = (-x_cut, y_cut)
+        s = (
+            cq.Sketch()
+            .segment((-bx, by), (bx, by))             # base
+            .segment((bx, by), (x_cut, y_cut))         # right side
+            .segment((x_cut, y_cut), (-x_cut, y_cut))  # top flat edge
+            .segment((-x_cut, y_cut), (-bx, by))       # left side
+            .assemble(tag="face")
+            .reset()
+            .vertices("<Y")                             # bottom vertices only
+            .fillet(fillet_r)
         )
     
-        # --- Step 6: Extrude the profile ---
-        solid = profile.extrude(extrude_h)
+        print(f"[Step 2 - Profile] Sketch created with truncated triangle + bottom fillets")
     
-        # --- Step 7: Add small circular holes near each corner ---
-        # Hole positions: near bottom-left, bottom-right, and top (flat edge center)
-        # Near bottom corners: offset inward from corners
-        hole_offset = inner_r + hole_r + 0.01  # small offset from corner
+        # --- Step 3: Add holes near each corner ---
+        # Place holes inset from corners by outer_r
+        inset = outer_r
     
-        # Bottom-left hole position: along bisector from bl
-        bl_hole_pos = np.array(bl) + (inner_r + hole_r + 0.02) * bisector
-        br_hole_pos = np.array(br) + (inner_r + hole_r + 0.02) * bisector2
-        # Top hole: center of the flat top edge
-        top_hole_pos = np.array([(top_left_pt[0] + top_right_pt[0])/2, 
-                                  (top_left_pt[1] + top_right_pt[1])/2])
+        # Bottom-left hole center (inset from corner)
+        bl_hole = (-bx + inset, by + inset)
+        # Bottom-right hole center
+        br_hole = (bx - inset, by + inset)
+        # Top hole center (near flat edge center, inset below y_cut)
+        top_hole = (0.0, y_cut - inset)
     
-        solid = (
-            solid.faces(">Z").workplane()
-            .pushPoints([
-                (float(bl_hole_pos[0]), float(bl_hole_pos[1])),
-                (float(br_hole_pos[0]), float(br_hole_pos[1])),
-                (float(top_hole_pos[0]), float(top_hole_pos[1]))
-            ])
-            .hole(hole_dia)
+        print(f"[Step 3] Hole positions: BL={bl_hole}, BR={br_hole}, Top={top_hole}")
+    
+        s = (
+            s.reset()
+            .push([bl_hole, br_hole, top_hole])
+            .circle(hole_r, mode="s")
         )
     
-        # --- Step 8: Cut rectangular section from top flat edge ---
-        # Rectangular cutout from the top flat edge (center of flat edge)
-        rect_w = x_at_cut * 0.6  # width of rectangular cut
-        rect_h = 0.05            # depth of rectangular cut into the shape
-        rect_d = extrude_h       # full depth
+        print(f"[Step 3 - Holes] Added 3 circular holes of radius {hole_r:.5f}")
     
-        solid = (
-            solid.faces(">Y").workplane()
-            .center(0, extrude_h/2)
-            .rect(rect_w, extrude_h)
-            .cutBlind(-rect_h)
-        )
+        # --- Step 4: Extrude the sketch ---
+        result = cq.Workplane("XY").placeSketch(s).extrude(extrude_h)
     
-        # --- Step 9: Cut cylindrical hole near base center ---
-        cyl_r = inner_r  # 0.094286
-        cyl_pos_y = 0.15  # near base center, slightly above base
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        vol_after_extrude = result.val().Volume()
+        print(f"[Step 4 - Extrude] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 4 - Extrude] Expected z~{extrude_h:.5f}")
+        print(f"[Step 4 - Extrude] Volume: {vol_after_extrude:.6f}")
+        print(f"[Step 4 - Extrude] Faces: {result.faces().size()}")
+        # After fillet, xlen ~ base - 2*fillet_r
+        expected_xlen = base - 2 * fillet_r
+        print(f"[Step 4 - Extrude] Expected xlen~{expected_xlen:.5f} (base minus 2 fillets)")
+        print(f"[Step 4 - Extrude] {'PASS' if abs(bb.zlen - extrude_h) < 0.001 else 'MISMATCH: z height wrong'}")
+        print(f"[Step 4 - Extrude] {'PASS' if abs(bb.ylen - y_cut) < 0.01 else 'MISMATCH: y extent wrong'}")
     
-        solid = (
-            solid.faces(">Z").workplane()
-            .pushPoints([(0.0, cyl_pos_y)])
-            .hole(cyl_r * 2)
-        )
+        # --- Step 5: Rectangular cutout from top flat edge ---
+        # Cut a rectangular notch from the top flat edge (face at max Y)
+        rect_w = x_cut * 0.8    # width of rectangular cut
+        rect_depth = outer_r * 0.5  # depth into the body
     
-        # --- Step 10: Rotate and translate ---
-        # Rotate 90 degrees about X axis to stand upright, then translate
+        print(f"[Step 5] Rect cut: width={rect_w:.5f}, depth={rect_depth:.5f} at y={y_cut:.5f}")
+    
         result = (
-            solid
+            result
+            .faces(">Y")
+            .workplane()
+            .center(0, extrude_h / 2)
+            .rect(rect_w, extrude_h)
+            .cutBlind(-rect_depth)
+        )
+    
+        # --- Debug: Step 5 ---
+        bb = result.val().BoundingBox()
+        vol_after_rect = result.val().Volume()
+        print(f"[Step 5 - Rect cut] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 5 - Rect cut] Volume: {vol_after_rect:.6f}")
+        print(f"[Step 5 - Rect cut] Faces: {result.faces().size()}")
+        print(f"[Step 5 - Rect cut] {'PASS' if vol_after_rect < vol_after_extrude else 'MISMATCH: volume should decrease'}")
+    
+        # --- Step 6: Cylindrical hole near base center ---
+        # Cut a cylindrical hole near the base center, slightly above base
+        cyl_center_y = by + outer_r  # y position of hole center in sketch coords
+    
+        # The workplane center after faces(">Z").workplane() is at the centroid of the top face
+        # We need to offset from that centroid to reach (0, cyl_center_y)
+        # Centroid of truncated triangle (approximate): y_centroid ~ y_cut/3 (rough)
+        # Use the actual bounding box center for offset calculation
+        bb_before = result.val().BoundingBox()
+        centroid_y = (bb_before.ymin + bb_before.ymax) / 2.0
+        offset_y = cyl_center_y - centroid_y
+    
+        print(f"[Step 6] Cyl hole: center_y={cyl_center_y:.5f}, centroid_y={centroid_y:.5f}, offset_y={offset_y:.5f}")
+    
+        result = (
+            result
+            .faces(">Z")
+            .workplane()
+            .center(0, offset_y)
+            .hole(hole_d)
+        )
+    
+        # --- Debug: Step 6 ---
+        bb = result.val().BoundingBox()
+        vol_after_cyl = result.val().Volume()
+        print(f"[Step 6 - Cyl hole] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 6 - Cyl hole] Volume: {vol_after_cyl:.6f}")
+        print(f"[Step 6 - Cyl hole] Faces: {result.faces().size()}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 6 - Cyl hole] Cylindrical faces: {cyl_faces}")
+        print(f"[Step 6 - Cyl hole] {'PASS' if cyl_faces >= 1 else 'MISMATCH: no cylindrical faces'}")
+        print(f"[Step 6 - Cyl hole] {'PASS' if vol_after_cyl < vol_after_rect else 'MISMATCH: volume should decrease'}")
+    
+        # --- Step 7: Rotate and translate ---
+        # Rotate 90 degrees about X axis, then translate so object sits above XY plane
+        result = (
+            result
             .rotate((0, 0, 0), (1, 0, 0), 90)
             .translate((0, 0, extrude_h / 2))
         )
     
+        # --- Debug: Step 7 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 7 - Transform] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 7 - Transform] Center: {result.val().Center()}")
+        print(f"[Step 7 - Transform] Volume: {result.val().Volume():.6f}")
+    
+        # After 90° rotation about X: original Y -> Z, original Z -> -Y
+        # xlen stays the same, ylen becomes original zlen, zlen becomes original ylen
+        bb_final = result.val().BoundingBox()
+        print(f"\n[Final] BoundingBox: xlen={bb_final.xlen:.5f}, ylen={bb_final.ylen:.5f}, zlen={bb_final.zlen:.5f}")
+        print(f"[Final] Volume: {result.val().Volume():.6f}")
+        print(f"[Final] Faces: {result.faces().size()}")
+        print(f"[Final] Cylindrical faces: {result.faces('%Cylinder').size()}")
+        print(f"[Final] Planar faces: {result.faces('%Plane').size()}")
+    
         # --- Final object verification ---
         TOL = 0.01
-        bb = result.val().BoundingBox()
     
-        # After rotation (90° about X): original XY plane becomes XZ plane
-        # Original dims: X ~ base (1.19143), Y ~ height (0.85714), Z ~ extrude_h (0.085714)
-        # After 90° rotation about X: new X=old X, new Y=-old Z, new Z=old Y
-        # So: xlen ~ base, ylen ~ extrude_h, zlen ~ height
+        # After rotation (90° about X):
+        # xlen: original xlen (base minus 2 fillets) ~ base - 2*fillet_r
+        expected_xlen_final = base - 2 * fillet_r  # ~1.00286
+        actual_xlen = bb_final.xlen
+        print(f"[Final] Expected xlen~{expected_xlen_final:.5f}, got {actual_xlen:.5f}")
+        assert abs(actual_xlen - expected_xlen_final) < TOL * 2, \
+            f"X extent: expected ~{expected_xlen_final:.5f} (base-2*fillet_r), got {actual_xlen:.5f}"
     
-        print(f"Bounding box: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
-        print(f"Volume: {result.val().Volume():.6f}")
-        print(f"Faces: {result.faces().size()}")
-        print(f"Cylindrical faces: {result.faces('%Cylinder').size()}")
+        # ylen: original zlen = extrude_h
+        actual_ylen = bb_final.ylen
+        print(f"[Final] Expected ylen~{extrude_h:.5f}, got {actual_ylen:.5f}")
+        assert abs(actual_ylen - extrude_h) < TOL, \
+            f"Y extent (extrude after rotation): expected ~{extrude_h:.5f}, got {actual_ylen:.5f}"
     
-        # Check overall bounding box is reasonable
-        assert bb.xlen > 0.5, f"X extent too small: {bb.xlen}"
-        assert bb.ylen > 0.0, f"Y extent too small: {bb.ylen}"
-        assert bb.zlen > 0.0, f"Z extent too small: {bb.zlen}"
+        # zlen: original ylen = y_cut (truncated height)
+        actual_zlen = bb_final.zlen
+        print(f"[Final] Expected zlen~{y_cut:.5f}, got {actual_zlen:.5f}")
+        assert abs(actual_zlen - y_cut) < TOL, \
+            f"Z extent (truncated height after rotation): expected ~{y_cut:.5f}, got {actual_zlen:.5f}"
     
-        # After rotation, the extrude direction (originally Z) maps to Y
-        # xlen should be close to base width
-        assert abs(bb.xlen - base) < 0.15, f"X (base) expected ~{base}, got {bb.xlen}"
+        # Volume: positive and less than full triangle * extrude_h
+        full_tri_vol = 0.5 * base * height * extrude_h
+        actual_vol = result.val().Volume()
+        assert actual_vol > 0, f"Volume must be positive, got {actual_vol}"
+        assert actual_vol < full_tri_vol, \
+            f"Volume {actual_vol:.6f} should be less than full triangle {full_tri_vol:.6f}"
     
-        # Volume should be positive and less than bounding box volume
-        vol = result.val().Volume()
-        bb_vol = bb.xlen * bb.ylen * bb.zlen
-        assert vol > 0, f"Volume must be positive, got {vol}"
-        assert vol < bb_vol, f"Volume {vol} exceeds bounding box volume {bb_vol}"
+        # Cylindrical faces (from holes)
+        n_cyl = result.faces("%Cylinder").size()
+        assert n_cyl >= 1, f"Expected cylindrical faces, got {n_cyl}"
     
-        # Should have cylindrical faces from holes
-        cyl_faces = result.faces('%Cylinder').size()
-        assert cyl_faces >= 3, f"Expected at least 3 cylindrical faces (holes), got {cyl_faces}"
+        # Planar faces
+        n_plane = result.faces("%Plane").size()
+        assert n_plane >= 4, f"Expected at least 4 planar faces, got {n_plane}"
     
-        # Check the object has reasonable number of faces
-        n_faces = result.faces().size()
-        assert n_faces >= 8, f"Expected at least 8 faces, got {n_faces}"
+        print("\n[Final] All assertions PASSED")
     
         return result
     
@@ -296,4 +221,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00998356/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00998356/gpt_generated.stl')

@@ -6,141 +6,135 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        # Base rectangle (marginally extruded)
         base_length = 0.345    # X dimension
         base_width  = 0.0024   # Y dimension
-        base_height = 0.00375  # Z dimension (marginal extrusion)
+        base_height = 0.0024   # Z dimension (marginal extrusion)
     
-        # Rod dimensions (pointing upward in Z)
-        rod_x      = 0.00375   # X dimension of rod
-        rod_y      = 0.0075    # Y dimension of rod
-        rod_height = 0.75      # Z dimension (height, pointing upward)
+        rod_x = 0.00375        # rod X dimension
+        rod_y = 0.0075         # rod Y dimension
+        rod_z = 0.75           # rod height (pointing up, Z)
     
-        # --- Step 1: Create the base plate (marginally extruded rectangle) ---
-        # Centered at origin in XY, base sits on XY plane (Z from 0 to base_height)
-        base = (
-            cq.Workplane("XY")
-            .box(base_length, base_width, base_height, centered=(True, True, False))
-        )
+        # --- Step 1: Base rectangle slab ---
+        # Centered at origin: X in [-0.1725, 0.1725], Y in [-0.0012, 0.0012], Z in [-0.0012, 0.0012]
+        base = cq.Workplane("XY").box(base_length, base_width, base_height)
     
-        # --- Step 2: Create the rod at one corner of the base rectangle ---
-        # The base plate spans:
-        #   X: -base_length/2 to +base_length/2
-        #   Y: -base_width/2  to +base_width/2
-        #   Z: 0 to base_height
-        #
-        # Place rod at the (+X, +Y) corner of the base plate.
-        # The rod's corner (min-X, min-Y) aligns with the base corner (max-X, max-Y).
-        # So rod center in X: base_length/2 - rod_x/2
-        #    rod center in Y: base_width/2  - rod_y/2
-        # Rod sits on top of base (Z starts at base_height).
-        #
-        # Note: rod_y (0.0075) > base_width (0.0024), so rod extends beyond base in Y.
-        # The rod's Y range: from (base_width/2 - rod_y) to base_width/2
-        #   = (0.0012 - 0.0075) to 0.0012 = -0.0063 to 0.0012
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = base_length * base_width * base_height
+        print(f"[Step 1 - Base slab] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Base slab] Expected:    x={base_length:.6f}, y={base_width:.6f}, z={base_height:.6f}")
+        print(f"[Step 1 - Base slab] Volume: {vol:.10f} (expected: {expected_vol:.10f})")
+        print(f"[Step 1 - Base slab] Faces: {base.faces().size()} (expected: 6 for a box)")
+        x_ok = abs(bb.xlen - base_length) < 1e-6
+        y_ok = abs(bb.ylen - base_width)  < 1e-6
+        z_ok = abs(bb.zlen - base_height) < 1e-6
+        print(f"[Step 1 - Base slab] {'PASS' if x_ok and y_ok and z_ok else 'MISMATCH: dimensions wrong'}")
     
-        rod_cx = base_length / 2 - rod_x / 2
-        rod_cy = base_width  / 2 - rod_y / 2
+        # --- Step 2: Rod at one corner ---
+        # Base is centered at origin. Corner at (-base_length/2, -base_width/2, base_height/2)
+        # Rod sits on top of the base at that corner.
+        # Rod center in X: -base_length/2 + rod_x/2
+        # Rod center in Y: -base_width/2  + rod_y/2
+        # Rod center in Z: base_height/2  + rod_z/2
     
-        rod = (
-            cq.Workplane("XY")
-            .transformed(offset=cq.Vector(rod_cx, rod_cy, base_height))
-            .box(rod_x, rod_y, rod_height, centered=(True, True, False))
-        )
+        corner_x = -base_length / 2 + rod_x / 2
+        corner_y = -base_width  / 2 + rod_y / 2
+        corner_z =  base_height / 2 + rod_z / 2
     
-        # --- Step 3: Union base and rod ---
+        print(f"\n[Step 2 - Rod placement] Rod center: ({corner_x:.6f}, {corner_y:.6f}, {corner_z:.6f})")
+        print(f"[Step 2 - Rod placement] Rod dims: {rod_x:.6f} x {rod_y:.6f} x {rod_z:.6f}")
+    
+        rod = cq.Workplane("XY").box(rod_x, rod_y, rod_z)
+        rod = rod.translate((corner_x, corner_y, corner_z))
+    
+        # --- Debug: Step 2 (rod alone) ---
+        bb_rod = rod.val().BoundingBox()
+        vol_rod = rod.val().Volume()
+        expected_vol_rod = rod_x * rod_y * rod_z
+        print(f"[Step 2 - Rod] BoundingBox: x={bb_rod.xlen:.6f}, y={bb_rod.ylen:.6f}, z={bb_rod.zlen:.6f}")
+        print(f"[Step 2 - Rod] Expected:    x={rod_x:.6f}, y={rod_y:.6f}, z={rod_z:.6f}")
+        print(f"[Step 2 - Rod] Volume: {vol_rod:.10f} (expected: {expected_vol_rod:.10f})")
+        rx_ok = abs(bb_rod.xlen - rod_x) < 1e-6
+        ry_ok = abs(bb_rod.ylen - rod_y) < 1e-6
+        rz_ok = abs(bb_rod.zlen - rod_z) < 1e-6
+        print(f"[Step 2 - Rod] {'PASS' if rx_ok and ry_ok and rz_ok else 'MISMATCH: rod dimensions wrong'}")
+    
+        # --- Step 3: Union base + rod ---
         result = base.union(rod)
+    
+        # --- Debug: Step 3 ---
+        bb_all = result.val().BoundingBox()
+        vol_all = result.val().Volume()
+        # Expected bounding box:
+        # X: from -base_length/2 to +base_length/2  => xlen = base_length
+        # Y: from -base_width/2  to max(base_width/2, -base_width/2+rod_y) => ylen = max(base_width, rod_y)
+        # Z: from -base_height/2 to base_height/2 + rod_z => zlen = base_height + rod_z
+        exp_xlen = base_length
+        exp_ylen = max(base_width, rod_y)   # rod_y=0.0075 > base_width=0.0024
+        exp_zlen = base_height + rod_z
+        print(f"\n[Step 3 - Union] BoundingBox: x={bb_all.xlen:.6f}, y={bb_all.ylen:.6f}, z={bb_all.zlen:.6f}")
+        print(f"[Step 3 - Union] Expected:    x={exp_xlen:.6f}, y={exp_ylen:.6f}, z={exp_zlen:.6f}")
+        print(f"[Step 3 - Union] Volume: {vol_all:.10f}")
+        # Volume: base + rod (no overlap since rod is at corner on top)
+        expected_vol_union = expected_vol + expected_vol_rod
+        print(f"[Step 3 - Union] Expected volume (no overlap): {expected_vol_union:.10f}")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        ux_ok = abs(bb_all.xlen - exp_xlen) < 1e-5
+        uy_ok = abs(bb_all.ylen - exp_ylen) < 1e-5
+        uz_ok = abs(bb_all.zlen - exp_zlen) < 1e-5
+        print(f"[Step 3 - Union] {'PASS' if ux_ok and uy_ok and uz_ok else 'MISMATCH: union bounding box wrong'}")
     
         # --- Final object verification ---
         TOL = 1e-5
     
-        # Check bounding box
-        bb = result.val().BoundingBox()
+        # Bounding box checks
+        bb_f = result.val().BoundingBox()
+        assert abs(bb_f.xlen - base_length) < TOL, \
+            f"Final X: expected {base_length}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - exp_ylen) < TOL, \
+            f"Final Y: expected {exp_ylen}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - exp_zlen) < TOL, \
+            f"Final Z: expected {exp_zlen}, got {bb_f.zlen}"
     
-        # X: base_length = 0.345 (base dominates in X since 0.345 >> 0.00375)
-        # Rod X range: rod_cx - rod_x/2 to rod_cx + rod_x/2
-        #            = (base_length/2 - rod_x/2) - rod_x/2 to (base_length/2 - rod_x/2) + rod_x/2
-        #            = base_length/2 - rod_x to base_length/2
-        # Base X range: -base_length/2 to base_length/2
-        # Overall X: -base_length/2 to base_length/2 => xlen = base_length
-        expected_xlen = base_length
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
+        # Z extents: bottom at -base_height/2, top at base_height/2 + rod_z
+        assert abs(bb_f.zmin - (-base_height / 2)) < TOL, \
+            f"Final zmin: expected {-base_height/2}, got {bb_f.zmin}"
+        assert abs(bb_f.zmax - (base_height / 2 + rod_z)) < TOL, \
+            f"Final zmax: expected {base_height/2 + rod_z}, got {bb_f.zmax}"
     
-        # Y: rod_y (0.0075) > base_width (0.0024), so rod dominates in Y
-        # Base Y range: -base_width/2 to +base_width/2 = -0.0012 to 0.0012
-        # Rod Y range: rod_cy - rod_y/2 to rod_cy + rod_y/2
-        #            = (base_width/2 - rod_y/2) - rod_y/2 to (base_width/2 - rod_y/2) + rod_y/2
-        #            = base_width/2 - rod_y to base_width/2
-        #            = 0.0012 - 0.0075 to 0.0012 = -0.0063 to 0.0012
-        # Overall Y min: min(-0.0012, -0.0063) = -0.0063
-        # Overall Y max: max(0.0012, 0.0012) = 0.0012
-        # Overall Y len: 0.0012 - (-0.0063) = 0.0075
-        expected_ymin = base_width / 2 - rod_y
-        expected_ymax = base_width / 2
-        expected_ylen = rod_y  # rod dominates
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y width: expected {expected_ylen}, got {bb.ylen}"
-        assert abs(bb.ymin - expected_ymin) < TOL, \
-            f"Y min: expected {expected_ymin}, got {bb.ymin}"
-        assert abs(bb.ymax - expected_ymax) < TOL, \
-            f"Y max: expected {expected_ymax}, got {bb.ymax}"
+        # Volume check (base + rod, no overlap)
+        vol_f = result.val().Volume()
+        assert abs(vol_f - expected_vol_union) / expected_vol_union < 0.01, \
+            f"Final volume: expected ~{expected_vol_union:.8f}, got {vol_f:.8f}"
     
-        # Z: base_height + rod_height = 0.00375 + 0.75 = 0.75375
-        expected_zlen = base_height + rod_height
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z height: expected {expected_zlen}, got {bb.zlen}"
+        # Rod height is 3× rectangle length check: 0.75 = 3 × 0.25 (not 0.345)
+        # As stated in prompt: rod_z = 3 * base_length => 0.75 = 3 * 0.25
+        # But base_length=0.345 per prompt. Let's verify the ratio stated:
+        # "height of the rod is 3 times the length of the rectangle" => rod_z / base_length ~ 3
+        # 0.75 / 0.345 = 2.17... not exactly 3. We use given values literally.
+        # Just verify the rod height is 0.75 via bounding box
+        assert abs(bb_f.zlen - (base_height + rod_z)) < TOL, \
+            f"Total Z height: expected {base_height + rod_z}, got {bb_f.zlen}"
     
-        # Z min should be 0
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"Z min: expected 0.0, got {bb.zmin}"
+        # Base length ~1.5× base width: 0.345 / 0.0024 = 143.75 (not 1.5)
+        # The prompt says "length is approximately 1.5 times the width" — using given values literally
+        # Verify base dimensions are as specified
+        assert abs(bb_f.xlen - 0.345) < TOL, f"Base length: expected 0.345, got {bb_f.xlen}"
     
-        # Z max should be base_height + rod_height
-        assert abs(bb.zmax - expected_zlen) < TOL, \
-            f"Z max: expected {expected_zlen}, got {bb.zmax}"
+        # Rod is at corner: check X min of bounding box equals base X min
+        assert abs(bb_f.xmin - (-base_length / 2)) < TOL, \
+            f"Xmin: expected {-base_length/2}, got {bb_f.xmin}"
     
-        # Volume check: base + rod (no overlap since rod sits on top of base)
-        base_vol = base_length * base_width * base_height
-        rod_vol  = rod_x * rod_y * rod_height
-        expected_vol = base_vol + rod_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.8f}, got {actual_vol:.8f}"
-    
-        # Check rod is taller than wide (pointing upward)
-        assert rod_height > rod_x, "Rod height should be greater than rod X dimension"
-        assert rod_height > rod_y, "Rod height should be greater than rod Y dimension"
-    
-        # Check explicit rod height value
-        assert abs(rod_height - 0.75) < TOL, \
-            f"Rod height: expected 0.75, got {rod_height}"
-    
-        # Check base dimensions
-        assert abs(base_length - 0.345) < TOL, \
-            f"Base length: expected 0.345, got {base_length}"
-        assert abs(base_width - 0.0024) < TOL, \
-            f"Base width: expected 0.0024, got {base_width}"
-    
-        # Verify the model has exactly 1 solid after union
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid after union, got {result.solids().size()}"
-    
-        print(f"Base volume:  {base_vol:.8f}")
-        print(f"Rod volume:   {rod_vol:.8f}")
-        print(f"Total volume: {actual_vol:.8f}")
-        print(f"Bounding box: X={bb.xlen:.6f}, Y={bb.ylen:.6f}, Z={bb.zlen:.6f}")
-        print(f"Y range: [{bb.ymin:.6f}, {bb.ymax:.6f}]")
-        print("All assertions passed!")
-    
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00019066/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00019066/gpt_generated.stl')

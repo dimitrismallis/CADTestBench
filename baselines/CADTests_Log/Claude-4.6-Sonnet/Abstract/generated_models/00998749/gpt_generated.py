@@ -4,168 +4,203 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        width          = 80.0   # box width (X)
-        depth          = 40.0   # box depth (Y) — width = 2 × depth
-        base_thickness = 3.0    # base plate thickness
-        wall_thickness = 4.0    # wall thickness
-        wall_height    = 20.0   # wall height above base
-        fillet_r       = 1.5    # inner corner fillet radius
+        W = 80.0          # base width (X) — width = 2 × height
+        H = 40.0          # base height/depth (Y)
+        base_depth = 3.0  # base extrusion depth (Z)
+        wall_t = 4.0      # wall thickness
+        wall_h = 20.0     # wall extrusion height
+        fillet_r = 1.5    # inner corner fillet radius
     
-        inner_w = width - 2 * wall_thickness   # 72
-        inner_d = depth - 2 * wall_thickness   # 32
+        inner_W = W - 2 * wall_t   # 72
+        inner_H = H - 2 * wall_t   # 32
     
-        total_height = base_thickness + wall_height
+        # --- Step 1: Base plate (rectangle W x H, extruded to base_depth) ---
+        base = cq.Workplane("XY").rect(W, H).extrude(base_depth)
     
-        # --- Step 1: Base plate ---
-        result = cq.Workplane("XY").rect(width, depth).extrude(base_thickness)
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = W * H * base_depth
+        print(f"[Step 1 - Base] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base] Expected: {W} x {H} x {base_depth}")
+        print(f"[Step 1 - Base] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Base] Faces: {base.faces().size()} (expected 6 for a box)")
+        print(f"[Step 1 - Base] {'PASS' if abs(bb.xlen - W) < 0.01 and abs(bb.ylen - H) < 0.01 and abs(bb.zlen - base_depth) < 0.01 else 'MISMATCH: base dimensions wrong'}")
     
-        # --- Step 2: Extrude full outer rectangle upward (wall height) ---
-        result = result.faces(">Z").workplane().rect(width, depth).extrude(wall_height)
+        # --- Step 2: Wall sketch on top face using two concentric rectangles ---
+        # Outer rectangle: W x H (matches base footprint)
+        # Inner rectangle: (W - 2*wall_t) x (H - 2*wall_t)
+        # The sketch represents the annular wall cross-section
+        print(f"[Step 2 - Sketch] Outer rect: {W} x {H}")
+        print(f"[Step 2 - Sketch] Inner rect: {inner_W} x {inner_H}")
+        print(f"[Step 2 - Sketch] Wall thickness: {wall_t}")
+        print(f"[Step 2 - Sketch] Fillet radius: {fillet_r}")
     
-        # --- Step 3: Cut out the inner cavity (hollow the walls) ---
-        result = (
-            result
-            .faces(">Z")
-            .workplane()
-            .rect(inner_w, inner_d)
-            .cutBlind(-wall_height)
+        # Build wall sketch: outer rect minus inner rect
+        wall_sketch = (
+            cq.Sketch()
+            .rect(W, H)
+            .rect(inner_W, inner_H, mode="s")
         )
     
-        # --- Step 4: Fillet all 4 inner vertical edges (inside corners of walls) ---
-        # After the cavity cut, the inner vertical edges are at the 4 corners of
-        # the inner rectangle: (±inner_w/2, ±inner_d/2) = (±36, ±16).
-        #
-        # The cavity floor face is at z = base_thickness (normal +Z, second from bottom).
-        # Its 4 corner vertices connect to the 4 inner vertical edges going upward.
-        #
-        # Strategy: select the cavity floor face (">Z[-2]" = second face from top
-        # sorted by Z, which is the cavity floor at z=base_thickness),
-        # then get the edges of the inner wall faces that are |Z.
-        #
-        # Simpler: select all 4 inner wall faces via their shared edges with cavity floor.
-        # The cavity floor face at z=base_thickness has edges |X and |Y (horizontal).
-        # The inner wall faces share those edges.
-        # 
-        # Most direct: use the cavity floor face to find adjacent vertical edges.
-        # The cavity floor face vertices are at (±36, ±16, 3).
-        # The inner vertical edges go from z=3 to z=23 at those (x,y) positions.
-        #
-        # Use: select the cavity floor face, get its vertices, 
-        # then select edges from those vertices that are |Z.
-        # CadQuery doesn't have a direct "edges from vertices" selector,
-        # but we can use the inner wall faces approach.
-        #
-        # Best working approach: select inner wall faces on both X sides,
-        # collect their |Z edges, and fillet in one operation using the
-        # solid's edge fillet via OCCT directly.
-        #
-        # Use cq.Shape fillet on specific edges:
+        # --- Step 3: Extrude walls on top of base ---
+        result = (
+            base
+            .faces(">Z")
+            .workplane()
+            .placeSketch(wall_sketch)
+            .extrude(wall_h)
+        )
     
-        solid = result.val()
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        total_z = base_depth + wall_h
+        # Volume = base solid + wall annulus extruded
+        base_vol = W * H * base_depth
+        wall_vol = (W * H - inner_W * inner_H) * wall_h
+        expected_total_vol = base_vol + wall_vol
+        print(f"[Step 3 - Walls extruded] BoundingBox: x={bb3.xlen:.2f}, y={bb3.ylen:.2f}, z={bb3.zlen:.2f}")
+        print(f"[Step 3 - Walls extruded] Expected: {W} x {H} x {total_z}")
+        print(f"[Step 3 - Walls extruded] Volume: {vol3:.2f}, Expected ~{expected_total_vol:.2f}")
+        print(f"[Step 3 - Walls extruded] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Walls extruded] Cylindrical faces: {result.faces('%Cylinder').size()}")
+        print(f"[Step 3 - Walls extruded] {'PASS' if abs(bb3.xlen - W) < 0.5 and abs(bb3.ylen - H) < 0.5 and abs(bb3.zlen - total_z) < 0.5 else 'MISMATCH: wall dimensions wrong'}")
     
-        # Find all edges that are |Z (vertical) and located at inner corners
-        # Inner corner positions: x in {±36}, y in {±16}
-        inner_x = inner_w / 2   # 36
-        inner_y = inner_d / 2   # 16
+        # --- Step 4: Apply fillet to all 4 inner vertical edges ---
+        # Inner vertical edges are at the corners of the inner rectangle:
+        # (±inner_W/2, ±inner_H/2) = (±36, ±16)
+        # Outer vertical edges are at (±W/2, ±H/2) = (±40, ±20)
+        # Strategy: collect inner vertical edges by checking their center position
     
-        target_positions = [
-            ( inner_x,  inner_y),
-            ( inner_x, -inner_y),
-            (-inner_x,  inner_y),
-            (-inner_x, -inner_y),
+        # Find all vertical edges
+        all_v_edges = result.edges("|Z").vals()
+        print(f"[Step 4 - Before fillet] Total vertical edges: {len(all_v_edges)}")
+    
+        # Identify inner corner edges (not at outer boundary)
+        inner_edge_centers = []
+        for edge in all_v_edges:
+            c = edge.Center()
+            at_outer_x = abs(abs(c.x) - W/2) < 0.5
+            at_outer_y = abs(abs(c.y) - H/2) < 0.5
+            is_outer = at_outer_x and at_outer_y
+            print(f"  Edge center: ({c.x:.2f}, {c.y:.2f}, {c.z:.2f}) -> {'OUTER' if is_outer else 'INNER'}")
+            if not is_outer:
+                inner_edge_centers.append((c.x, c.y))
+    
+        print(f"[Step 4] Inner vertical edges found: {len(inner_edge_centers)} (expected 4)")
+    
+        # Apply fillet to inner vertical edges using a custom selector approach
+        # We'll use the NearestToPointSelector for each inner corner
+        from cadquery import selectors
+    
+        # Inner corner positions
+        inner_corners = [
+            ( inner_W/2,  inner_H/2),
+            (-inner_W/2,  inner_H/2),
+            ( inner_W/2, -inner_H/2),
+            (-inner_W/2, -inner_H/2),
         ]
     
-        # Get all edges of the solid
-        all_edges = solid.Edges()
+        # Select inner vertical edges by filtering
+        # Use a compound selector approach: select edges near each inner corner
+        # We'll build a list of edges to fillet
+        edges_to_fillet = []
+        for edge in result.edges("|Z").vals():
+            c = edge.Center()
+            for (cx, cy) in inner_corners:
+                if abs(c.x - cx) < 0.5 and abs(c.y - cy) < 0.5:
+                    edges_to_fillet.append(edge)
+                    break
     
-        inner_vertical_edges = []
-        for edge in all_edges:
-            # Check if edge is vertical (parallel to Z)
-            bb = edge.BoundingBox()
-            # A vertical edge has negligible X and Y extent
-            if bb.xlen < 0.1 and bb.ylen < 0.1:
-                # Check if it's at an inner corner position
-                cx = (bb.xmin + bb.xmax) / 2
-                cy = (bb.ymin + bb.ymax) / 2
-                for tx, ty in target_positions:
-                    if abs(cx - tx) < 0.1 and abs(cy - ty) < 0.1:
-                        inner_vertical_edges.append(edge)
-                        break
+        print(f"[Step 4] Edges selected for fillet: {len(edges_to_fillet)} (expected 4)")
     
-        # Apply fillet to the 4 inner vertical edges using OCCT
-        if inner_vertical_edges:
-            filleted_solid = solid.fillet(fillet_r, inner_vertical_edges)
-            result = cq.Workplane("XY").newObject([filleted_solid])
+        # Apply fillet using the direct edge selection
+        if len(edges_to_fillet) == 4:
+            result = result.edges(
+                selectors.BoxSelector(
+                    (-inner_W/2 - 0.1, -inner_H/2 - 0.1, -0.1),
+                    ( inner_W/2 + 0.1,  inner_H/2 + 0.1, total_z + 0.1),
+                    boundingbox=True
+                )
+            ).edges("|Z").fillet(fillet_r)
+        else:
+            print("[Step 4] WARNING: Could not find 4 inner edges, skipping fillet")
+    
+        # --- Debug: Step 4 ---
+        bb4 = result.val().BoundingBox()
+        vol4 = result.val().Volume()
+        faces4 = result.faces().size()
+        cyl_faces4 = result.faces('%Cylinder').size()
+        print(f"[Step 4 - After fillet] BoundingBox: x={bb4.xlen:.2f}, y={bb4.ylen:.2f}, z={bb4.zlen:.2f}")
+        print(f"[Step 4 - After fillet] Volume: {vol4:.2f}")
+        print(f"[Step 4 - After fillet] Faces: {faces4}")
+        print(f"[Step 4 - After fillet] Cylindrical faces (from fillets): {cyl_faces4} (expected 4)")
+        print(f"[Step 4 - After fillet] {'PASS' if cyl_faces4 >= 4 else 'MISMATCH: expected 4 cylindrical fillet faces'}")
+    
+        # --- Debug: Open box check ---
+        # The box should be open on top (inner cavity visible from above)
+        # Check that a point inside the cavity is NOT inside the solid
+        cavity_point = (0.0, 0.0, base_depth + wall_h / 2)  # center of cavity
+        is_inside = result.val().isInside(cavity_point)
+        print(f"[Open box check] Point in cavity {cavity_point}: isInside={is_inside} (expected False for open box)")
+    
+        # Check top faces
+        top_faces = result.faces(">Z")
+        print(f"[Open box check] Top faces: {top_faces.size()} (expected 2: two wall-top annular faces with fillet)")
     
         # --- Final object verification ---
-        TOL = 0.15
+        TOL = 0.5
+        bb_final = result.val().BoundingBox()
+        total_z_expected = base_depth + wall_h
     
-        bb = result.val().BoundingBox()
+        assert abs(bb_final.xlen - W) < TOL, \
+            f"X dimension: expected {W}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - H) < TOL, \
+            f"Y dimension: expected {H}, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - total_z_expected) < TOL, \
+            f"Z dimension: expected {total_z_expected}, got {bb_final.zlen}"
     
-        # Bounding box checks
-        assert abs(bb.xlen - width) < TOL, \
-            f"X length: expected {width}, got {bb.xlen}"
-        assert abs(bb.ylen - depth) < TOL, \
-            f"Y length: expected {depth}, got {bb.ylen}"
-        assert abs(bb.zlen - total_height) < TOL, \
-            f"Z length: expected {total_height}, got {bb.zlen}"
+        # Width should be 2× height
+        assert abs(bb_final.xlen / bb_final.ylen - 2.0) < 0.05, \
+            f"Width should be 2x height: got ratio {bb_final.xlen/bb_final.ylen:.3f}"
     
-        # Width should be exactly 2x depth
-        assert abs(bb.xlen - 2 * bb.ylen) < TOL, \
-            f"Width should be 2x depth: xlen={bb.xlen}, ylen={bb.ylen}"
+        # Z starts at 0
+        assert abs(bb_final.zmin) < TOL, \
+            f"Z min should be ~0, got {bb_final.zmin}"
+        assert abs(bb_final.zmax - total_z_expected) < TOL, \
+            f"Z max should be ~{total_z_expected}, got {bb_final.zmax}"
     
-        # Volume check (approximate, accounting for fillet material removal):
-        base_vol = width * depth * base_thickness
-        outer_area = width * depth
-        inner_area = inner_w * inner_d
-        wall_vol = (outer_area - inner_area) * wall_height
-        expected_vol = base_vol + wall_vol
+        # Volume check: base + walls minus fillet material (allow 2% tolerance)
+        base_vol = W * H * base_depth
+        wall_vol = (W * H - inner_W * inner_H) * wall_h
+        expected_vol_total = base_vol + wall_vol
         actual_vol = result.val().Volume()
-        # Allow 5% tolerance for fillet material removal
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.1f}, got {actual_vol:.1f}"
+        assert abs(actual_vol - expected_vol_total) / expected_vol_total < 0.02, \
+            f"Volume: expected ~{expected_vol_total:.1f}, got {actual_vol:.1f}"
     
-        # The box should be open on top (hollow interior)
-        solid_shape = result.val()
+        # Cavity point should NOT be inside the solid (open box)
+        assert not result.val().isInside(cavity_point), \
+            f"Cavity point {cavity_point} should be outside solid (open box)"
     
-        # A point inside the cavity should NOT be inside the solid
-        cavity_point = (0.0, 0.0, base_thickness + wall_height / 2)
-        assert not solid_shape.isInside(cavity_point), \
-            f"Cavity point {cavity_point} should be outside (hollow), but is inside"
+        # Should have cylindrical faces from inner corner fillets
+        assert result.faces('%Cylinder').size() >= 4, \
+            f"Expected at least 4 cylindrical fillet faces, got {result.faces('%Cylinder').size()}"
     
-        # Base center IS inside the solid
-        base_center = (0.0, 0.0, base_thickness / 2)
-        assert solid_shape.isInside(base_center), \
-            f"Base center {base_center} should be inside the solid"
+        # Should have vertical edges (walls)
+        assert result.edges("|Z").size() >= 8, \
+            f"Expected at least 8 vertical edges, got {result.edges('|Z').size()}"
     
-        # Wall material IS inside the solid
-        wall_point = (width/2 - wall_thickness/2, 0.0, base_thickness + wall_height/2)
-        assert solid_shape.isInside(wall_point), \
-            f"Wall point {wall_point} should be inside the solid"
-    
-        # Check planar faces exist
-        planar_count = result.faces("%Plane").size()
-        assert planar_count >= 6, \
-            f"Expected at least 6 planar faces, got {planar_count}"
-    
-        # Check there are cylindrical faces from the inner fillets (4 inner corners)
-        cyl_count = result.faces("%Cylinder").size()
-        assert cyl_count >= 4, \
-            f"Expected at least 4 cylindrical faces (inner fillets), got {cyl_count}"
-    
-        # Check the top is open: top face should be a ring (wall top), not solid
-        top_face_area = sum(f.Area() for f in result.faces(">Z").vals())
-        full_top_area = width * depth
-        ring_area = full_top_area - inner_w * inner_d
-        assert top_face_area < full_top_area * 0.95, \
-            f"Top face area {top_face_area:.1f} should be less than full area {full_top_area:.1f}"
-        assert abs(top_face_area - ring_area) / ring_area < 0.05, \
-            f"Top ring area: expected ~{ring_area:.1f}, got {top_face_area:.1f}"
+        print(f"[Final] All assertions PASSED")
+        print(f"[Final] Object: {bb_final.xlen:.1f} x {bb_final.ylen:.1f} x {bb_final.zlen:.1f} mm")
+        print(f"[Final] Volume: {actual_vol:.2f} mm³")
+        print(f"[Final] Base depth: {base_depth}mm, Wall height: {wall_h}mm, Wall thickness: {wall_t}mm")
     
         return result
     
@@ -173,4 +208,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00998749/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00998749/gpt_generated.stl')

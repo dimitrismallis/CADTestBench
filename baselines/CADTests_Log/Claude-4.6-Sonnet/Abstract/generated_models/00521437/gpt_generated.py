@@ -4,142 +4,149 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
+    import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base_w   = 120.0   # width  (X), ratio = 12:1 with height
-        base_h   = 10.0    # height (Y)
-        base_t   = 3.0     # extrusion thickness (Z)
+        base_width  = 150.0   # X dimension
+        base_height = 10.0    # Y dimension (width/height ratio = 15:1)
+        base_depth  = 5.0     # Z extrusion depth
     
-        hole_w   = 45.0    # each hole width  (X) — slightly less than half of 120=60
-        hole_h   = 6.0     # each hole height (Y) — slightly less than base_h=10
-        hole_t   = base_t  # cut all the way through
+        hole_width  = 60.0    # X dimension of each hole
+        hole_height = 4.0     # Y dimension of each hole
+        hole_depth  = base_depth  # through-holes
     
-        # Layout in X:
-        #   left_margin(5) | hole_w(45) | center_gap(20) | hole_w(45) | right_margin(5)
-        left_margin = 5.0
-        # center_gap = 120 - 2*45 - 2*5 = 20  (verified > 0)
+        # Hole centers: symmetric about Y-axis
+        # Gap between holes = 15mm, margin from outer edges = 7.5mm
+        hole_cx_right =  37.5   # center of right hole
+        hole_cx_left  = -37.5   # center of left hole
+        hole_cy       =  0.0    # centered in Y
     
-        # Hole centres (symmetric about X=0, Y=0, Z=base_t/2)
-        hole_cx_left  = -base_w/2 + left_margin + hole_w/2   # -60+5+22.5 = -32.5
-        hole_cx_right = +base_w/2 - left_margin - hole_w/2   # +60-5-22.5 = +32.5
-        hole_cy       =  0.0
-        hole_cz       =  base_t / 2   # 1.5
+        # --- Step 1: Base extruded rectangle ---
+        result = cq.Workplane("XY").rect(base_width, base_height).extrude(base_depth)
     
-        # --- Step 1: Base extruded rectangle (120 x 10 x 3 mm) ---
-        base = (
-            cq.Workplane("XY")
-            .rect(base_w, base_h)
-            .extrude(base_t)
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = base_width * base_height * base_depth
+        print(f"[Step 1 - Base rect] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base rect] Expected:    x={base_width:.2f}, y={base_height:.2f}, z={base_depth:.2f}")
+        print(f"[Step 1 - Base rect] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Base rect] Faces: {result.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 1 - Base rect] Width/Height ratio: {base_width/base_height:.1f} (expected ~10-15)")
+        print(f"[Step 1 - Base rect] {'PASS' if abs(bb.xlen - base_width) < 0.01 and abs(bb.ylen - base_height) < 0.01 and abs(bb.zlen - base_depth) < 0.01 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Cut BOTH rectangular holes in one operation using pushPoints ---
+        # pushPoints places the sketch origin at each point (absolute coords on the workplane)
+        # The top face workplane is centered at (0,0) on the XY plane at z=base_depth
+        result = (
+            result
+            .faces(">Z").workplane()
+            .pushPoints([(hole_cx_right, hole_cy), (hole_cx_left, hole_cy)])
+            .rect(hole_width, hole_height)
+            .cutBlind(-hole_depth)
         )
     
-        # --- Step 2: Create hole cutters as explicit boxes ---
-        left_hole_cutter = (
-            cq.Workplane("XY")
-            .box(hole_w, hole_h, hole_t,
-                 centered=(True, True, True))
-            .translate((hole_cx_left, hole_cy, hole_cz))
-        )
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol_final = base_width * base_height * base_depth - 2 * hole_width * hole_height * hole_depth
+        print(f"\n[Step 2 - Both holes] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Both holes] Volume: {vol:.2f} (expected: {expected_vol_final:.2f})")
+        print(f"[Step 2 - Both holes] Faces: {result.faces().size()} (expected: 14 after 2 rect holes)")
+        print(f"[Step 2 - Both holes] {'PASS' if abs(vol - expected_vol_final) < 0.1 else 'MISMATCH: volume wrong'}")
     
-        right_hole_cutter = (
-            cq.Workplane("XY")
-            .box(hole_w, hole_h, hole_t,
-                 centered=(True, True, True))
-            .translate((hole_cx_right, hole_cy, hole_cz))
-        )
+        # --- Debug: Geometry checks ---
+        solid = result.val()
     
-        # --- Step 3: Subtract holes from base ---
-        result = base.cut(left_hole_cutter).cut(right_hole_cutter)
+        # Points inside the holes (should NOT be inside solid)
+        right_hole_pt = cq.Vector(hole_cx_right, hole_cy, base_depth / 2)
+        left_hole_pt  = cq.Vector(hole_cx_left,  hole_cy, base_depth / 2)
+        # Points in solid material (should be inside solid)
+        solid_pt_right_edge = cq.Vector(base_width/2 - 3, 0, base_depth / 2)
+        solid_pt_center     = cq.Vector(0, 0, base_depth / 2)
+    
+        print(f"\n[Debug - Point checks]")
+        print(f"  Right hole center inside solid: {solid.isInside(right_hole_pt)} (expected: False)")
+        print(f"  Left  hole center inside solid: {solid.isInside(left_hole_pt)}  (expected: False)")
+        print(f"  Right edge material inside solid: {solid.isInside(solid_pt_right_edge)} (expected: True)")
+        print(f"  Center bridge inside solid: {solid.isInside(solid_pt_center)} (expected: True)")
+    
+        # Check symmetry: center of mass should be at x=0, y=0
+        com = cq.Shape.centerOfMass(solid)
+        print(f"\n[Debug - Center of mass] x={com.x:.4f}, y={com.y:.4f}, z={com.z:.4f}")
+        print(f"  Expected: x≈0, y≈0, z≈{base_depth/2:.2f}")
+        print(f"  Symmetry: {'PASS' if abs(com.x) < 0.01 and abs(com.y) < 0.01 else 'MISMATCH: not symmetric'}")
+    
+        # Check margins
+        gap_between_holes = (hole_cx_right - hole_width/2) - (hole_cx_left + hole_width/2)
+        margin_outer_x    = base_width/2 - (hole_cx_right + hole_width/2)
+        margin_y          = (base_height - hole_height) / 2
+        print(f"\n[Debug - Margins]")
+        print(f"  Gap between holes (X): {gap_between_holes:.2f}mm (expected: 15.0mm)")
+        print(f"  Outer X margin:        {margin_outer_x:.2f}mm (expected: 7.5mm)")
+        print(f"  Y margin (each side):  {margin_y:.2f}mm (expected: 3.0mm)")
+        print(f"  Margins OK: {'PASS' if gap_between_holes > 0 and margin_outer_x > 0 and margin_y > 0 else 'MISMATCH: holes touch edge or each other'}")
     
         # --- Final object verification ---
         TOL = 0.01
     
+        # Bounding box should match base rectangle
         bb = result.val().BoundingBox()
+        assert abs(bb.xlen - base_width)  < TOL, f"X extent: expected {base_width}, got {bb.xlen}"
+        assert abs(bb.ylen - base_height) < TOL, f"Y extent: expected {base_height}, got {bb.ylen}"
+        assert abs(bb.zlen - base_depth)  < TOL, f"Z extent: expected {base_depth}, got {bb.zlen}"
     
-        # 1. Bounding box matches base rectangle
-        assert abs(bb.xlen - base_w) < TOL, \
-            f"X length: expected {base_w}, got {bb.xlen}"
-        assert abs(bb.ylen - base_h) < TOL, \
-            f"Y length: expected {base_h}, got {bb.ylen}"
-        assert abs(bb.zlen - base_t) < TOL, \
-            f"Z length: expected {base_t}, got {bb.zlen}"
+        # Volume: base minus two holes
+        expected_vol = base_width * base_height * base_depth - 2 * hole_width * hole_height * hole_depth
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_vol) < 0.1, \
+            f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # 2. Width-to-height ratio is 10–15×
-        ratio = base_w / base_h
-        assert 10 <= ratio <= 15, \
-            f"Width/height ratio: expected 10–15, got {ratio}"
+        # Width/height ratio of base rectangle
+        assert base_width / base_height >= 10, \
+            f"Width/height ratio: expected >= 10, got {base_width/base_height}"
     
-        # 3. Volume: base minus two rectangular holes
-        base_vol     = base_w * base_h * base_t     # 120*10*3 = 3600
-        hole_vol     = 2 * hole_w * hole_h * hole_t # 2*45*6*3 = 1620
-        expected_vol = base_vol - hole_vol           # 1980
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
-    
-        # 4. Each hole area is slightly less than half the base rectangle face area
-        base_face_area = base_w * base_h   # 1200
-        hole_face_area = hole_w * hole_h   # 270
-        half_base_area = base_face_area / 2  # 600
-        assert hole_face_area < half_base_area, \
-            f"Each hole area ({hole_face_area}) should be < half base area ({half_base_area})"
-        assert hole_face_area > 0.3 * half_base_area, \
-            f"Each hole area ({hole_face_area}) seems too small vs half base ({half_base_area})"
-    
-        # 5. Holes don't touch each other (positive inter-hole gap)
-        left_hole_right_edge  = hole_cx_left  + hole_w / 2   # -32.5 + 22.5 = -10
-        right_hole_left_edge  = hole_cx_right - hole_w / 2   #  32.5 - 22.5 = +10
-        actual_inter_gap = right_hole_left_edge - left_hole_right_edge  # 20
-        assert actual_inter_gap > 0, \
-            f"Holes touch or overlap! Inter-hole gap = {actual_inter_gap}"
-    
-        # 6. Holes don't touch left/right edges of base
-        left_hole_left_edge   = hole_cx_left  - hole_w / 2   # -55
-        right_hole_right_edge = hole_cx_right + hole_w / 2   # +55
-        margin_left  = left_hole_left_edge  - (-base_w / 2)  # 5
-        margin_right = (base_w / 2) - right_hole_right_edge  # 5
-        assert margin_left  > 0, f"Left hole touches left edge! margin = {margin_left}"
-        assert margin_right > 0, f"Right hole touches right edge! margin = {margin_right}"
-    
-        # 7. Holes don't touch top/bottom edges of base
-        top_bottom_margin = base_h / 2 - hole_h / 2   # 5 - 3 = 2
-        assert top_bottom_margin > 0, \
-            f"Holes touch top/bottom edge! margin = {top_bottom_margin}"
-    
-        # 8. Symmetry: centre of mass should be at (0, 0, base_t/2)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, \
-            f"CoM X not centred: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, \
-            f"CoM Y not centred: expected 0, got {com.y}"
-        assert abs(com.z - base_t / 2) < TOL, \
-            f"CoM Z: expected {base_t/2}, got {com.z}"
-    
-        # 9. No cylindrical faces (all holes are rectangular)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, \
-            f"Expected 0 cylindrical faces, got {cyl_faces}"
-    
-        # 10. Points inside holes are NOT inside the solid
+        # Holes are through-holes (points inside holes are NOT inside solid)
         solid = result.val()
-        left_hole_pt  = (hole_cx_left,  hole_cy, hole_cz)
-        right_hole_pt = (hole_cx_right, hole_cy, hole_cz)
-        assert not solid.isInside(left_hole_pt), \
-            f"Left hole centre {left_hole_pt} should be outside solid (it's a hole)"
         assert not solid.isInside(right_hole_pt), \
-            f"Right hole centre {right_hole_pt} should be outside solid (it's a hole)"
+            "Right hole center should NOT be inside solid"
+        assert not solid.isInside(left_hole_pt), \
+            "Left hole center should NOT be inside solid"
     
-        # 11. A point in the solid body (between holes, at mid-Z) IS inside
-        body_pt = (0.0, 0.0, hole_cz)
-        assert solid.isInside(body_pt), \
-            f"Body centre {body_pt} should be inside solid"
+        # Material exists at outer edges and center bridge
+        assert solid.isInside(solid_pt_right_edge), \
+            "Right edge material should be inside solid"
+        assert solid.isInside(solid_pt_center), \
+            "Center bridge should be inside solid"
     
-        # 12. A point outside the solid entirely is NOT inside
-        outside_pt = (0.0, 0.0, base_t + 1.0)
-        assert not solid.isInside(outside_pt), \
-            f"Point above solid {outside_pt} should be outside solid"
+        # Symmetry: center of mass at x≈0, y≈0
+        com = cq.Shape.centerOfMass(solid)
+        assert abs(com.x) < 0.01, f"Center of mass X: expected 0, got {com.x}"
+        assert abs(com.y) < 0.01, f"Center of mass Y: expected 0, got {com.y}"
+        assert abs(com.z - base_depth/2) < 0.01, f"Center of mass Z: expected {base_depth/2}, got {com.z}"
+    
+        # Holes don't touch each other or edges
+        assert gap_between_holes > 0, \
+            f"Gap between holes must be > 0, got {gap_between_holes}"
+        assert margin_outer_x > 0, \
+            f"Outer X margin must be > 0, got {margin_outer_x}"
+        assert margin_y > 0, \
+            f"Y margin must be > 0, got {margin_y}"
+    
+        # Each hole is slightly less than half the base rectangle size
+        half_base_area = (base_width / 2) * base_height
+        hole_area = hole_width * hole_height
+        assert hole_area < half_base_area, \
+            f"Hole area {hole_area} must be < half base area {half_base_area}"
+    
+        # Face count: 6 (base) + 4 per hole (bottom + 4 walls, top face split) = 14
+        face_count = result.faces().size()
+        print(f"\n[Final] Face count: {face_count}")
+        assert face_count == 14, f"Face count: expected 14, got {face_count}"
     
         return result
     
@@ -147,4 +154,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00521437/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00521437/gpt_generated.stl')

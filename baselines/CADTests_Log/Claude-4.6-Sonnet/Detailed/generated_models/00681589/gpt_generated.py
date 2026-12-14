@@ -4,116 +4,130 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import numpy as np
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Step 1: Define star points ---
-        points = [
-            (0, 0.07722659),
+        # --- Parameters ---
+        scale_factor = 9.711714302145034
+        extrude_height = 0.0634998086654784
+    
+        # Star points (closed polyline — last point repeats first)
+        star_points = [
+            (0,          0.07722659),
             (0.01489577, 0.03904715),
             (0.07129721, 0.03904715),
             (0.01778815, 0.01070181),
             (0.05105054, -0.0378901),
-            (0, -0.0083879),
+            (0,          -0.0083879),
             (-0.0539429, -0.03470857),
             (-0.02183747, 0.006074),
             (-0.07071871, 0.02429601),
             (-0.01865585, 0.036444),
-            (0.0, 0.0772265),  # close back near start
+            (0.0,         0.0772265),   # closing point (≈ first point)
         ]
     
-        # --- Step 2: Build the star sketch as a closed polyline ---
-        # Start at the first point, draw lines to each subsequent point, then close
-        start = points[0]
-        wp = cq.Workplane("XY").moveTo(start[0], start[1])
-        for pt in points[1:]:
+        # --- Step 1: Build the star profile as a closed wire and extrude ---
+        # Start at the first point, draw lines to each subsequent point, close
+        wp = cq.Workplane("XY")
+    
+        # Move to start point
+        wp = wp.moveTo(star_points[0][0], star_points[0][1])
+    
+        # Draw lines through all intermediate points
+        for pt in star_points[1:]:
             wp = wp.lineTo(pt[0], pt[1])
+    
+        # Close the wire
         wp = wp.close()
     
-        # --- Step 3: Extrude by the specified height ---
-        extrude_height = 0.0634998086654784
-        wp = wp.extrude(extrude_height)
+        # --- Debug: Step 1 (wire) ---
+        wire_count = wp.size()
+        print(f"[Step 1 - Wire] Stack size: {wire_count}")
+        print(f"[Step 1 - Wire] Expected: at least 1 pending wire")
     
-        # --- Step 4: Scale by the specified factor ---
-        scale_factor = 9.711714302145034
+        # --- Step 2: Extrude the star profile ---
+        result = wp.extrude(extrude_height)
     
-        # Use CadQuery's scale via the shell/solid transform
-        # We use the Workplane's val() to get the solid, then apply scaling
-        solid = wp.val()
+        # --- Debug: Step 2 (extrude) ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] BoundingBox: x=[{bb.xmin:.5f}, {bb.xmax:.5f}] xlen={bb.xlen:.5f}")
+        print(f"[Step 2 - Extrude] BoundingBox: y=[{bb.ymin:.5f}, {bb.ymax:.5f}] ylen={bb.ylen:.5f}")
+        print(f"[Step 2 - Extrude] BoundingBox: z=[{bb.zmin:.5f}, {bb.zmax:.5f}] zlen={bb.zlen:.5f}")
+        print(f"[Step 2 - Extrude] Volume: {vol:.8f}")
+        print(f"[Step 2 - Extrude] Expected zlen ≈ {extrude_height:.8f}")
+        print(f"[Step 2 - Extrude] zlen PASS/MISMATCH: {'PASS' if abs(bb.zlen - extrude_height) < 1e-5 else 'MISMATCH'}")
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count} (star has 10 side faces + 2 caps = 12 expected)")
+    
+        # --- Step 3: Scale the model ---
+        # CadQuery doesn't have a direct .scale() on Workplane, use the underlying shape
+        solid = result.val()
         scaled_solid = solid.scale(scale_factor)
     
         # Wrap back into a Workplane
-        result = cq.Workplane("XY").add(scaled_solid)
+        result_scaled = cq.Workplane("XY").add(scaled_solid)
+    
+        # --- Debug: Step 3 (scale) ---
+        bb_s = result_scaled.val().BoundingBox()
+        vol_s = result_scaled.val().Volume()
+        expected_xlen = bb.xlen * scale_factor
+        expected_ylen = bb.ylen * scale_factor
+        expected_zlen = bb.zlen * scale_factor
+        expected_vol  = vol * (scale_factor ** 3)
+        print(f"[Step 3 - Scale] BoundingBox: x=[{bb_s.xmin:.5f}, {bb_s.xmax:.5f}] xlen={bb_s.xlen:.5f}")
+        print(f"[Step 3 - Scale] BoundingBox: y=[{bb_s.ymin:.5f}, {bb_s.ymax:.5f}] ylen={bb_s.ylen:.5f}")
+        print(f"[Step 3 - Scale] BoundingBox: z=[{bb_s.zmin:.5f}, {bb_s.zmax:.5f}] zlen={bb_s.zlen:.5f}")
+        print(f"[Step 3 - Scale] Volume: {vol_s:.5f}")
+        print(f"[Step 3 - Scale] Expected xlen ≈ {expected_xlen:.5f}")
+        print(f"[Step 3 - Scale] Expected ylen ≈ {expected_ylen:.5f}")
+        print(f"[Step 3 - Scale] Expected zlen ≈ {expected_zlen:.5f}")
+        print(f"[Step 3 - Scale] Expected volume ≈ {expected_vol:.5f}")
+        print(f"[Step 3 - Scale] xlen PASS/MISMATCH: {'PASS' if abs(bb_s.xlen - expected_xlen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - Scale] ylen PASS/MISMATCH: {'PASS' if abs(bb_s.ylen - expected_ylen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - Scale] zlen PASS/MISMATCH: {'PASS' if abs(bb_s.zlen - expected_zlen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - Scale] vol  PASS/MISMATCH: {'PASS' if abs(vol_s - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+        face_count_s = result_scaled.faces().size()
+        print(f"[Step 3 - Scale] Face count: {face_count_s} (expected same as pre-scale: {face_count})")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_f = result_scaled.val().BoundingBox()
+        vol_f = result_scaled.val().Volume()
     
-        # Get bounding box
-        bb = result.val().BoundingBox()
+        # Bounding box checks (scaled from raw geometry)
+        assert abs(bb_f.xlen - expected_xlen) < TOL, \
+            f"X extent: expected {expected_xlen:.5f}, got {bb_f.xlen:.5f}"
+        assert abs(bb_f.ylen - expected_ylen) < TOL, \
+            f"Y extent: expected {expected_ylen:.5f}, got {bb_f.ylen:.5f}"
+        assert abs(bb_f.zlen - expected_zlen) < TOL, \
+            f"Z extent (height): expected {expected_zlen:.5f}, got {bb_f.zlen:.5f}"
     
-        # Expected dimensions after scaling
-        # X range: -0.07071871 to 0.07129721 → xlen = 0.14201592
-        x_raw = 0.07129721 - (-0.07071871)  # = 0.14201592
-        # Y range: -0.0378901 to 0.07722659 → ylen = 0.11511669
-        y_raw = 0.07722659 - (-0.0378901)   # = 0.11511669
-        # Z range: 0 to extrude_height
-        z_raw = extrude_height
+        # Volume check (within 1%)
+        assert abs(vol_f - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected ~{expected_vol:.4f}, got {vol_f:.4f}"
     
-        expected_xlen = x_raw * scale_factor
-        expected_ylen = y_raw * scale_factor
-        expected_zlen = z_raw * scale_factor
+        # Face count: star has 10 side faces + 2 flat caps = 12
+        assert face_count_s == 12, \
+            f"Face count: expected 12, got {face_count_s}"
     
-        print(f"Bounding box: xlen={bb.xlen:.6f}, ylen={bb.ylen:.6f}, zlen={bb.zlen:.6f}")
-        print(f"Expected:     xlen={expected_xlen:.6f}, ylen={expected_ylen:.6f}, zlen={expected_zlen:.6f}")
-        print(f"Volume: {result.val().Volume():.6f}")
+        # The solid should contain its own centroid
+        center = result_scaled.val().Center()
+        assert result_scaled.val().isInside((center.x, center.y, center.z)), \
+            f"Center point {center} should be inside the solid"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen:.6f}, got {bb.zlen:.6f}"
+        # Z should start at 0 (extruded upward from XY plane)
+        assert abs(bb_f.zmin) < TOL, \
+            f"Z min should be ~0, got {bb_f.zmin:.5f}"
     
-        # Volume check: star area * height * scale^3
-        # Approximate star area using shoelace formula
-        pts_for_area = points[:-1]  # exclude closing duplicate
-        n = len(pts_for_area)
-        area = 0.0
-        for i in range(n):
-            x1, y1 = pts_for_area[i]
-            x2, y2 = pts_for_area[(i + 1) % n]
-            area += x1 * y2 - x2 * y1
-        star_area = abs(area) / 2.0
-        expected_vol = star_area * extrude_height * (scale_factor ** 3)
-        actual_vol = result.val().Volume()
-        print(f"Expected volume: {expected_vol:.6f}, Actual volume: {actual_vol:.6f}")
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.4f}, got {actual_vol:.4f}"
-    
-        # Check it has exactly 1 solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
-    
-        # Check the star has top and bottom planar faces
-        planar_faces = result.faces("%Plane").size()
-        print(f"Planar faces: {planar_faces}")
-        # A 5-pointed star extruded: 2 star-shaped faces (top/bottom) + 10 side faces = 12 total
-        assert planar_faces >= 12, \
-            f"Expected at least 12 planar faces, got {planar_faces}"
-    
-        # Check center of mass is roughly at the centroid of the star scaled
-        com = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-        # Z center should be at half the scaled height
-        expected_z_center = (expected_zlen) / 2.0
-        assert abs(com.z - expected_z_center) < TOL, \
-            f"Z center of mass: expected {expected_z_center:.4f}, got {com.z:.4f}"
-    
-        return result
+        print("\n[Final Verification] All assertions PASSED.")
+        return result_scaled
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00681589/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00681589/gpt_generated.stl')

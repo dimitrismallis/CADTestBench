@@ -11,24 +11,16 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        # L-shape profile dimensions
-        total_height = 80.0    # total height of the vertical leg
-        total_width  = 60.0    # total width of the horizontal leg
-        thickness    = 15.0    # thickness of both legs
-        extrude_len  = 100.0   # extrusion length (makes it "long")
+        total_height = 100.0   # height of vertical arm
+        total_width  = 60.0    # width of horizontal arm
+        thickness    = 10.0    # wall thickness for both arms
+        depth        = 20.0    # extrusion depth (into Z)
     
-        # --- Step 1: Draw the L-shaped sketch on the XY plane ---
-        # The L is drawn as a closed polygon with 6 vertices:
-        #   Starting at bottom-left corner, going clockwise:
-        #   (0,0) -> (total_width, 0) -> (total_width, thickness) ->
-        #   (thickness, thickness) -> (thickness, total_height) ->
-        #   (0, total_height) -> back to (0,0)
-        #
-        # This creates:
-        #   - Horizontal leg: full width (60mm) × thickness (15mm) at the bottom
-        #   - Vertical leg: thickness (15mm) × full height (80mm) on the left
-    
-        result = (
+        # --- Step 1: Draw the L-shaped 2D profile on XY plane ---
+        # Vertices of the L (counter-clockwise from bottom-left):
+        # (0,0) -> (total_width, 0) -> (total_width, thickness) ->
+        # (thickness, thickness) -> (thickness, total_height) -> (0, total_height) -> close
+        l_profile = (
             cq.Workplane("XY")
             .moveTo(0, 0)
             .lineTo(total_width, 0)
@@ -37,84 +29,131 @@ def create_cad()-> cq.Workplane:
             .lineTo(thickness, total_height)
             .lineTo(0, total_height)
             .close()
-            .extrude(extrude_len)
         )
+    
+        # --- Debug: Step 1 ---
+        wire = l_profile.vals()[0]
+        bb_wire = wire.BoundingBox()
+        print(f"[Step 1 - L-profile wire] BoundingBox: x={bb_wire.xlen:.2f}, y={bb_wire.ylen:.2f}, z={bb_wire.zlen:.2f}")
+        print(f"[Step 1 - L-profile wire] Expected: x={total_width:.2f}, y={total_height:.2f}, z=0.00")
+        print(f"[Step 1 - L-profile wire] {'PASS' if abs(bb_wire.xlen - total_width) < 0.01 and abs(bb_wire.ylen - total_height) < 0.01 else 'MISMATCH: wire dimensions wrong'}")
+    
+        # --- Step 2: Extrude the L-profile to create the 3D bracket ---
+        result = l_profile.extrude(depth)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected: x={total_width:.2f}, y={total_height:.2f}, z={depth:.2f}")
+        print(f"[Step 2 - Extrude] {'PASS' if abs(bb.xlen - total_width) < 0.01 and abs(bb.ylen - total_height) < 0.01 and abs(bb.zlen - depth) < 0.01 else 'MISMATCH: extrude dimensions wrong'}")
+    
+        # Volume of L-shape = (full rect - missing corner)
+        # Full rect = total_width * total_height
+        # Missing corner = (total_width - thickness) * (total_height - thickness)
+        l_area = total_width * total_height - (total_width - thickness) * (total_height - thickness)
+        expected_vol = l_area * depth
+        actual_vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {actual_vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 2 - Extrude] Volume {'PASS' if abs(actual_vol - expected_vol) < 0.1 else 'MISMATCH'}")
+    
+        # --- Debug: Step 2 - Face counts ---
+        total_faces = result.faces().size()
+        planar_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Extrude] Total faces: {total_faces} (expected: 8 for L-shape extrusion)")
+        print(f"[Step 2 - Extrude] Planar faces: {planar_faces} (expected: 8 — all faces are planar)")
+        print(f"[Step 2 - Extrude] Face count {'PASS' if total_faces == 8 else 'MISMATCH: expected 8 faces'}")
+    
+        # --- Debug: Step 2 - Edge counts ---
+        total_edges = result.edges().size()
+        print(f"[Step 2 - Extrude] Total edges: {total_edges} (expected: 18 for L-shape extrusion)")
+        print(f"[Step 2 - Extrude] Edge count {'PASS' if total_edges == 18 else 'MISMATCH: expected 18 edges'}")
+    
+        # --- Debug: Step 2 - Vertex counts ---
+        total_verts = result.vertices().size()
+        print(f"[Step 2 - Extrude] Total vertices: {total_verts} (expected: 12 for L-shape extrusion)")
+        print(f"[Step 2 - Extrude] Vertex count {'PASS' if total_verts == 12 else 'MISMATCH: expected 12 vertices'}")
+    
+        # --- Debug: Step 2 - Bounding box position ---
+        print(f"[Step 2 - Extrude] BBox xmin={bb.xmin:.2f}, xmax={bb.xmax:.2f}")
+        print(f"[Step 2 - Extrude] BBox ymin={bb.ymin:.2f}, ymax={bb.ymax:.2f}")
+        print(f"[Step 2 - Extrude] BBox zmin={bb.zmin:.2f}, zmax={bb.zmax:.2f}")
+    
+        # --- Debug: Step 2 - Center of mass ---
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Step 2 - Extrude] Center of mass: ({com.x:.2f}, {com.y:.2f}, {com.z:.2f})")
+        print(f"[Step 2 - Extrude] Expected Z center: {depth/2:.2f}")
+        print(f"[Step 2 - Extrude] Z center {'PASS' if abs(com.z - depth/2) < 0.1 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_final = result.val().BoundingBox()
     
-        # 1. Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - total_width)  < TOL, f"X extent: expected {total_width}, got {bb.xlen}"
-        assert abs(bb.ylen - total_height) < TOL, f"Y extent: expected {total_height}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_len)  < TOL, f"Z extent (extrusion): expected {extrude_len}, got {bb.zlen}"
+        # Bounding box checks
+        assert abs(bb_final.xlen - total_width) < TOL, \
+            f"X extent: expected {total_width}, got {bb_final.xlen:.4f}"
+        assert abs(bb_final.ylen - total_height) < TOL, \
+            f"Y extent: expected {total_height}, got {bb_final.ylen:.4f}"
+        assert abs(bb_final.zlen - depth) < TOL, \
+            f"Z extent (depth): expected {depth}, got {bb_final.zlen:.4f}"
     
-        # 2. Volume check
-        # L cross-section area = total_width * thickness + (total_height - thickness) * thickness
-        #                      = 60*15 + (80-15)*15 = 900 + 975 = 1875 mm²
-        cross_section_area = total_width * thickness + (total_height - thickness) * thickness
-        expected_volume = cross_section_area * extrude_len
-        actual_volume = result.val().Volume()
-        assert abs(actual_volume - expected_volume) / expected_volume < 0.001, \
-            f"Volume: expected {expected_volume:.1f}, got {actual_volume:.1f}"
+        # Origin alignment checks
+        assert abs(bb_final.xmin - 0.0) < TOL, \
+            f"X min: expected 0.0, got {bb_final.xmin:.4f}"
+        assert abs(bb_final.ymin - 0.0) < TOL, \
+            f"Y min: expected 0.0, got {bb_final.ymin:.4f}"
+        assert abs(bb_final.zmin - 0.0) < TOL, \
+            f"Z min: expected 0.0, got {bb_final.zmin:.4f}"
     
-        # 3. Face count check
-        # An extruded L-shape (6-sided polygon) should have:
-        #   - 2 end faces (front and back, each L-shaped)
-        #   - 6 side faces (one per edge of the L polygon)
-        # Total = 8 faces
-        face_count = result.faces().size()
-        assert face_count == 8, f"Face count: expected 8, got {face_count}"
+        # Volume check
+        l_area_check = total_width * total_height - (total_width - thickness) * (total_height - thickness)
+        expected_vol_check = l_area_check * depth
+        actual_vol_check = result.val().Volume()
+        assert abs(actual_vol_check - expected_vol_check) < 0.1, \
+            f"Volume: expected {expected_vol_check:.2f}, got {actual_vol_check:.2f}"
     
-        # 4. All faces should be planar (no curved surfaces)
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 8, f"Planar faces: expected 8, got {planar_face_count}"
+        # Face count: L-extrusion has 8 faces (6 outer + 2 inner corner faces)
+        # Top face (1) + Bottom face (1) + 6 side faces = 8 total
+        assert result.faces().size() == 8, \
+            f"Face count: expected 8, got {result.faces().size()}"
     
-        # 5. Check top face (max Z) is at extrude_len
-        assert abs(bb.zmax - extrude_len) < TOL, f"Max Z: expected {extrude_len}, got {bb.zmax}"
-        assert abs(bb.zmin - 0.0) < TOL, f"Min Z: expected 0.0, got {bb.zmin}"
+        # All faces should be planar (no curves in an L-bracket)
+        assert result.faces("%Plane").size() == 8, \
+            f"Planar face count: expected 8, got {result.faces('%Plane').size()}"
     
-        # 6. Check the L-shape bounding extents
-        assert abs(bb.xmin - 0.0) < TOL, f"Min X: expected 0.0, got {bb.xmin}"
-        assert abs(bb.xmax - total_width) < TOL, f"Max X: expected {total_width}, got {bb.xmax}"
-        assert abs(bb.ymin - 0.0) < TOL, f"Min Y: expected 0.0, got {bb.ymin}"
-        assert abs(bb.ymax - total_height) < TOL, f"Max Y: expected {total_height}, got {bb.ymax}"
+        # Edge count: L-extrusion has 18 edges
+        assert result.edges().size() == 18, \
+            f"Edge count: expected 18, got {result.edges().size()}"
     
-        # 7. Verify the inner corner point is NOT inside the solid
-        # The inner corner of the L is at (thickness, thickness, extrude_len/2)
-        # A point just inside the "missing" quadrant should be outside the solid
-        inner_void_point = cq.Vector(thickness + 5, thickness + 5, extrude_len / 2)
-        assert not result.val().isInside(inner_void_point), \
-            f"Point {inner_void_point} should be outside the L-shape (in the void region)"
+        # Vertex count: L-extrusion has 12 vertices
+        assert result.vertices().size() == 12, \
+            f"Vertex count: expected 12, got {result.vertices().size()}"
     
-        # 8. Verify a point clearly inside the vertical leg is inside the solid
-        inside_vertical = cq.Vector(thickness / 2, total_height / 2, extrude_len / 2)
-        assert result.val().isInside(inside_vertical), \
-            f"Point {inside_vertical} should be inside the vertical leg"
+        # The L-shape should NOT fill the top-right corner
+        # Point inside the missing corner: (total_width - 5, total_height - 5, depth/2)
+        missing_corner_point = cq.Vector(total_width - 5, total_height - 5, depth / 2)
+        assert not result.val().isInside(missing_corner_point), \
+            f"Missing corner point {missing_corner_point} should be OUTSIDE the L-bracket"
     
-        # 9. Verify a point clearly inside the horizontal leg is inside the solid
-        inside_horizontal = cq.Vector(total_width / 2, thickness / 2, extrude_len / 2)
-        assert result.val().isInside(inside_horizontal), \
-            f"Point {inside_horizontal} should be inside the horizontal leg"
+        # Point inside the horizontal arm: (total_width - 5, thickness/2, depth/2)
+        horiz_arm_point = cq.Vector(total_width - 5, thickness / 2, depth / 2)
+        assert result.val().isInside(horiz_arm_point), \
+            f"Horizontal arm point {horiz_arm_point} should be INSIDE the L-bracket"
     
-        # 10. Edge count: extruded 6-sided polygon → 6*3 = 18 edges
-        edge_count = result.edges().size()
-        assert edge_count == 18, f"Edge count: expected 18, got {edge_count}"
+        # Point inside the vertical arm: (thickness/2, total_height - 5, depth/2)
+        vert_arm_point = cq.Vector(thickness / 2, total_height - 5, depth / 2)
+        assert result.val().isInside(vert_arm_point), \
+            f"Vertical arm point {vert_arm_point} should be INSIDE the L-bracket"
     
-        # 11. Vertex count: 6 vertices per end face × 2 = 12 vertices
-        vertex_count = result.vertices().size()
-        assert vertex_count == 12, f"Vertex count: expected 12, got {vertex_count}"
+        # Center of mass Z should be at depth/2
+        com_final = cq.Shape.centerOfMass(result.val())
+        assert abs(com_final.z - depth / 2) < TOL, \
+            f"Center of mass Z: expected {depth/2:.2f}, got {com_final.z:.4f}"
     
-        print(f"✓ Bounding box: {bb.xlen:.1f} × {bb.ylen:.1f} × {bb.zlen:.1f} mm")
-        print(f"✓ Volume: {actual_volume:.1f} mm³ (expected {expected_volume:.1f} mm³)")
-        print(f"✓ Faces: {face_count}, Edges: {edge_count}, Vertices: {vertex_count}")
-        print(f"✓ Cross-section area: {cross_section_area:.1f} mm²")
-        print("✓ All assertions passed!")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00672291/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00672291/gpt_generated.stl')

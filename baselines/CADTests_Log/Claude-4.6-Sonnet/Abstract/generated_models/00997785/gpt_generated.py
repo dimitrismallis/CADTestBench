@@ -6,131 +6,146 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        hex_radius = 15.0       # circumradius of hexagon (vertex to center)
-        hex_height = 10.0       # extrusion height of hexagon
-        sq_side    = 14.0       # side length of square
-        sq_height  = 8.0        # extrusion height of square
-        sq_angle   = 15.0       # rotation angle in degrees (avoids parallel to hex edges)
+        hex_circumradius = 20.0   # circumradius of hexagon (vertex to center)
+        hex_height = 10.0         # extrusion height of hexagon
+        sq_side = 18.0            # side length of square
+        sq_rotation = 15.0        # rotation angle in degrees (avoids parallel with hex edges)
+        sq_height = 8.0           # extrusion height of square tier
     
-        # --- Step 1: Draw and extrude the hexagon base ---
-        # A regular hexagon with 6 sides, circumradius = hex_radius
-        # polygon(nSides, diameter) where diameter = 2 * circumradius
-        hex_base = (
+        # --- Step 1: Draw and extrude the hexagon ---
+        # A regular hexagon with 6 sides, polygon() uses diameter (flat-to-flat or vertex-to-vertex?)
+        # CadQuery polygon(nSides, diameter) uses circumdiameter (vertex-to-vertex)
+        hex_diameter = hex_circumradius * 2  # 40mm vertex-to-vertex
+    
+        result = (
             cq.Workplane("XY")
-            .polygon(6, 2 * hex_radius)
+            .polygon(6, hex_diameter)
             .extrude(hex_height)
         )
     
-        # --- Step 2: Draw and extrude the rotated square on top ---
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        # Theoretical volume of regular hexagon: (3*sqrt(3)/2) * r^2 * h
+        # where r = circumradius = 20
+        hex_area = (3 * math.sqrt(3) / 2) * (hex_circumradius ** 2)
+        expected_vol = hex_area * hex_height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Hexagon] BoundingBox: x={bb.xlen:.3f}, y={bb.ylen:.3f}, z={bb.zlen:.3f}")
+        print(f"[Step 1 - Hexagon] Expected bbox: x≈{hex_diameter:.3f}, y≈{hex_circumradius*math.sqrt(3):.3f}, z={hex_height:.3f}")
+        print(f"[Step 1 - Hexagon] Volume: {vol:.3f}, Expected: {expected_vol:.3f}")
+        print(f"[Step 1 - Hexagon] Face count: {face_count} (expected 8: 2 hex faces + 6 side faces)")
+        print(f"[Step 1 - Hexagon] {'PASS' if abs(bb.zlen - hex_height) < 0.01 and face_count == 8 else 'MISMATCH'}")
+    
+        # --- Step 2: Create the rotated square on top of the hexagon ---
         # Move to the top face of the hexagon, create a workplane there
-        # Draw a square rotated by sq_angle degrees
+        # Draw a square of side sq_side, rotated by sq_rotation degrees
+        # Use Sketch API for the rotated square
+    
+        sq_sketch = (
+            cq.Sketch()
+            .rect(sq_side, sq_side, angle=sq_rotation)
+        )
+    
         result = (
-            hex_base
+            result
             .faces(">Z")
             .workplane()
-            .transformed(rotate=cq.Vector(0, 0, sq_angle))
-            .rect(sq_side, sq_side)
+            .placeSketch(sq_sketch)
             .extrude(sq_height)
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        sq_area = sq_side ** 2
+        expected_vol2 = expected_vol + sq_area * sq_height
+        face_count2 = result.faces().size()
+        total_height = hex_height + sq_height
+        print(f"[Step 2 - Square tier] BoundingBox: x={bb2.xlen:.3f}, y={bb2.ylen:.3f}, z={bb2.zlen:.3f}")
+        print(f"[Step 2 - Square tier] Expected total z height: {total_height:.3f}")
+        print(f"[Step 2 - Square tier] Volume: {vol2:.3f}, Expected: {expected_vol2:.3f}")
+        print(f"[Step 2 - Square tier] Face count: {face_count2}")
+        print(f"[Step 2 - Square tier] Z extent: zmin={bb2.zmin:.3f}, zmax={bb2.zmax:.3f}")
+        print(f"[Step 2 - Square tier] {'PASS' if abs(bb2.zlen - total_height) < 0.1 else 'MISMATCH: z height wrong'}")
+        print(f"[Step 2 - Square tier] {'PASS' if abs(vol2 - expected_vol2) / expected_vol2 < 0.05 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Verify square is rotated (check bounding box of top face) ---
+        top_bb = result.faces(">Z").val().BoundingBox()
+        # A 18x18 square rotated 15 degrees: diagonal = 18*sqrt(2), projected extents
+        # x extent = side*(|cos(15)| + |sin(15)|), same for y
+        rot_rad = math.radians(sq_rotation)
+        expected_top_xlen = sq_side * (abs(math.cos(rot_rad)) + abs(math.sin(rot_rad)))
+        expected_top_ylen = sq_side * (abs(math.cos(rot_rad)) + abs(math.sin(rot_rad)))
+        print(f"[Step 2 - Square top face] BBox: x={top_bb.xlen:.3f}, y={top_bb.ylen:.3f}")
+        print(f"[Step 2 - Square top face] Expected rotated extents: x≈{expected_top_xlen:.3f}, y≈{expected_top_ylen:.3f}")
+        print(f"[Step 2 - Square top face] {'PASS' if abs(top_bb.xlen - expected_top_xlen) < 0.1 else 'MISMATCH: top face x extent wrong'}")
     
         # --- Final object verification ---
         TOL = 0.1
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        # 1. Overall bounding box Z height
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.zlen - (hex_height + sq_height)) < TOL, \
+            f"Total Z height: expected {hex_height + sq_height}, got {bb_final.zlen}"
     
-        # --- Bounding box checks ---
-        # The hexagon has circumradius 15, so its flat-to-flat (apothem) = 15 * cos(30°) ≈ 12.99
-        # The square rotated 15° has diagonal = 14*sqrt(2) ≈ 19.8, half-diagonal ≈ 9.9
-        # The hexagon dominates in XY: bounding box should be ~2*15 = 30 in X and Y
-        hex_flat_to_flat = 2 * hex_radius * math.cos(math.radians(30))  # ≈ 25.98
-        # Hexagon bounding box in X: 2 * hex_radius = 30 (vertex to vertex)
-        # Hexagon bounding box in Y: flat-to-flat = hex_flat_to_flat ≈ 25.98
-        # (default polygon orientation: flat top/bottom)
-        # Actually CadQuery polygon starts with a vertex at top, so:
-        # xlen = 2 * hex_radius * sin(60°) * 2 / 2... let's just check it's ~30
-        assert abs(bb.xlen - 2 * hex_radius) < TOL, \
-            f"BBox X: expected ~{2*hex_radius:.2f}, got {bb.xlen:.4f}"
-        assert abs(bb.ylen - hex_flat_to_flat) < TOL or abs(bb.ylen - 2 * hex_radius) < TOL, \
-            f"BBox Y: expected ~{hex_flat_to_flat:.2f} or {2*hex_radius:.2f}, got {bb.ylen:.4f}"
+        # 2. Z starts at 0 (base of hexagon)
+        assert abs(bb_final.zmin) < TOL, \
+            f"Z min should be 0, got {bb_final.zmin}"
     
-        # Total height = hex_height + sq_height
-        expected_zlen = hex_height + sq_height
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"BBox Z: expected {expected_zlen}, got {bb.zlen:.4f}"
+        # 3. Z max at top of square
+        assert abs(bb_final.zmax - (hex_height + sq_height)) < TOL, \
+            f"Z max: expected {hex_height + sq_height}, got {bb_final.zmax}"
     
-        # Z extents
-        assert abs(bb.zmin - 0.0) < TOL, f"Z min: expected 0, got {bb.zmin:.4f}"
-        assert abs(bb.zmax - expected_zlen) < TOL, f"Z max: expected {expected_zlen}, got {bb.zmax:.4f}"
+        # 4. Volume check: hexagon base + square tier
+        hex_area_check = (3 * math.sqrt(3) / 2) * (hex_circumradius ** 2)
+        sq_area_check = sq_side ** 2
+        expected_total_vol = hex_area_check * hex_height + sq_area_check * sq_height
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_total_vol) / expected_total_vol < 0.02, \
+            f"Volume: expected ~{expected_total_vol:.2f}, got {actual_vol:.2f}"
     
-        # --- Volume check ---
-        # Hexagon area = (3*sqrt(3)/2) * r^2 where r = circumradius
-        hex_area = (3 * math.sqrt(3) / 2) * (hex_radius ** 2)
-        sq_area  = sq_side ** 2
-        expected_vol = hex_area * hex_height + sq_area * sq_height
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # 5. The top face (square) bounding box should reflect rotation
+        top_face_bb = result.faces(">Z").val().BoundingBox()
+        rot_rad_check = math.radians(sq_rotation)
+        expected_rotated_extent = sq_side * (abs(math.cos(rot_rad_check)) + abs(math.sin(rot_rad_check)))
+        assert abs(top_face_bb.xlen - expected_rotated_extent) < TOL, \
+            f"Top face X extent (rotated square): expected {expected_rotated_extent:.3f}, got {top_face_bb.xlen:.3f}"
+        assert abs(top_face_bb.ylen - expected_rotated_extent) < TOL, \
+            f"Top face Y extent (rotated square): expected {expected_rotated_extent:.3f}, got {top_face_bb.ylen:.3f}"
     
-        # --- Face count check ---
-        # Hexagon prism: 6 side faces + 1 bottom + 1 top (but top is partially covered by square)
-        # Square prism: 4 side faces + 1 top
-        # The interface between hex top and square bottom merges into the hex top face
-        # with the square footprint cut out as a separate region
-        # Total planar faces: 6 (hex sides) + 1 (hex bottom) + 1 (hex top annular ring) + 4 (sq sides) + 1 (sq top) = 13
-        # But the hex top may be split into the annular region around the square
-        # Let's just check we have more than 10 planar faces
-        n_planar = result.faces("%Plane").size()
-        assert n_planar >= 10, f"Expected >= 10 planar faces, got {n_planar}"
+        # 6. The square tier top face should be smaller than the hexagon base
+        hex_flat_to_flat = hex_circumradius * math.sqrt(3)  # ~34.64mm
+        assert top_face_bb.xlen < hex_flat_to_flat, \
+            f"Square top face should be smaller than hexagon: {top_face_bb.xlen:.3f} vs {hex_flat_to_flat:.3f}"
     
-        # --- Check the object has exactly 1 solid ---
-        n_solids = result.solids().size()
-        assert n_solids == 1, f"Expected 1 solid, got {n_solids}"
+        # 7. The object should be centered at x=0, y=0
+        center = result.val().CenterOfBoundBox()
+        assert abs(center.x) < TOL, f"Object should be centered at x=0, got {center.x:.3f}"
+        assert abs(center.y) < TOL, f"Object should be centered at y=0, got {center.y:.3f}"
     
-        # --- Check center of mass is near Z-axis (symmetric) ---
-        com = cq.Shape.centerOfMass(solid)
-        assert abs(com.x) < TOL, f"CoM X: expected ~0, got {com.x:.4f}"
-        assert abs(com.y) < TOL, f"CoM Y: expected ~0, got {com.y:.4f}"
+        # 8. Face count: hexagon (8 faces) + square prism adds 4 side faces + 1 top + interface
+        # The hexagon top face is now interior (shared with square base), so total faces:
+        # Bottom hex face (1) + 6 hex sides + 4 sq sides + 1 sq top = 12 faces minimum
+        total_faces = result.faces().size()
+        print(f"[Final] Total face count: {total_faces}")
+        assert total_faces >= 12, \
+            f"Expected at least 12 faces for tiered object, got {total_faces}"
     
-        # --- Check top face is at correct Z ---
-        top_face_z = result.faces(">Z").val().Center().z
-        assert abs(top_face_z - expected_zlen) < TOL, \
-            f"Top face Z: expected {expected_zlen}, got {top_face_z:.4f}"
+        # 9. Two distinct solids should NOT exist — it should be one unified solid
+        solid_count = result.solids().size()
+        assert solid_count == 1, \
+            f"Expected 1 unified solid, got {solid_count}"
     
-        # --- Check bottom face is at Z=0 ---
-        bot_face_z = result.faces("<Z").val().Center().z
-        assert abs(bot_face_z - 0.0) < TOL, \
-            f"Bottom face Z: expected 0, got {bot_face_z:.4f}"
-    
-        # --- Check square is rotated (no edges parallel to hex edges) ---
-        # Hex edges are at 0°, 60°, 120°, 180°, 240°, 300° from horizontal
-        # Square rotated 15° has edges at 15°, 75°, 105°, 165° — none match hex angles
-        # Verify by checking the square top face edges are not axis-aligned
-        sq_top_edges = result.faces(">Z").edges().vals()
-        for edge in sq_top_edges:
-            start = edge.startPoint()
-            end   = edge.endPoint()
-            dx = end.x - start.x
-            dy = end.y - start.y
-            length = math.sqrt(dx**2 + dy**2)
-            if length < TOL:
-                continue
-            angle_deg = math.degrees(math.atan2(dy, dx)) % 180
-            # Should not be 0° or 90° (axis-aligned)
-            assert abs(angle_deg) > 1.0 and abs(angle_deg - 90) > 1.0 and abs(angle_deg - 180) > 1.0, \
-                f"Square edge appears axis-aligned at angle {angle_deg:.2f}°"
-    
-        print(f"All assertions passed!")
-        print(f"  Hexagon: circumradius={hex_radius}, height={hex_height}")
-        print(f"  Square:  side={sq_side}, rotation={sq_angle}°, height={sq_height}")
-        print(f"  Total height: {expected_zlen}")
-        print(f"  Volume: {actual_vol:.2f} mm³")
-        print(f"  Planar faces: {n_planar}")
-        print(f"  BBox: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
+        print(f"[Final] All assertions passed!")
+        print(f"[Final] Volume: {actual_vol:.3f}")
+        print(f"[Final] BBox: {bb_final.xlen:.3f} x {bb_final.ylen:.3f} x {bb_final.zlen:.3f}")
+        print(f"[Final] Faces: {total_faces}, Solids: {solid_count}")
     
         return result
     
@@ -138,4 +153,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00997785/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00997785/gpt_generated.stl')

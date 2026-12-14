@@ -4,138 +4,187 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import math
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        R_outer = 20.0       # outer radius
-        R_inner = 16.0       # inner radius (slightly smaller, 4mm wall)
-        angle_deg = 60.0     # sector angle in degrees
-        height = 10.0        # extrusion height
-    
+        outer_radius = 30.0
+        inner_radius = 22.0   # marginally smaller radius for cutout
+        height = 10.0
+        angle_deg = 60.0      # minor sector angle (< 180°)
         angle_rad = math.radians(angle_deg)
     
-        # Key points on the annular sector profile
-        outer_start = (R_outer, 0.0)
-        outer_end   = (R_outer * math.cos(angle_rad), R_outer * math.sin(angle_rad))
-        inner_start = (R_inner, 0.0)
-        inner_end   = (R_inner * math.cos(angle_rad), R_inner * math.sin(angle_rad))
+        # Sector spans from -angle/2 to +angle/2 (symmetric about X axis)
+        half_angle = angle_deg / 2.0
+        half_rad = math.radians(half_angle)
     
-        # --- Step 1: Sketch the outer minor sector (60°, radius=20) and extrude ---
-        # This creates the solid "pie slice" shape
+        # Key points for outer sector (centered at origin, symmetric about X axis)
+        p_arc_start = (outer_radius * math.cos(-half_rad), outer_radius * math.sin(-half_rad))
+        p_arc_end   = (outer_radius * math.cos(half_rad),  outer_radius * math.sin(half_rad))
+        p_arc_mid   = (outer_radius, 0.0)
+    
+        print(f"[Params] outer_radius={outer_radius}, inner_radius={inner_radius}, height={height}, angle={angle_deg}°")
+        print(f"[Params] Outer arc start: {p_arc_start}")
+        print(f"[Params] Outer arc mid:   {p_arc_mid}")
+        print(f"[Params] Outer arc end:   {p_arc_end}")
+    
+        # --- Step 1: Create outer sector sketch and extrude ---
         outer_sector = (
             cq.Workplane("XY")
             .moveTo(0, 0)
-            .lineTo(outer_start[0], outer_start[1])
-            .radiusArc(outer_end, R_outer)
+            .lineTo(p_arc_start[0], p_arc_start[1])
+            .threePointArc(p_arc_mid, p_arc_end)
             .lineTo(0, 0)
             .close()
             .extrude(height)
         )
     
-        # --- Step 2: Sketch the inner sector (same angle, radius=16) ---
-        # Place it on the XY plane (same base), extrude same height, then subtract
-        # This hollows out the inside leaving a hollow-cylinder sector
-        inner_sector = (
-            cq.Workplane("XY")
+        # --- Debug: Step 1 ---
+        bb1 = outer_sector.val().BoundingBox()
+        vol1 = outer_sector.val().Volume()
+        expected_vol1 = (angle_deg / 360.0) * math.pi * outer_radius**2 * height
+        face_count1 = outer_sector.faces().size()
+        cyl_count1 = outer_sector.faces("%Cylinder").size()
+        print(f"\n[Step 1 - Outer Sector Extrude]")
+        print(f"  BBox: x=[{bb1.xmin:.2f}, {bb1.xmax:.2f}] xlen={bb1.xlen:.2f}")
+        print(f"  BBox: y=[{bb1.ymin:.2f}, {bb1.ymax:.2f}] ylen={bb1.ylen:.2f}")
+        print(f"  BBox: z=[{bb1.zmin:.2f}, {bb1.zmax:.2f}] zlen={bb1.zlen:.2f}")
+        print(f"  Volume: {vol1:.4f} (expected ~{expected_vol1:.4f})")
+        print(f"  Faces: {face_count1} (expected 5: top, bottom, 2 flat sides, 1 curved)")
+        print(f"  Cylindrical faces: {cyl_count1} (expected 1)")
+        print(f"  Volume {'PASS' if abs(vol1 - expected_vol1)/expected_vol1 < 0.01 else 'MISMATCH'}")
+        print(f"  Faces {'PASS' if face_count1 == 5 else 'MISMATCH'}")
+        print(f"  Cyl faces {'PASS' if cyl_count1 == 1 else 'MISMATCH'}")
+    
+        # --- Step 2: Create inner sector sketch on top face and cut downward ---
+        # Inner sector uses same angle but smaller radius — cuts from origin to inner_radius
+        p_inner_start = (inner_radius * math.cos(-half_rad), inner_radius * math.sin(-half_rad))
+        p_inner_end   = (inner_radius * math.cos(half_rad),  inner_radius * math.sin(half_rad))
+        p_inner_mid   = (inner_radius, 0.0)
+    
+        print(f"\n[Params] Inner arc start: {p_inner_start}")
+        print(f"[Params] Inner arc mid:   {p_inner_mid}")
+        print(f"[Params] Inner arc end:   {p_inner_end}")
+    
+        result = (
+            outer_sector
+            .faces(">Z")
+            .workplane()
             .moveTo(0, 0)
-            .lineTo(inner_start[0], inner_start[1])
-            .radiusArc(inner_end, R_inner)
+            .lineTo(p_inner_start[0], p_inner_start[1])
+            .threePointArc(p_inner_mid, p_inner_end)
             .lineTo(0, 0)
             .close()
-            .extrude(height)
+            .cutBlind(-height)
         )
     
-        # --- Step 3: Cut inner sector from outer sector ---
-        result = outer_sector.cut(inner_sector)
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        # The result is an arc-shaped wall: outer sector minus inner sector
+        # Volume = (angle/360) * pi * (R_outer^2 - R_inner^2) * height
+        expected_vol2 = (angle_deg / 360.0) * math.pi * (outer_radius**2 - inner_radius**2) * height
+        face_count2 = result.faces().size()
+        cyl_count2 = result.faces("%Cylinder").size()
+        print(f"\n[Step 2 - Inner Cutout]")
+        print(f"  BBox: x=[{bb2.xmin:.2f}, {bb2.xmax:.2f}] xlen={bb2.xlen:.2f}")
+        print(f"  BBox: y=[{bb2.ymin:.2f}, {bb2.ymax:.2f}] ylen={bb2.ylen:.2f}")
+        print(f"  BBox: z=[{bb2.zmin:.2f}, {bb2.zmax:.2f}] zlen={bb2.zlen:.2f}")
+        print(f"  Volume: {vol2:.4f} (expected ~{expected_vol2:.4f})")
+        print(f"  Faces: {face_count2} (expected 6: top, bottom, 2 flat radial sides, outer curve, inner curve)")
+        print(f"  Cylindrical faces: {cyl_count2} (expected 2: inner and outer)")
+        print(f"  Volume {'PASS' if abs(vol2 - expected_vol2)/expected_vol2 < 0.01 else 'MISMATCH'}")
+        print(f"  Faces {'PASS' if face_count2 == 6 else 'MISMATCH'}")
+        print(f"  Cyl faces {'PASS' if cyl_count2 == 2 else 'MISMATCH'}")
+    
+        # --- Debug: Point-in-solid checks ---
+        mid_z = height / 2.0
+        mid_radius = (inner_radius + outer_radius) / 2.0  # midpoint between inner and outer walls
+    
+        # A point at mid-radius along X axis (angle=0), mid-height — should be INSIDE the solid wall
+        point_in_wall = cq.Vector(mid_radius, 0, mid_z)
+        # A point inside the hollow cavity (well inside inner_radius) — should be OUTSIDE
+        point_in_cavity = cq.Vector(inner_radius * 0.5, 0, mid_z)
+        # A point beyond outer radius — should be OUTSIDE
+        point_outside = cq.Vector(outer_radius + 2.0, 0, mid_z)
+        # A point at 90° (outside the sector angle) — should be OUTSIDE
+        point_wrong_angle = cq.Vector(mid_radius * math.cos(math.radians(90)), 
+                                       mid_radius * math.sin(math.radians(90)), mid_z)
+    
+        solid_shape = result.val()
+        print(f"\n[Debug - Point checks]")
+        print(f"  Point in wall ({mid_radius:.1f}, 0, {mid_z}): isInside={solid_shape.isInside(point_in_wall)} (expected True)")
+        print(f"  Point in cavity ({inner_radius*0.5:.1f}, 0, {mid_z}): isInside={solid_shape.isInside(point_in_cavity)} (expected False)")
+        print(f"  Point outside ({outer_radius+2:.1f}, 0, {mid_z}): isInside={solid_shape.isInside(point_outside)} (expected False)")
+        print(f"  Point wrong angle: isInside={solid_shape.isInside(point_wrong_angle)} (expected False)")
     
         # --- Final object verification ---
-        TOL = 0.1
+        TOL = 0.01
+        bb = result.val().BoundingBox()
     
-        # Explicitly get the solid for geometry checks
-        solid = result.solids().val()
-        bb = solid.BoundingBox()
+        # Bounding box: X spans from inner_radius*cos(half_angle) to outer_radius
+        # xmin is the x-coordinate of the inner arc endpoints
+        expected_xmin = inner_radius * math.cos(half_rad)
+        expected_xmax = outer_radius
+        assert bb.xmin >= expected_xmin - 0.5, \
+            f"xmin should be >= {expected_xmin:.2f}, got {bb.xmin:.2f}"
+        assert abs(bb.xmax - expected_xmax) < 0.5, \
+            f"xmax should be ~{expected_xmax:.2f}, got {bb.xmax:.2f}"
     
-        # Bounding box checks
-        # X: from 0 to R_outer=20
-        assert abs(bb.xmin) < TOL, f"xmin expected ~0, got {bb.xmin}"
-        assert abs(bb.xmax - R_outer) < TOL, f"xmax expected ~{R_outer}, got {bb.xmax}"
+        # Y: symmetric about X axis, extent = outer_radius * sin(half_angle)
+        expected_y_extent = outer_radius * math.sin(half_rad)
+        assert abs(bb.ymax - expected_y_extent) < 0.5, \
+            f"ymax should be ~{expected_y_extent:.2f}, got {bb.ymax:.2f}"
+        assert abs(bb.ymin + expected_y_extent) < 0.5, \
+            f"ymin should be ~{-expected_y_extent:.2f}, got {bb.ymin:.2f}"
     
-        # Y: from 0 to R_outer * sin(60°) ≈ 17.32
-        expected_ymax = R_outer * math.sin(angle_rad)
-        assert abs(bb.ymin) < TOL, f"ymin expected ~0, got {bb.ymin}"
-        assert abs(bb.ymax - expected_ymax) < TOL, \
-            f"ymax expected ~{expected_ymax:.3f}, got {bb.ymax:.3f}"
+        # Z: from 0 to height
+        assert abs(bb.zmin) < TOL, f"zmin should be 0, got {bb.zmin}"
+        assert abs(bb.zmax - height) < TOL, f"zmax should be {height}, got {bb.zmax}"
+        assert abs(bb.zlen - height) < TOL, f"zlen should be {height}, got {bb.zlen}"
     
-        # Z: 0 to height=10
-        assert abs(bb.zmin) < TOL, f"zmin expected ~0, got {bb.zmin}"
-        assert abs(bb.zmax - height) < TOL, f"zmax expected ~{height}, got {bb.zmax}"
-    
-        # Volume: annular sector = 0.5 * angle_rad * (R_outer^2 - R_inner^2) * height
-        expected_vol = 0.5 * angle_rad * (R_outer**2 - R_inner**2) * height
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
+        # Volume: arc-wall = (angle/360) * pi * (R_outer^2 - R_inner^2) * height
+        expected_vol = (angle_deg / 360.0) * math.pi * (outer_radius**2 - inner_radius**2) * height
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
             f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # Exactly 1 solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
+        # Face count: top, bottom, 2 flat radial sides, 1 outer cylinder, 1 inner cylinder = 6
+        assert result.faces().size() == 6, \
+            f"Face count: expected 6, got {result.faces().size()}"
     
-        # 2 cylindrical faces: outer arc wall and inner arc wall
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 2, \
-            f"Expected 2 cylindrical faces (inner + outer arc), got {cyl_faces}"
+        # Cylindrical face count: 2 (inner and outer curved surfaces)
+        assert result.faces("%Cylinder").size() == 2, \
+            f"Cylindrical faces: expected 2, got {result.faces('%Cylinder').size()}"
     
-        # 4 planar faces: bottom, top, two flat radial sides
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 4, \
-            f"Expected 4 planar faces, got {planar_faces}"
+        # Top and bottom planar faces
+        assert result.faces(">Z").size() == 1, \
+            f"Top face: expected 1, got {result.faces('>Z').size()}"
+        assert result.faces("<Z").size() == 1, \
+            f"Bottom face: expected 1, got {result.faces('<Z').size()}"
     
-        # Total faces = 6
-        total_faces = result.faces().size()
-        assert total_faces == 6, \
-            f"Expected 6 total faces, got {total_faces}"
+        # Point-in-solid: mid-wall point should be inside
+        assert solid_shape.isInside(point_in_wall), \
+            f"Point at mid-radius ({mid_radius:.1f}, 0, {mid_z}) should be inside the solid wall"
     
-        # Hollowness: point at radius < R_inner should NOT be inside solid
-        inner_test_pt = (
-            8.0 * math.cos(math.radians(30)),
-            8.0 * math.sin(math.radians(30)),
-            5.0
-        )
-        assert not solid.isInside(inner_test_pt), \
-            f"Point inside inner radius should NOT be inside solid: {inner_test_pt}"
+        # Point-in-solid: cavity point should be outside
+        assert not solid_shape.isInside(point_in_cavity), \
+            f"Point inside hollow cavity ({inner_radius*0.5:.1f}, 0, {mid_z}) should NOT be inside solid"
     
-        # Point in the wall (R_inner < r < R_outer) should be inside
-        mid_r = (R_inner + R_outer) / 2.0  # 18mm
-        wall_test_pt = (
-            mid_r * math.cos(math.radians(30)),
-            mid_r * math.sin(math.radians(30)),
-            5.0
-        )
-        assert solid.isInside(wall_test_pt), \
-            f"Point in wall should be inside solid: {wall_test_pt}"
+        # Point-in-solid: point beyond outer radius should be outside
+        assert not solid_shape.isInside(point_outside), \
+            f"Point beyond outer radius ({outer_radius+2:.1f}, 0, {mid_z}) should NOT be inside solid"
     
-        # Point outside outer radius should NOT be inside
-        outer_test_pt = (
-            25.0 * math.cos(math.radians(30)),
-            25.0 * math.sin(math.radians(30)),
-            5.0
-        )
-        assert not solid.isInside(outer_test_pt), \
-            f"Point outside outer radius should NOT be inside solid: {outer_test_pt}"
+        # Point-in-solid: point at wrong angle should be outside
+        assert not solid_shape.isInside(point_wrong_angle), \
+            f"Point at 90° angle should NOT be inside solid (sector only spans ±{half_angle}°)"
     
-        print("All assertions passed!")
-        print(f"Volume: {actual_vol:.3f} mm³ (expected {expected_vol:.3f} mm³)")
-        print(f"Bounding box: x=[{bb.xmin:.2f},{bb.xmax:.2f}], "
-              f"y=[{bb.ymin:.2f},{bb.ymax:.2f}], z=[{bb.zmin:.2f},{bb.zmax:.2f}]")
-        print(f"Cylindrical faces: {cyl_faces}, Planar faces: {planar_faces}, "
-              f"Total: {total_faces}")
-    
+        print("\n[Final Verification] All assertions PASSED ✓")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00684841/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00684841/gpt_generated.stl')

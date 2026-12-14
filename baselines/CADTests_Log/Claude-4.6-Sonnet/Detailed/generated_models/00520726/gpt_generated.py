@@ -17,113 +17,155 @@ def create_cad()-> cq.Workplane:
     
         cyl_h = 0.116667
         cyl_d = 0.316667
-        cyl_r = cyl_d / 2.0
+        cyl_r = cyl_d / 2.0  # 0.158333
     
         cav_l = 0.411666
         cav_w = 0.411666
-        cav_depth = 0.533333
-        cav_recess = 0.05  # floor of cavity is 0.05 above bottom surface
+        cav_d = 0.533333
+        cav_recess = 0.05  # cavity bottom is 0.05 above the block bottom
     
-        # --- Step 1: Create rectangular block with bottom at Z=0 ---
-        # centered=False means block goes from (0,0,0) to (block_l, block_w, block_h)
-        # We'll use centered=(True,True,False) so it's centered in X,Y but starts at Z=0
-        result = cq.Workplane("XY").box(block_l, block_w, block_h, centered=(True, True, False))
+        # --- Step 1: Base rectangular block centered at origin ---
+        result = cq.Workplane("XY").box(block_l, block_w, block_h)
     
-        # --- Step 2: Add cylinder on top, centered on top face ---
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Block] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Block] Expected: {block_l} x {block_w} x {block_h}")
+        vol = result.val().Volume()
+        expected_vol = block_l * block_w * block_h
+        print(f"[Step 1 - Block] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        print(f"[Step 1 - Block] Faces: {result.faces().size()} (expected: 6)")
+        print(f"[Step 1 - Block] {'PASS' if abs(bb.xlen - block_l) < 0.001 and abs(bb.ylen - block_w) < 0.001 and abs(bb.zlen - block_h) < 0.001 else 'MISMATCH: block dimensions wrong'}")
+    
+        # --- Step 2: Add cylinder on top of block ---
+        # Top face of block is at z = block_h/2 = 0.316667
+        # Cylinder is centered on top face, extends upward
+        top_z = block_h / 2.0
         result = (
             result
-            .faces(">Z")
-            .workplane()
+            .faces(">Z").workplane()
             .circle(cyl_r)
             .extrude(cyl_h)
         )
     
-        # --- Step 3: Hollow out cavity from the bottom ---
-        # The cavity floor is at z = cav_recess = 0.05 (above bottom surface)
-        # The cavity extends upward: depth = 0.533333
-        # So cavity top is at z = 0.05 + 0.533333 = 0.583333
-        # We cut from the bottom face upward
-        # The cavity is centered in X,Y
-        # We create the cavity as a box cut from the bottom
-        # The cavity box: cav_l x cav_w x cav_depth, positioned so its bottom is at z=cav_recess
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Cylinder] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        expected_total_h = block_h + cyl_h
+        print(f"[Step 2 - Cylinder] Expected total height: {expected_total_h:.6f}")
+        print(f"[Step 2 - Cylinder] Expected XY span: {block_l} x {block_w} (block dominates)")
+        vol = result.val().Volume()
+        cyl_vol = math.pi * cyl_r**2 * cyl_h
+        expected_vol = block_l * block_w * block_h + cyl_vol
+        print(f"[Step 2 - Cylinder] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Cylinder] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 2 - Cylinder] {'PASS' if abs(bb.zlen - expected_total_h) < 0.001 else 'MISMATCH: total height wrong'}")
     
-        # Create a cutting solid: a box centered in X,Y, from z=cav_recess to z=cav_recess+cav_depth
-        cavity = (
-            cq.Workplane("XY")
-            .workplane(offset=cav_recess)
-            .box(cav_l, cav_w, cav_depth, centered=(True, True, False))
+        # --- Step 3: Hollow out cavity from bottom ---
+        # Cavity: 0.411666 x 0.411666 x 0.533333
+        # Recessed 0.05 from bottom → cavity bottom is 0.05 above block bottom
+        # Block bottom is at z = -block_h/2 = -0.316667
+        # Cavity bottom (in world coords, before translation) = -0.316667 + 0.05 = -0.266667
+        # Cavity top = -0.266667 + 0.533333 = +0.266666
+        # We cut from the bottom face upward
+        # The cavity is a box cut: we select bottom face, go up 0.05 (recess), then cut upward 0.533333
+        # Strategy: use bottom face workplane, offset up by cav_recess, then cut a box upward
+    
+        # Use bottom face workplane offset by cav_recess (into the solid)
+        result = (
+            result
+            .faces("<Z").workplane(offset=-cav_recess)
+            .rect(cav_l, cav_w)
+            .cutBlind(-cav_d)
         )
     
-        result = result.cut(cavity)
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 3 - Cavity] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 3 - Cavity] Expected: {block_l} x {block_w} x {expected_total_h:.6f}")
+        vol = result.val().Volume()
+        cav_vol = cav_l * cav_w * cav_d
+        expected_vol_with_cav = block_l * block_w * block_h + cyl_vol - cav_vol
+        print(f"[Step 3 - Cavity] Volume: {vol:.6f} (expected ~{expected_vol_with_cav:.6f})")
+        print(f"[Step 3 - Cavity] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Cavity] {'PASS' if abs(bb.xlen - block_l) < 0.001 and abs(bb.ylen - block_w) < 0.001 else 'MISMATCH: XY dimensions wrong'}")
     
-        # --- Step 4: The model is already aligned with base at Z=0 (centered=(True,True,False)) ---
-        # No additional translation needed since we built with bottom at Z=0
+        # --- Step 4: Translate so block bottom aligns with z=0 ---
+        # Current block bottom is at z = -block_h/2
+        # Shift up by block_h/2
+        shift_z = block_h / 2.0
+        result = result.translate((0, 0, shift_z))
+    
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 4 - Translate] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 4 - Translate] zmin={bb.zmin:.6f} (expected: 0.0)")
+        print(f"[Step 4 - Translate] zmax={bb.zmax:.6f} (expected: {block_h + cyl_h:.6f})")
+        print(f"[Step 4 - Translate] {'PASS' if abs(bb.zmin) < 0.001 else 'MISMATCH: base not at z=0'}")
+    
+        # Verify cavity position after translation
+        # Cavity bottom should be at z = cav_recess = 0.05
+        # Cavity top should be at z = cav_recess + cav_d = 0.05 + 0.533333 = 0.583333
+        # Check by probing inside the cavity
+        cavity_probe_z = cav_recess + cav_d / 2.0  # midpoint of cavity
+        probe_point = (0, 0, cavity_probe_z)
+        solid = result.val()
+        is_inside = solid.isInside(probe_point)
+        print(f"[Step 4 - Cavity check] Probe at cavity midpoint {probe_point}: isInside={is_inside} (expected: False = hollow)")
+    
+        # Probe just below cavity bottom (should be solid wall)
+        wall_probe = (0, 0, cav_recess / 2.0)
+        is_wall = solid.isInside(wall_probe)
+        print(f"[Step 4 - Wall check] Probe at wall {wall_probe}: isInside={is_wall} (expected: True = solid)")
     
         # --- Final object verification ---
         TOL = 0.001
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        bb = result.val().BoundingBox()
     
         # Bounding box checks
-        # X: centered, so -0.25 to +0.25
         assert abs(bb.xlen - block_l) < TOL, f"X length: expected {block_l}, got {bb.xlen}"
         assert abs(bb.ylen - block_w) < TOL, f"Y length: expected {block_w}, got {bb.ylen}"
-        # Z: from 0 to block_h + cyl_h
-        expected_zlen = block_h + cyl_h
-        assert abs(bb.zlen - expected_zlen) < TOL, f"Z length: expected {expected_zlen}, got {bb.zlen}"
-        assert abs(bb.zmin) < TOL, f"Z min (base at ground): expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - expected_zlen) < TOL, f"Z max: expected {expected_zlen}, got {bb.zmax}"
+        assert abs(bb.zlen - (block_h + cyl_h)) < TOL, f"Z length: expected {block_h + cyl_h:.6f}, got {bb.zlen:.6f}"
     
-        # X and Y centered
-        assert abs(bb.xmin + block_l/2) < TOL, f"X min: expected {-block_l/2}, got {bb.xmin}"
-        assert abs(bb.xmax - block_l/2) < TOL, f"X max: expected {block_l/2}, got {bb.xmax}"
-        assert abs(bb.ymin + block_w/2) < TOL, f"Y min: expected {-block_w/2}, got {bb.ymin}"
-        assert abs(bb.ymax - block_w/2) < TOL, f"Y max: expected {block_w/2}, got {bb.ymax}"
+        # Base at z=0
+        assert abs(bb.zmin) < TOL, f"Base Z: expected 0.0, got {bb.zmin}"
+    
+        # Top at block_h + cyl_h
+        expected_zmax = block_h + cyl_h
+        assert abs(bb.zmax - expected_zmax) < TOL, f"Top Z: expected {expected_zmax:.6f}, got {bb.zmax:.6f}"
     
         # Volume check
-        block_vol = block_l * block_w * block_h
+        vol = result.val().Volume()
         cyl_vol = math.pi * cyl_r**2 * cyl_h
-        cav_vol = cav_l * cav_w * cav_depth
-        expected_vol = block_vol + cyl_vol - cav_vol
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        cav_vol = cav_l * cav_w * cav_d
+        expected_vol = block_l * block_w * block_h + cyl_vol - cav_vol
+        # Allow 1% tolerance for floating point
+        assert abs(vol - expected_vol) / expected_vol < 0.01, f"Volume: expected {expected_vol:.6f}, got {vol:.6f}"
     
-        # Check cavity exists: a point inside the cavity should NOT be inside the solid
-        # Cavity center in X,Y is (0,0), at z = cav_recess + cav_depth/2
-        cav_center_z = cav_recess + cav_depth / 2.0
-        cavity_interior_point = cq.Vector(0, 0, cav_center_z)
-        assert not solid.isInside(cavity_interior_point), \
-            f"Cavity interior point {cavity_interior_point} should be outside solid (cavity should exist)"
+        # Cylindrical face (cylinder side)
+        cyl_face_count = result.faces("%Cylinder").size()
+        assert cyl_face_count >= 1, f"Cylindrical faces: expected >= 1, got {cyl_face_count}"
     
-        # Check cavity floor: point just above the floor (z = cav_recess + small epsilon) should be outside
-        just_above_floor = cq.Vector(0, 0, cav_recess + 0.001)
-        assert not solid.isInside(just_above_floor), \
-            f"Point just above cavity floor should be outside solid"
+        # Cavity is hollow (probe inside cavity should be outside solid)
+        cavity_mid_z = cav_recess + cav_d / 2.0
+        assert not result.val().isInside((0, 0, cavity_mid_z)), \
+            f"Cavity midpoint should be outside solid (hollow), but isInside=True"
     
-        # Check cavity recess: point below cavity floor (z = cav_recess/2) should be inside solid
-        below_cavity_floor = cq.Vector(0, 0, cav_recess / 2.0)
-        assert solid.isInside(below_cavity_floor), \
-            f"Point below cavity floor (z={cav_recess/2}) should be inside solid"
+        # Wall below cavity is solid
+        assert result.val().isInside((0, 0, cav_recess / 2.0)), \
+            f"Wall below cavity should be inside solid, but isInside=False"
     
-        # Check cylinder exists: point inside cylinder above block top should be inside solid
-        cyl_interior = cq.Vector(0, 0, block_h + cyl_h / 2.0)
-        assert solid.isInside(cyl_interior), \
-            f"Point inside cylinder should be inside solid"
+        # Cylinder top is at expected height
+        assert abs(bb.zmax - (block_h + cyl_h)) < TOL, \
+            f"Cylinder top: expected {block_h + cyl_h:.6f}, got {bb.zmax:.6f}"
     
-        # Check cylindrical face exists (the cylinder side)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, f"Expected at least 1 cylindrical face, got {cyl_faces}"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: x=[{bb.xmin:.4f}, {bb.xmax:.4f}], y=[{bb.ymin:.4f}, {bb.ymax:.4f}], z=[{bb.zmin:.4f}, {bb.zmax:.4f}]")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00520726/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00520726/gpt_generated.stl')

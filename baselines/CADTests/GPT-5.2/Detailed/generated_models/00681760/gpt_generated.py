@@ -10,56 +10,104 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # Parameters (units as given)
-        L = 0.525    # rectangle length (X)
-        W = 0.75     # rectangle width  (Y) and extrusion distance
-        H = 0.1125   # rectangle height (Z) and trapezium height in sketch (X-direction)
-        b_long = L   # trapezium longer base
-        b_short = 0.3
-        trap_h = H   # trapezium height (distance between bases in sketch)
+        # --- Parameters (units as given; treated as mm in CadQuery) ---
+        L = 0.525      # rectangle length (X)
+        W = 0.75       # extrusion width (Z, via extrude)
+        H = 0.1125     # rectangle height (profile Y)
     
-        # Base block: length along X, width along Y, height along Z
-        base = cq.Workplane("XY").box(L, W, H, centered=True)
+        trap_long = L      # longer base of trapezium
+        trap_short = 0.3   # shorter base
+        trap_h = H         # height of trapezium (profile Y)
     
-        # Build the attached trapezium on the top face.
-        # We sketch in the XZ plane (on top face, workplane is XY; we want a profile in XZ
-        # that will be extruded along Y). So we use a workplane on the top face and then
-        # transform so sketch plane is XZ with Y as extrusion direction.
-        #
-        # Easiest: use "front" (XZ) plane for the profile, then extrude along Y, and union
-        # with the base. Place the base so its top is at z=H/2, and align the trapezium so
-        # its short base lies on the top edge of the rectangle at z=H/2.
-        #
-        # Profile coordinates in XZ:
-        # - Rectangle occupies z in [-H/2, +H/2] and x in [-L/2, +L/2]
-        # - Trapezium sits on top: its short base lies at z=+H/2, centered in X.
-        #   Its long base lies at z=+H/2 + trap_h, with length b_long (=L).
-        x0s, x1s = -b_short/2, b_short/2
-        x0l, x1l = -b_long/2,  b_long/2
-        z_short = H/2
-        z_long  = H/2 + trap_h
+        # --- Step 1: Build 2D profile on XY plane (X=length, Y=height) ---
+        # Base rectangle: centered in X, from y=0..H
+        x0 = -L / 2
+        x1 =  L / 2
+        y0 = 0.0
+        y1 = H
+    
+        # Trapezium: smaller base attached to rectangle's top long edge at y=H
+        xs0 = -trap_short / 2
+        xs1 =  trap_short / 2
+    
+        xl0 = -trap_long / 2
+        xl1 =  trap_long / 2
+        y2 = H + trap_h
+    
+        # Single closed polygon for union outline of rectangle + trapezium
+        pts = [
+            (x0, y0),
+            (x1, y0),
+            (x1, y1),
+            (xs1, y1),
+            (xl1, y2),
+            (xl0, y2),
+            (xs0, y1),
+            (x0, y1),
+        ]
     
         profile = (
-            cq.Workplane("XZ")
-            # rectangle profile (base block cross-section)
-            .rect(L, H, centered=True)
-            # add trapezium attached to the top edge (short base at z=H/2)
-            .moveTo(x0s, z_short)
-            .lineTo(x1s, z_short)
-            .lineTo(x1l, z_long)
-            .lineTo(x0l, z_long)
+            cq.Workplane("XY")
+            .moveTo(*pts[0])
+            .lineTo(*pts[1])
+            .lineTo(*pts[2])
+            .lineTo(*pts[3])
+            .lineTo(*pts[4])
+            .lineTo(*pts[5])
+            .lineTo(*pts[6])
+            .lineTo(*pts[7])
             .close()
         )
     
-        # Extrude the combined profile along Y by the rectangle width
-        tiered = profile.extrude(W, both=True)
+        # --- Step 2: Extrude by width and translate to center in Z ---
+        # Older CQ: no centered= kwarg for extrude.
+        result = profile.extrude(W).translate((0, 0, -W / 2))
     
-        # The tiered solid already includes the base rectangle cross-section, so it is the final part.
-        # Ensure centered: extrude both=True centers along Y; profile is centered in X and Z.
-        return tiered
+        # --- Final object verification ---
+        TOL = 1e-4
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Overall extents
+        assert abs(bb.xlen - L) < TOL, f"Overall X length: expected {L}, got {bb.xlen}"
+        assert abs(bb.ylen - (H + trap_h)) < TOL, f"Overall Y height: expected {H+trap_h}, got {bb.ylen}"
+        assert abs(bb.zlen - W) < TOL, f"Overall Z width: expected {W}, got {bb.zlen}"
+    
+        # Centering / placement
+        assert abs((bb.xmin + bb.xmax) / 2) < TOL, f"X center: expected 0, got {(bb.xmin + bb.xmax)/2}"
+        assert abs((bb.zmin + bb.zmax) / 2) < TOL, f"Z center: expected 0, got {(bb.zmin + bb.zmax)/2}"
+        assert abs(bb.ymin - 0.0) < TOL, f"Y min: expected 0, got {bb.ymin}"
+        assert abs(bb.ymax - (H + trap_h)) < TOL, f"Y max: expected {H+trap_h}, got {bb.ymax}"
+    
+        # Volume check: volume = (2D profile area) * extrusion width
+        rect_area = L * H
+        trap_area = (trap_long + trap_short) / 2.0 * trap_h
+        expected_area = rect_area + trap_area
+        expected_vol = expected_area * W
+        actual_vol = solid.Volume()
+        assert abs(actual_vol - expected_vol) / expected_vol < 1e-3, (
+            f"Volume: expected {expected_vol}, got {actual_vol}"
+        )
+    
+        # For a prismatic extrusion of an 8-edge polygon:
+        # total faces = 2 caps + 8 side faces = 10, all planar
+        assert result.faces().size() == 10, f"Face count: expected 10, got {result.faces().size()}"
+        assert result.faces("%Plane").size() == 10, f"Planar face count: expected 10, got {result.faces('%Plane').size()}"
+        assert result.faces("%Cylinder").size() == 0, f"Cylindrical face count: expected 0, got {result.faces('%Cylinder').size()}"
+    
+        # Symmetry about X=0 and Z=0 (not about Y)
+        com = cq.Shape.centerOfMass(solid)
+        assert abs(com.x) < TOL, f"Center of mass X: expected ~0, got {com.x}"
+        assert abs(com.z) < TOL, f"Center of mass Z: expected ~0, got {com.z}"
+    
+        # COM Y should lie between 0 and total height; ensure it's plausible (and close to mid-height)
+        assert -TOL <= com.y <= (H + trap_h) + TOL, f"Center of mass Y in [0,{H+trap_h}]: expected in-range, got {com.y}"
+        assert abs(com.y - (H + trap_h) / 2) < 5e-3, f"Center of mass Y: expected ~{(H+trap_h)/2}, got {com.y}"
+    
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00681760/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_detailed_2/generation_20260227_130550/generated_models/00681760/gpt_generated.stl')

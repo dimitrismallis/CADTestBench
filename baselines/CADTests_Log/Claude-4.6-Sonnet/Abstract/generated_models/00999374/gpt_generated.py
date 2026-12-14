@@ -10,24 +10,17 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        # Irregular rhombus vertices (not a perfect rhombus - slightly skewed)
-        # Define 4 points for an irregular rhombus-like shape
-        # Points in 2D (XY plane)
+        # -----------------------------------------------------------------------
+        # Step 1: Define irregular rhombus vertices and create extruded rhombus
+        # An irregular rhombus (quadrilateral) - not a perfect rhombus but
+        # an irregular quadrilateral resembling a shovel bucket shape
+        # Vertices (in order): roughly diamond/rhombus-like but irregular
+        # -----------------------------------------------------------------------
         p1 = (0.0,   0.0)
-        p2 = (60.0,  15.0)
-        p3 = (50.0,  45.0)
-        p4 = (-10.0, 30.0)
+        p2 = (60.0,  10.0)
+        p3 = (70.0,  40.0)
+        p4 = (10.0,  35.0)
     
-        rhombus_thickness = 8.0   # extrusion depth of the blade
-    
-        # Rectangular arm parameters
-        arm_width  = 15.0
-        arm_height = 10.0
-        arm_length = 80.0
-    
-        # --- Step 1: Create the irregular rhombus blade ---
-        # Build the rhombus as a closed wire and extrude it
         rhombus = (
             cq.Workplane("XY")
             .moveTo(p1[0], p1[1])
@@ -35,144 +28,199 @@ def create_cad()-> cq.Workplane:
             .lineTo(p3[0], p3[1])
             .lineTo(p4[0], p4[1])
             .close()
-            .extrude(rhombus_thickness)
+            .extrude(8)  # 8mm thick extrusion (the bucket blade)
         )
     
-        # --- Step 2: Find the center of the top edge of the rhombus (the edge from p1 to p2) ---
-        # The edge from p1=(0,0) to p2=(60,15) on the bottom face (z=0)
-        # Center of this edge: midpoint of p1 and p2
-        edge_mid_x = (p1[0] + p2[0]) / 2.0   # = 30.0
-        edge_mid_y = (p1[1] + p2[1]) / 2.0   # = 7.5
-        edge_mid_z = 0.0  # on the bottom face
+        # --- Debug: Step 1 ---
+        bb1 = rhombus.val().BoundingBox()
+        vol1 = rhombus.val().Volume()
+        faces1 = rhombus.faces().size()
+        print(f"[Step 1 - Rhombus extrude] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - Rhombus extrude] Volume: {vol1:.2f}")
+        print(f"[Step 1 - Rhombus extrude] Faces: {faces1} (expected: 6)")
+        print(f"[Step 1 - Rhombus extrude] {'PASS' if faces1 == 6 and abs(bb1.zlen - 8) < 0.1 else 'MISMATCH'}")
     
-        # Direction vector along the edge p1->p2
-        dx = p2[0] - p1[0]  # 60
-        dy = p2[1] - p1[1]  # 15
-        edge_len = math.sqrt(dx*dx + dy*dy)
-        # Unit vector along edge
-        ux = dx / edge_len
-        uy = dy / edge_len
-        # Normal to edge in XY plane (perpendicular, pointing outward from rhombus)
-        # The rhombus interior is roughly at center (25, 22.5)
-        # Outward normal from edge p1->p2: rotate edge direction 90° clockwise
-        nx = uy   #  15/edge_len
-        ny = -ux  # -60/edge_len
-        # Check: does this point away from rhombus center?
-        cx_rhombus = (p1[0]+p2[0]+p3[0]+p4[0])/4  # 25
-        cy_rhombus = (p1[1]+p2[1]+p3[1]+p4[1])/4  # 22.5
-        # Vector from edge midpoint to rhombus center
-        to_center_x = cx_rhombus - edge_mid_x
-        to_center_y = cy_rhombus - edge_mid_y
-        # If dot product with normal is negative, normal points away (correct)
-        dot = nx * to_center_x + ny * to_center_y
-        if dot > 0:
-            # Flip normal to point outward
-            nx, ny = -nx, -ny
+        # -----------------------------------------------------------------------
+        # Step 2: Compute the attachment geometry
+        # We attach the arm to the extruded face corresponding to edge p1->p2
+        # (the bottom edge of the rhombus, roughly at y≈0..10)
+        # -----------------------------------------------------------------------
+        # Midpoint of edge p1->p2 in XY
+        mid_x = (p1[0] + p2[0]) / 2.0   # = 30.0
+        mid_y = (p1[1] + p2[1]) / 2.0   # = 5.0
+        mid_z = 4.0                       # mid-height of extrusion (z=0 to z=8)
     
-        # --- Step 3: Create the rectangular arm ---
-        # The arm extends outward from the center of the p1-p2 edge
-        # We'll place the arm on a workplane at the edge midpoint,
-        # oriented so the arm extends in the outward normal direction.
+        # Edge direction vector (p1 -> p2)
+        edge_dx = p2[0] - p1[0]  # 60
+        edge_dy = p2[1] - p1[1]  # 10
+        edge_len = math.sqrt(edge_dx**2 + edge_dy**2)
     
-        # The arm workplane: origin at edge midpoint, 
-        # arm extends along the outward normal direction in XY plane
-        # We need a workplane where:
-        #   - X axis is along the edge (ux, uy, 0)
-        #   - Y axis is up (0, 0, 1)  
-        #   - Z axis (normal) is along the outward normal (nx, ny, 0)
+        # Outward normal to this edge (perpendicular in XY, pointing away from interior)
+        interior_cx = (p1[0] + p2[0] + p3[0] + p4[0]) / 4.0  # 35
+        interior_cy = (p1[1] + p2[1] + p3[1] + p4[1]) / 4.0  # 21.25
     
-        arm_plane = cq.Plane(
-            origin=(edge_mid_x, edge_mid_y, rhombus_thickness / 2.0),
-            xDir=(ux, uy, 0),
-            normal=(nx, ny, 0)
-        )
+        # Two candidate normals (rotate edge 90°)
+        n1 = (edge_dy / edge_len, -edge_dx / edge_len)
+        n2 = (-edge_dy / edge_len, edge_dx / edge_len)
     
-        # Create the arm: a box centered on the workplane
-        # The arm extends arm_length in the normal direction (Z of arm_plane)
-        # arm_width along edge direction (X of arm_plane)
-        # arm_height in vertical direction (Y of arm_plane)
+        # Pick the one pointing away from interior centroid
+        # Test: from face midpoint, which normal points away from interior?
+        dot1 = (n1[0]) * (mid_x - interior_cx) + (n1[1]) * (mid_y - interior_cy)
+        dot2 = (n2[0]) * (mid_x - interior_cx) + (n2[1]) * (mid_y - interior_cy)
+        outward_n = n1 if dot1 < dot2 else n2  # pick the one more aligned with (face - interior)
+    
+        print(f"[Step 2 - Edge analysis] Edge p1->p2 midpoint: ({mid_x:.2f}, {mid_y:.2f}, {mid_z:.2f})")
+        print(f"[Step 2 - Edge analysis] Edge length: {edge_len:.2f}")
+        print(f"[Step 2 - Edge analysis] Outward normal: ({outward_n[0]:.4f}, {outward_n[1]:.4f})")
+        print(f"[Step 2 - Edge analysis] Interior centroid: ({interior_cx:.2f}, {interior_cy:.2f})")
+        # Verify outward normal points away from interior
+        dot_check = outward_n[0] * (mid_x - interior_cx) + outward_n[1] * (mid_y - interior_cy)
+        print(f"[Step 2 - Edge analysis] Dot with (face-interior): {dot_check:.4f} (should be negative = pointing away)")
+    
+        # -----------------------------------------------------------------------
+        # Step 3: Create the rectangular prism arm
+        # The arm extends outward from the face center along outward_n in XY plane.
+        # Arm dimensions: 80mm long (along outward_n), 12mm wide (along edge), 8mm tall (Z)
+        # 
+        # We build the arm using a workplane where:
+        #   - origin = face center (mid_x, mid_y, 0) at z=0 (bottom of rhombus)
+        #   - The arm box is placed in global coordinates using translate
+        # 
+        # Strategy: Build arm as a box on XY plane, then rotate and translate it
+        # to align with the outward normal direction.
+        # -----------------------------------------------------------------------
+        arm_length = 80.0   # extends outward from rhombus face
+        arm_width  = 12.0   # along the edge direction
+        arm_height = 8.0    # same height as rhombus extrusion (Z direction)
+    
+        # The arm center in global coords:
+        # - Start at face midpoint (mid_x, mid_y, mid_z)
+        # - Move arm_length/2 outward along outward_n
+        arm_center_x = mid_x + outward_n[0] * (arm_length / 2.0)
+        arm_center_y = mid_y + outward_n[1] * (arm_length / 2.0)
+        arm_center_z = mid_z  # same Z center as rhombus
+    
+        print(f"[Step 3 - Arm placement] Arm center: ({arm_center_x:.2f}, {arm_center_y:.2f}, {arm_center_z:.2f})")
+    
+        # Angle of outward normal from X axis (for rotation)
+        angle_deg = math.degrees(math.atan2(outward_n[1], outward_n[0]))
+        print(f"[Step 3 - Arm placement] Outward normal angle from X: {angle_deg:.2f} deg")
+    
+        # Build arm: start with a box aligned along X axis, then rotate to align with outward_n
+        # Box: length along X (arm_length), width along Y (arm_width), height along Z (arm_height)
+        # Centered at origin, then rotate about Z axis by angle_deg, then translate to arm_center
         arm = (
-            cq.Workplane(arm_plane)
-            .box(arm_width, arm_height, arm_length, centered=(True, True, False))
+            cq.Workplane("XY")
+            .box(arm_length, arm_width, arm_height)
+            .rotate((0, 0, 0), (0, 0, 1), angle_deg)
+            .translate((arm_center_x, arm_center_y, arm_center_z))
         )
     
-        # --- Step 4: Union the rhombus blade and the arm ---
+        # --- Debug: Step 3 ---
+        bb_arm = arm.val().BoundingBox()
+        vol_arm = arm.val().Volume()
+        faces_arm = arm.faces().size()
+        print(f"[Step 3 - Arm box] BoundingBox: x={bb_arm.xlen:.2f}, y={bb_arm.ylen:.2f}, z={bb_arm.zlen:.2f}")
+        print(f"[Step 3 - Arm box] Center: ({arm.val().Center().x:.2f}, {arm.val().Center().y:.2f}, {arm.val().Center().z:.2f})")
+        print(f"[Step 3 - Arm box] Volume: {vol_arm:.2f} (expected: {arm_length * arm_width * arm_height:.2f})")
+        print(f"[Step 3 - Arm box] Faces: {faces_arm} (expected: 6)")
+        print(f"[Step 3 - Arm box] {'PASS' if faces_arm == 6 and abs(vol_arm - arm_length*arm_width*arm_height) < 1.0 else 'MISMATCH'}")
+    
+        # -----------------------------------------------------------------------
+        # Step 4: Union the arm with the rhombus
+        # -----------------------------------------------------------------------
         result = rhombus.union(arm)
     
-        # --- Final object verification ---
-        TOL = 0.5  # generous tolerance for complex geometry
+        # --- Debug: Step 4 ---
+        bb_final = result.val().BoundingBox()
+        vol_final = result.val().Volume()
+        faces_final = result.faces().size()
+        print(f"[Step 4 - Union] BoundingBox: x={bb_final.xlen:.2f}, y={bb_final.ylen:.2f}, z={bb_final.zlen:.2f}")
+        print(f"[Step 4 - Union] Volume: {vol_final:.2f}")
+        print(f"[Step 4 - Union] Faces: {faces_final}")
+        expected_vol_approx = vol1 + vol_arm
+        print(f"[Step 4 - Union] Expected approx volume (no overlap): {expected_vol_approx:.2f}")
+        print(f"[Step 4 - Union] Volume ratio (actual/expected): {vol_final/expected_vol_approx:.4f}")
+        print(f"[Step 4 - Union] {'PASS' if vol_final > 0 and vol_final <= expected_vol_approx * 1.01 else 'MISMATCH'}")
     
-        # Check that we have a single solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
+        # -----------------------------------------------------------------------
+        # Step 5: Verify attachment - check a point inside the arm
+        # -----------------------------------------------------------------------
+        # A point 20mm along the arm from the face center
+        test_pt_x = mid_x + outward_n[0] * 20.0
+        test_pt_y = mid_y + outward_n[1] * 20.0
+        test_pt_z = mid_z
+        print(f"[Step 5 - Arm interior test] Test point: ({test_pt_x:.2f}, {test_pt_y:.2f}, {test_pt_z:.2f})")
+        is_inside = result.val().isInside(cq.Vector(test_pt_x, test_pt_y, test_pt_z))
+        print(f"[Step 5 - Arm interior test] Point inside result: {is_inside} (expected: True)")
+        print(f"[Step 5 - Arm interior test] {'PASS' if is_inside else 'MISMATCH'}")
     
-        # Bounding box checks
-        bb = result.val().BoundingBox()
+        # -----------------------------------------------------------------------
+        # Final object verification
+        # -----------------------------------------------------------------------
+        TOL = 0.5
     
-        # The rhombus spans x: -10 to 60, y: 0 to 45, z: 0 to 8
-        # The arm extends outward from edge p1-p2 in direction (nx, ny)
-        # arm_length = 80, so arm extends significantly in that direction
+        # 1. Positive volume
+        assert vol_final > 0, f"Final volume must be positive, got {vol_final}"
     
-        # X extent: rhombus goes from -10 to 60 (70 wide), arm adds more
-        assert bb.xlen > 60, f"X extent should be > 60, got {bb.xlen:.2f}"
+        # 2. Union volume <= sum of parts (no overlap inflation)
+        assert vol_final <= vol1 + vol_arm + TOL, \
+            f"Union volume {vol_final:.2f} exceeds sum of parts {vol1 + vol_arm:.2f}"
     
-        # Y extent: rhombus goes from 0 to 45, arm may extend below 0
-        assert bb.ylen > 20, f"Y extent should be > 20, got {bb.ylen:.2f}"
+        # 3. Union volume > either part alone
+        assert vol_final > vol1, \
+            f"Union volume {vol_final:.2f} should exceed rhombus volume {vol1:.2f}"
+        assert vol_final > vol_arm, \
+            f"Union volume {vol_final:.2f} should exceed arm volume {vol_arm:.2f}"
     
-        # Z extent: rhombus is 8 thick, arm is 10 tall centered at z=4
-        assert abs(bb.zlen - arm_height) < TOL or bb.zlen >= rhombus_thickness, \
-            f"Z extent should be >= {rhombus_thickness}, got {bb.zlen:.2f}"
+        # 4. Z extent should be 8mm (both rhombus and arm have same height)
+        assert abs(bb_final.zlen - 8.0) < TOL, \
+            f"Z extent expected ~8mm, got {bb_final.zlen:.2f}"
     
-        # Volume check
-        # Rhombus area using shoelace formula
-        pts = [p1, p2, p3, p4]
-        n = len(pts)
-        area_rhombus = 0.0
-        for i in range(n):
-            j = (i + 1) % n
-            area_rhombus += pts[i][0] * pts[j][1]
-            area_rhombus -= pts[j][0] * pts[i][1]
-        area_rhombus = abs(area_rhombus) / 2.0
-        vol_rhombus = area_rhombus * rhombus_thickness
-        vol_arm = arm_width * arm_height * arm_length
+        # 5. X extent should be at least 60mm (rhombus width)
+        assert bb_final.xlen >= 60.0, \
+            f"X extent expected >= 60mm, got {bb_final.xlen:.2f}"
     
-        # The union volume is less than or equal to sum (overlap at attachment)
-        expected_vol_max = vol_rhombus + vol_arm
-        expected_vol_min = max(vol_rhombus, vol_arm)
-        actual_vol = result.val().Volume()
+        # 6. More than 6 faces (union of two boxes)
+        assert faces_final > 6, \
+            f"Union should have more than 6 faces, got {faces_final}"
     
-        assert actual_vol > expected_vol_min * 0.5, \
-            f"Volume too small: expected > {expected_vol_min*0.5:.1f}, got {actual_vol:.1f}"
-        assert actual_vol <= expected_vol_max * 1.01, \
-            f"Volume too large: expected <= {expected_vol_max*1.01:.1f}, got {actual_vol:.1f}"
+        # 7. Arm volume correct
+        expected_arm_vol = arm_length * arm_width * arm_height
+        assert abs(vol_arm - expected_arm_vol) < 1.0, \
+            f"Arm volume expected {expected_arm_vol:.2f}, got {vol_arm:.2f}"
     
-        # Check cylindrical faces (should be 0 - no holes)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, f"Expected 0 cylindrical faces, got {cyl_faces}"
+        # 8. Rhombus Z thickness is 8mm
+        assert abs(bb1.zlen - 8.0) < TOL, \
+            f"Rhombus Z thickness expected 8mm, got {bb1.zlen:.2f}"
     
-        # Check that the object has planar faces only
-        plane_faces = result.faces("%Plane").size()
-        assert plane_faces >= 6, f"Expected at least 6 planar faces, got {plane_faces}"
+        # 9. Interior point of rhombus is inside final object
+        rhombus_mid = cq.Vector(35, 21, 4)
+        assert result.val().isInside(rhombus_mid), \
+            f"Final object should contain rhombus interior point"
     
-        # Check center of mass is roughly between the two components
-        com = cq.Shape.centerOfMass(result.val())
-        # COM should be somewhere in the combined region
-        assert bb.xmin <= com.x <= bb.xmax, \
-            f"COM x={com.x:.2f} outside bbox [{bb.xmin:.2f}, {bb.xmax:.2f}]"
-        assert bb.ymin <= com.y <= bb.ymax, \
-            f"COM y={com.y:.2f} outside bbox [{bb.ymin:.2f}, {bb.ymax:.2f}]"
-        assert bb.zmin <= com.z <= bb.zmax, \
-            f"COM z={com.z:.2f} outside bbox [{bb.zmin:.2f}, {bb.zmax:.2f}]"
+        # 10. Point 20mm along arm from face center is inside final object
+        arm_test_pt = cq.Vector(test_pt_x, test_pt_y, test_pt_z)
+        assert result.val().isInside(arm_test_pt), \
+            f"Final object should contain arm interior point ({test_pt_x:.2f}, {test_pt_y:.2f}, {test_pt_z:.2f})"
     
-        print(f"✓ Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"✓ Volume: {actual_vol:.2f} (rhombus={vol_rhombus:.2f}, arm={vol_arm:.2f})")
-        print(f"✓ Planar faces: {plane_faces}")
-        print(f"✓ Center of mass: ({com.x:.2f}, {com.y:.2f}, {com.z:.2f})")
+        # 11. The arm center should be outside the rhombus bounding box
+        # (arm extends outward, so its center should be beyond the rhombus boundary)
+        arm_ctr = arm.val().Center()
+        print(f"[Final check] Arm center: ({arm_ctr.x:.2f}, {arm_ctr.y:.2f}, {arm_ctr.z:.2f})")
+        # The arm center should be at approximately (arm_center_x, arm_center_y, arm_center_z)
+        assert abs(arm_ctr.x - arm_center_x) < TOL, \
+            f"Arm center X: expected {arm_center_x:.2f}, got {arm_ctr.x:.2f}"
+        assert abs(arm_ctr.y - arm_center_y) < TOL, \
+            f"Arm center Y: expected {arm_center_y:.2f}, got {arm_ctr.y:.2f}"
+        assert abs(arm_ctr.z - arm_center_z) < TOL, \
+            f"Arm center Z: expected {arm_center_z:.2f}, got {arm_ctr.z:.2f}"
     
+        print("[Final verification] All assertions PASSED")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00999374/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00999374/gpt_generated.stl')

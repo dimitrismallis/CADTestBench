@@ -10,122 +10,181 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        W = 50.0        # total width of the U-shape
-        H = 30.0        # total height of the U-shape
-        h = 5.0         # thickness of the horizontal section
-        col_w = 2 * h   # column width = 10 mm (twice horizontal thickness)
-        D = 40.0        # extrusion depth
-        hole_d = 6.0    # diameter of the circular hole
+        W = 60.0          # total width
+        H = 40.0          # total height
+        h = 5.0           # horizontal section thickness
+        col_w = 2 * h     # column width = 10 mm (twice horizontal thickness)
+        col_h = H - h     # column height = 35 mm
+        D = 30.0          # extrusion depth
+        hole_d = 8.0      # hole diameter
     
-        # Derived dimensions
-        inner_w = W - 2 * col_w   # 30 mm - width of the inner cutout
-        inner_h = H - h            # 25 mm - height of the inner cutout (column height)
+        inner_w = W - 2 * col_w   # 40 mm (gap between columns)
+        inner_h = col_h            # 35 mm (height of inner cutout)
     
-        # --- Step 1: Create the full bounding box ---
-        # The U-shape: horizontal bar on top (thickness h), two columns on sides (width col_w)
-        # We build it as a full box then subtract the inner rectangular cutout
-        # Oriented so the U opens downward (inverted table):
-        #   - Horizontal bar spans full width W, thickness h, at the top
-        #   - Two columns hang down from the bar, each col_w wide, inner_h tall
-        # The object sits with its base at Z=0, extends to Z=D in depth
+        # U-shape area = total rect - inner cutout
+        u_area = W * H - inner_w * inner_h  # 60*40 - 40*35 = 2400 - 1400 = 1000
     
-        # Full outer box: W x H x D
-        result = cq.Workplane("XY").box(W, H, D)
+        print(f"[Params] W={W}, H={H}, h={h}, col_w={col_w}, col_h={col_h}, D={D}")
+        print(f"[Params] inner_w={inner_w}, inner_h={inner_h}, u_area={u_area}")
+        print(f"[Params] Expected volume (no hole): {u_area * D:.2f}")
     
-        # --- Step 2: Subtract the inner rectangular cutout to form the U-shape ---
-        # The cutout is centered in X, at the bottom of the shape (open bottom)
-        # Cutout dimensions: inner_w x inner_h, centered in X, aligned to bottom in Y
-        # In the centered box, bottom face is at Y = -H/2
-        # Cutout goes from Y = -H/2 up to Y = -H/2 + inner_h = H/2 - h
-        # Cutout is centered in X (x from -inner_w/2 to inner_w/2)
-        # Cutout goes full depth in Z
+        # --- Step 1: Draw U-shape as a closed 2D profile in XY plane ---
+        # Profile: x=width (-W/2 to W/2), y=height (0 to H)
+        # Horizontal bar: y=0 to y=h, full width
+        # Left column:  x=-W/2 to x=-(W/2-col_w), y=h to y=H
+        # Right column: x=(W/2-col_w) to x=W/2,   y=h to y=H
+        # Inner cutout: x=-(W/2-col_w) to x=(W/2-col_w), y=h to y=H (open top)
     
-        # Place a box for the cutout: centered in X, bottom-aligned in Y
-        # The cutout box center in Y: -H/2 + inner_h/2 = -H/2 + (H-h)/2 = -h/2
-        cutout = cq.Workplane("XY").box(inner_w, inner_h, D)
-        # Move cutout so its bottom aligns with the bottom of the main box
-        # Main box bottom: Y = -H/2; cutout height = inner_h
-        # Cutout center Y = -H/2 + inner_h/2
-        cutout_center_y = -H / 2 + inner_h / 2
-        cutout = cutout.translate((0, cutout_center_y, 0))
+        pts = [
+            (-W/2,           0),   # 0: bottom-left outer
+            ( W/2,           0),   # 1: bottom-right outer
+            ( W/2,           H),   # 2: top-right outer
+            ( W/2 - col_w,   H),   # 3: top-right inner
+            ( W/2 - col_w,   h),   # 4: inner-right, top of horizontal bar
+            (-(W/2 - col_w), h),   # 5: inner-left, top of horizontal bar
+            (-(W/2 - col_w), H),   # 6: top-left inner
+            (-W/2,           H),   # 7: top-left outer
+        ]
     
-        result = result.cut(cutout)
-    
-        # --- Step 3: Add a circular hole at the center of the horizontal surface ---
-        # The horizontal surface (top face of the U, the "table surface" when inverted)
-        # is the face at maximum Y (Y = H/2)
-        # The hole goes through the horizontal bar (thickness h in Y direction)
-        # Hole is centered at X=0, Z=0 (center of the top face)
         result = (
-            result
-            .faces(">Y")
-            .workplane()
-            .hole(hole_d)
+            cq.Workplane("XY")
+            .moveTo(pts[0][0], pts[0][1])
+            .lineTo(pts[1][0], pts[1][1])
+            .lineTo(pts[2][0], pts[2][1])
+            .lineTo(pts[3][0], pts[3][1])
+            .lineTo(pts[4][0], pts[4][1])
+            .lineTo(pts[5][0], pts[5][1])
+            .lineTo(pts[6][0], pts[6][1])
+            .lineTo(pts[7][0], pts[7][1])
+            .close()
         )
     
-        # --- Final object verification ---
-        TOL = 0.1
+        # --- Debug: Step 1 ---
+        wire_size = result.size()
+        print(f"[Step 1 - U-shape wire] Stack size: {wire_size}")
+        print(f"[Step 1 - U-shape wire] Expected: 1 wire on stack")
+        print(f"[Step 1 - U-shape wire] {'PASS' if wire_size == 1 else 'MISMATCH: unexpected stack size'}")
     
-        # Check bounding box
+        # --- Step 2: Extrude the U-shape in +Z direction ---
+        result = result.extrude(D)
+    
+        # --- Debug: Step 2 ---
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - W) < TOL, f"X length: expected {W}, got {bb.xlen}"
-        assert abs(bb.ylen - H) < TOL, f"Y length: expected {H}, got {bb.ylen}"
-        assert abs(bb.zlen - D) < TOL, f"Z length: expected {D}, got {bb.zlen}"
+        vol = result.val().Volume()
+        expected_vol = u_area * D  # 1000 * 30 = 30000
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected BBox: x={W:.2f}, y={H:.2f}, z={D:.2f}")
+        print(f"[Step 2 - Extrude] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 2 - Extrude] Face count: {face_count} (expected 10 for 8-vertex U-shape extrusion)")
+        print(f"[Step 2 - Extrude] BBox {'PASS' if abs(bb.xlen-W)<0.1 and abs(bb.ylen-H)<0.1 and abs(bb.zlen-D)<0.1 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Volume {'PASS' if abs(vol - expected_vol) < 1.0 else 'MISMATCH'}")
     
-        # Check volume:
-        # U-shape cross-section area = W*H - inner_w*inner_h
-        u_area = W * H - inner_w * inner_h
-        # Hole goes through the horizontal bar only (thickness h in Y)
-        hole_vol = math.pi * (hole_d / 2) ** 2 * h
-        expected_vol = u_area * D - hole_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # --- Step 3: Add circular hole through the horizontal surface ---
+        # The horizontal bar bottom face is at y=0 (global), normal = -Y.
+        # After extrusion, the solid spans z=0 to z=D=30.
+        # We need the hole centered at x=0, z=D/2=15 (center of the bar in depth).
+        #
+        # Use centerOption="CenterOfMass" so the workplane origin lands at the
+        # center of mass of the bottom face: (x=0, y=0, z=D/2=15).
+        # Then .hole(hole_d, h) drills depth h=5 into the solid in +Y direction.
     
-        # Check cylindrical face exists (the hole)
+        result = (
+            result
+            .faces("<Y")                              # bottom face of horizontal bar (y=0)
+            .workplane(centerOption="CenterOfMass")   # origin at face center of mass: (0, 0, 15)
+            .hole(hole_d, h)                          # drill hole: diameter=8, depth=5 (through bar)
+        )
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        hole_vol = math.pi * (hole_d / 2) ** 2 * h   # π * 4² * 5 = 251.33
+        expected_vol_with_hole = expected_vol - hole_vol
         cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, f"Expected at least 1 cylindrical face (hole), got {cyl_faces}"
+        print(f"[Step 3 - Hole] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 3 - Hole] Volume: {vol:.2f}, Expected: {expected_vol_with_hole:.2f}")
+        print(f"[Step 3 - Hole] Hole volume removed: {expected_vol - vol:.2f}, Expected hole vol: {hole_vol:.2f}")
+        print(f"[Step 3 - Hole] Cylindrical faces: {cyl_faces} (expected 1)")
+        print(f"[Step 3 - Hole] Volume {'PASS' if abs(vol - expected_vol_with_hole) < 2.0 else 'MISMATCH'}")
+        print(f"[Step 3 - Hole] Cylinder faces {'PASS' if cyl_faces == 1 else 'MISMATCH'}")
     
-        # Check circular edges exist (hole boundary)
-        circ_edges = result.edges("%Circle").size()
-        assert circ_edges >= 2, f"Expected at least 2 circular edges (hole top/bottom), got {circ_edges}"
+        if cyl_faces >= 1:
+            cyl_center = result.faces("%Cylinder").val().Center()
+            print(f"[Step 3 - Hole] Cylinder face center: ({cyl_center.x:.2f}, {cyl_center.y:.2f}, {cyl_center.z:.2f})")
+            print(f"[Step 3 - Hole] Expected center: (0.00, {h/2:.2f}, {D/2:.2f})")
+            print(f"[Step 3 - Hole] Center {'PASS' if abs(cyl_center.x)<0.5 and abs(cyl_center.y-h/2)<0.5 and abs(cyl_center.z-D/2)<0.5 else 'MISMATCH'}")
     
-        # Check the hole is centered in X and Z
+        # --- Final object verification ---
+        TOL = 0.5
+    
+        # Bounding box
+        bb = result.val().BoundingBox()
+        assert abs(bb.xlen - W) < TOL, \
+            f"X extent: expected {W}, got {bb.xlen:.3f}"
+        assert abs(bb.ylen - H) < TOL, \
+            f"Y extent: expected {H}, got {bb.ylen:.3f}"
+        assert abs(bb.zlen - D) < TOL, \
+            f"Z extent: expected {D}, got {bb.zlen:.3f}"
+    
+        # Volume: U-shape volume minus cylindrical hole through horizontal bar
+        vol = result.val().Volume()
+        hole_vol = math.pi * (hole_d / 2) ** 2 * h
+        expected_vol_final = u_area * D - hole_vol
+        assert abs(vol - expected_vol_final) < 2.0, \
+            f"Volume: expected ~{expected_vol_final:.2f}, got {vol:.2f}"
+    
+        # Cylindrical face count (the hole wall)
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count == 1, \
+            f"Cylindrical faces: expected 1, got {cyl_count}"
+    
+        # Hole center: should be at x=0, y=h/2, z=D/2
         cyl_face = result.faces("%Cylinder").val()
         cyl_center = cyl_face.Center()
-        assert abs(cyl_center.x) < TOL, f"Hole center X: expected 0, got {cyl_center.x}"
-        assert abs(cyl_center.z) < TOL, f"Hole center Z: expected 0, got {cyl_center.z}"
+        print(f"[Final] Cylinder face center: ({cyl_center.x:.2f}, {cyl_center.y:.2f}, {cyl_center.z:.2f})")
+        assert abs(cyl_center.x) < TOL, \
+            f"Hole center X: expected 0, got {cyl_center.x:.3f}"
+        assert abs(cyl_center.y - h / 2) < TOL, \
+            f"Hole center Y: expected {h/2:.2f}, got {cyl_center.y:.3f}"
+        assert abs(cyl_center.z - D / 2) < TOL, \
+            f"Hole center Z: expected {D/2:.2f}, got {cyl_center.z:.3f}"
     
-        # Check the hole is in the horizontal bar - center Y should be near H/2 - h/2
-        expected_hole_y = H / 2 - h / 2
-        assert abs(cyl_center.y - expected_hole_y) < TOL, \
-            f"Hole center Y: expected {expected_hole_y}, got {cyl_center.y}"
+        # Total face count: 10 (U-shape extrusion) + 1 cylinder + 2 circles = 13
+        total_faces = result.faces().size()
+        print(f"[Final] Total faces: {total_faces}")
+        assert total_faces >= 10, \
+            f"Total faces: expected >= 10, got {total_faces}"
     
-        # Verify the hole radius via circular edge bounding box
-        circ_edge = result.edges("%Circle").val()
-        edge_bb = circ_edge.BoundingBox()
-        radius = edge_bb.xlen / 2
-        assert abs(radius - hole_d / 2) < TOL, f"Hole radius: expected {hole_d/2}, got {radius}"
+        # Verify hole: point at center of hole should NOT be inside solid
+        hole_center_point = (0, h / 2, D / 2)
+        is_inside = result.val().isInside(hole_center_point)
+        assert not is_inside, \
+            f"Point at hole center {hole_center_point} should NOT be inside solid, got isInside={is_inside}"
     
-        # Verify the U-shape has the correct number of planar faces
-        # Expected planar faces: 
-        #   outer: top(1) + bottom(2 column bottoms) + front(3) + back(3) + left(1) + right(1) = 11
-        #   plus 2 circular faces from hole = 13 total faces
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 8, f"Expected at least 8 planar faces, got {planar_faces}"
+        # Verify horizontal bar material away from hole IS inside solid
+        bar_point = (W / 4, h / 2, D / 2)
+        is_bar_inside = result.val().isInside(bar_point)
+        assert is_bar_inside, \
+            f"Point in horizontal bar {bar_point} should be inside solid, got isInside={is_bar_inside}"
     
-        print("All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"  Volume: {actual_vol:.2f} mm³ (expected {expected_vol:.2f})")
-        print(f"  U-shape area: {u_area:.2f} mm²")
-        print(f"  Cylindrical faces: {cyl_faces}")
-        print(f"  Circular edges: {circ_edges}")
-        print(f"  Planar faces: {planar_faces}")
+        # Verify column material IS inside solid
+        col_point = (-W / 2 + col_w / 2, H / 2 + h, D / 2)
+        is_col_inside = result.val().isInside(col_point)
+        assert is_col_inside, \
+            f"Point in left column {col_point} should be inside solid, got isInside={is_col_inside}"
     
+        # Verify inner gap (between columns, above bar) is NOT inside solid
+        gap_point = (0, H / 2 + h, D / 2)
+        is_gap_inside = result.val().isInside(gap_point)
+        assert not is_gap_inside, \
+            f"Point in inner gap {gap_point} should NOT be inside solid, got isInside={is_gap_inside}"
+    
+        print("[Final] All assertions PASSED")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00996001/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00996001/gpt_generated.stl')

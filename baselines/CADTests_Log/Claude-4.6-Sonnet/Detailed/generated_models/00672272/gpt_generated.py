@@ -10,119 +10,115 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_length = 0.647727   # X direction
-        rect_width  = 0.051136   # Y direction
-        rect_height = 0.025568   # Z direction
+        base_L = 0.647727   # length (X)
+        base_W = 0.051136   # width (Y)
+        base_H = 0.025568   # height (Z)
     
-        sq_length = rect_length / 16   # ≈ 0.040483
-        sq_width  = rect_width         # = 0.051136
-        sq_height = rect_height / 3    # ≈ 0.008523
+        sq_L = base_L / 16  # ≈ 0.040483 (length of small square in X)
+        sq_W = base_W       # 0.051136 (width same as rectangle)
+        sq_H = base_H / 3   # ≈ 0.008523 (height of small square)
     
-        # --- Step 1: Base rectangle (centered at origin) ---
-        result = cq.Workplane("XY").box(rect_length, rect_width, rect_height)
+        print(f"[Params] base: L={base_L}, W={base_W}, H={base_H}")
+        print(f"[Params] square: L={sq_L:.6f}, W={sq_W:.6f}, H={sq_H:.6f}")
     
-        # --- Step 2: Two small squares on top of the shorter edges ---
-        # The base rectangle spans X: [-rect_length/2, +rect_length/2]
-        # Each square is placed so its outer face aligns with the short edge of the rectangle.
-        # Square center X = ±(rect_length/2 - sq_length/2)
-        sq_cx_pos = rect_length / 2 - sq_length / 2
-        sq_cx_neg = -(rect_length / 2 - sq_length / 2)
+        # --- Step 1: Base rectangle box, centered at origin ---
+        base = cq.Workplane("XY").box(base_L, base_W, base_H)
     
-        # Squares sit on top of the base rectangle (z starts at rect_height/2)
-        # We work on the top face and place boxes
-        sq_z_center = rect_height / 2 + sq_height / 2
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = base_L * base_W * base_H
+        print(f"[Step 1 - Base] BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Base] Expected: x={base_L}, y={base_W}, z={base_H}")
+        print(f"[Step 1 - Base] Volume: {vol:.8f}, Expected: {expected_vol:.8f}")
+        print(f"[Step 1 - Base] Faces: {base.faces().size()} (expected 6)")
+        print(f"[Step 1 - Base] {'PASS' if abs(bb.xlen - base_L) < 1e-4 and abs(bb.ylen - base_W) < 1e-4 and abs(bb.zlen - base_H) < 1e-4 else 'MISMATCH: base dimensions wrong'}")
     
-        # Positive X end square
+        # --- Step 2: Two small squares on top of the short edges ---
+        # The squares are centered on the short edges of the base rectangle.
+        # Short edges are at X = ±base_L/2, centered in Y.
+        # The squares sit on top of the base (Z starts at base_H/2).
+        # Center of each square in X: ±(base_L/2 - sq_L/2) so they are flush with the ends.
+        # Actually "on the center of the shorter edges" = centered at the short face,
+        # so square center X = ±base_L/2, half inside, half outside.
+        # But more natural: squares are ON TOP of the base at the ends, fully within the base footprint.
+        # Let's place them so their outer edge aligns with the base's short edge:
+        # center_x = ±(base_L/2 - sq_L/2)
+    
+        center_x_pos = base_L / 2 - sq_L / 2   # positive end
+        center_x_neg = -(base_L / 2 - sq_L / 2) # negative end
+        center_z = base_H / 2 + sq_H / 2        # on top of base
+    
+        print(f"[Step 2] Square centers: x=±{center_x_pos:.6f}, z={center_z:.6f}")
+    
+        # Create positive-end square
         sq_pos = (
             cq.Workplane("XY")
-            .center(sq_cx_pos, 0)
-            .box(sq_length, sq_width, sq_height, centered=True)
-            .translate((0, 0, sq_z_center))
+            .transformed(offset=cq.Vector(center_x_pos, 0, center_z))
+            .box(sq_L, sq_W, sq_H)
         )
     
-        # Negative X end square
+        # Create negative-end square
         sq_neg = (
             cq.Workplane("XY")
-            .center(sq_cx_neg, 0)
-            .box(sq_length, sq_width, sq_height, centered=True)
-            .translate((0, 0, sq_z_center))
+            .transformed(offset=cq.Vector(center_x_neg, 0, center_z))
+            .box(sq_L, sq_W, sq_H)
         )
     
+        # --- Debug: Step 2 squares ---
+        bb_pos = sq_pos.val().BoundingBox()
+        bb_neg = sq_neg.val().BoundingBox()
+        print(f"[Step 2 - sq_pos] BBox: x=[{bb_pos.xmin:.6f}, {bb_pos.xmax:.6f}], z=[{bb_pos.zmin:.6f}, {bb_pos.zmax:.6f}]")
+        print(f"[Step 2 - sq_neg] BBox: x=[{bb_neg.xmin:.6f}, {bb_neg.xmax:.6f}], z=[{bb_neg.zmin:.6f}, {bb_neg.zmax:.6f}]")
+        print(f"[Step 2 - sq_pos] dims: x={bb_pos.xlen:.6f}, y={bb_pos.ylen:.6f}, z={bb_pos.zlen:.6f}")
+        print(f"[Step 2] Expected sq dims: x={sq_L:.6f}, y={sq_W:.6f}, z={sq_H:.6f}")
+        print(f"[Step 2] {'PASS' if abs(bb_pos.xlen - sq_L) < 1e-5 and abs(bb_pos.ylen - sq_W) < 1e-5 and abs(bb_pos.zlen - sq_H) < 1e-5 else 'MISMATCH: square dims wrong'}")
+    
         # --- Step 3: Union all parts ---
-        result = result.union(sq_pos).union(sq_neg)
+        result = base.union(sq_pos).union(sq_neg)
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        base_vol = base_L * base_W * base_H
+        sq_vol = sq_L * sq_W * sq_H
+        # The squares sit on top of the base with no overlap (they are above the base)
+        expected_total_vol = base_vol + 2 * sq_vol
+        print(f"[Step 3 - Union] BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 3 - Union] Expected BBox: x={base_L:.6f}, y={base_W:.6f}, z={base_H + sq_H:.6f}")
+        print(f"[Step 3 - Union] Volume: {vol:.8f}, Expected: {expected_total_vol:.8f}")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Union] {'PASS' if abs(bb.xlen - base_L) < 1e-4 and abs(bb.ylen - base_W) < 1e-4 else 'MISMATCH: union bbox wrong'}")
     
         # --- Final object verification ---
         TOL = 1e-4
     
+        # Bounding box: X = base_L, Y = base_W, Z = base_H + sq_H
         bb = result.val().BoundingBox()
+        assert abs(bb.xlen - base_L) < TOL, f"X extent: expected {base_L}, got {bb.xlen}"
+        assert abs(bb.ylen - base_W) < TOL, f"Y extent: expected {base_W}, got {bb.ylen}"
+        expected_zlen = base_H + sq_H
+        assert abs(bb.zlen - expected_zlen) < TOL, f"Z extent: expected {expected_zlen:.6f}, got {bb.zlen:.6f}"
     
-        # Bounding box X: should equal rect_length (squares are within the rectangle's X span)
-        assert abs(bb.xlen - rect_length) < TOL, \
-            f"X length: expected {rect_length}, got {bb.xlen}"
+        # Volume: base + 2 squares (no overlap since squares are on top)
+        vol = result.val().Volume()
+        expected_vol = base_L * base_W * base_H + 2 * sq_L * sq_W * sq_H
+        assert abs(vol - expected_vol) / expected_vol < 0.01, f"Volume: expected {expected_vol:.8f}, got {vol:.8f}"
     
-        # Bounding box Y: should equal rect_width
-        assert abs(bb.ylen - rect_width) < TOL, \
-            f"Y width: expected {rect_width}, got {bb.ylen}"
-    
-        # Bounding box Z: should equal rect_height + sq_height (squares sit on top)
-        expected_zlen = rect_height + sq_height
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z height: expected {expected_zlen}, got {bb.zlen}"
-    
-        # Volume check:
-        # Base box volume
-        vol_base = rect_length * rect_width * rect_height
-        # Two squares volume (they sit on top, no overlap with base)
-        vol_squares = 2 * sq_length * sq_width * sq_height
-        expected_vol = vol_base + vol_squares
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Check symmetry: center of mass should be at x=0, y=0
+        # Symmetry: center of mass should be at X=0, Y=0
         com = cq.Shape.centerOfMass(result.val())
         assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
         assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y}"
     
-        # Check that the top of the squares is at rect_height/2 + sq_height
-        expected_zmax = rect_height / 2 + sq_height
-        assert abs(bb.zmax - expected_zmax) < TOL, \
-            f"Z max: expected {expected_zmax}, got {bb.zmax}"
-    
-        # Check that the bottom is at -rect_height/2
-        expected_zmin = -rect_height / 2
-        assert abs(bb.zmin - expected_zmin) < TOL, \
-            f"Z min: expected {expected_zmin}, got {bb.zmin}"
-    
-        # Check face count: base box has 6 faces, each square adds faces but shares the top face
-        # The two squares each add a top face, 2 side faces (outer short + 2 long sides),
-        # and the inner short face. The top face of the base is partially covered.
-        # This is complex to count exactly, so just verify we have more than 6 faces
+        # The object should have more than 6 faces (base box + protrusions)
         face_count = result.faces().size()
         assert face_count > 6, f"Face count: expected > 6, got {face_count}"
     
-        # Verify the squares are positioned at the ends (check isInside for key points)
-        # Point inside positive square
-        pt_pos = (sq_cx_pos, 0, rect_height / 2 + sq_height / 2)
-        assert result.val().isInside(pt_pos), \
-            f"Point {pt_pos} should be inside the positive square"
-    
-        # Point inside negative square
-        pt_neg = (sq_cx_neg, 0, rect_height / 2 + sq_height / 2)
-        assert result.val().isInside(pt_neg), \
-            f"Point {pt_neg} should be inside the negative square"
-    
-        # Point in the middle of the base (not in a square region above base)
-        pt_mid_top = (0, 0, rect_height / 2 + sq_height / 2)
-        assert not result.val().isInside(pt_mid_top), \
-            f"Point {pt_mid_top} should NOT be inside (middle top, above base, no square there)"
-    
-        print(f"All assertions passed!")
-        print(f"  rect_length={rect_length}, rect_width={rect_width}, rect_height={rect_height}")
-        print(f"  sq_length={sq_length:.6f}, sq_width={sq_width}, sq_height={sq_height:.6f}")
-        print(f"  BBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
-        print(f"  Volume: expected={expected_vol:.6f}, actual={actual_vol:.6f}")
-        print(f"  Face count: {face_count}")
+        print(f"\n[Final] All assertions PASSED")
+        print(f"[Final] BBox: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
+        print(f"[Final] Volume: {vol:.8f}")
+        print(f"[Final] Faces: {face_count}")
+        print(f"[Final] Center of mass: ({com.x:.6f}, {com.y:.6f}, {com.z:.6f})")
     
         return result
     
@@ -130,4 +126,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00672272/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00672272/gpt_generated.stl')

@@ -10,94 +10,126 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base_height = 0.681818
+        base_height   = 0.681818
         base_diameter = 0.681818
-        base_radius = base_diameter / 2.0  # 0.340909
+        base_radius   = base_diameter / 2.0   # 0.340909
     
-        cap_height = 0.252273
-        cap_diameter = 1.5
-        cap_radius = cap_diameter / 2.0  # 0.75
+        cap_height    = 0.252273
+        cap_diameter  = 1.5
+        cap_radius    = cap_diameter / 2.0    # 0.75
     
-        total_height = base_height + cap_height  # 0.934091
-    
-        # --- Step 1: Create the base cylinder ---
-        # Centered in XY, extending from Z=0 to Z=base_height
-        result = (
+        # --- Step 1: Base cylinder (height=0.681818, diameter=0.681818) ---
+        # centered=False in Z so it sits on XY plane (z=0 to z=base_height)
+        base = (
             cq.Workplane("XY")
-            .circle(base_radius)
-            .extrude(base_height)
+            .cylinder(base_height, base_radius, centered=(True, True, False))
         )
     
-        # --- Step 2: Create the larger cap cylinder on top ---
-        # Place a circle of diameter 1.5 at the top face of the base cylinder
-        # and extrude it upward by cap_height
-        result = (
-            result
-            .faces(">Z")
-            .workplane()
-            .circle(cap_radius)
-            .extrude(cap_height)
+        # --- Debug: Step 1 ---
+        bb1 = base.val().BoundingBox()
+        vol1 = base.val().Volume()
+        expected_vol1 = math.pi * base_radius**2 * base_height
+        print(f"[Step 1 - Base Cylinder] BoundingBox: x={bb1.xlen:.6f}, y={bb1.ylen:.6f}, z={bb1.zlen:.6f}")
+        print(f"[Step 1 - Base Cylinder] Expected BBox: x={base_diameter:.6f}, y={base_diameter:.6f}, z={base_height:.6f}")
+        print(f"[Step 1 - Base Cylinder] Volume: {vol1:.6f}, Expected: {expected_vol1:.6f}")
+        print(f"[Step 1 - Base Cylinder] Faces: {base.faces().size()} (expected: 3 for a cylinder)")
+        print(f"[Step 1 - Base Cylinder] {'PASS' if abs(bb1.zlen - base_height) < 0.001 and abs(bb1.xlen - base_diameter) < 0.001 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Top cap cylinder (diameter=1.5, height=0.252273) ---
+        # Place it at z = base_height (top of base cylinder), extending upward
+        cap = (
+            cq.Workplane("XY")
+            .workplane(offset=base_height)
+            .cylinder(cap_height, cap_radius, centered=(True, True, False))
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = cap.val().BoundingBox()
+        vol2 = cap.val().Volume()
+        expected_vol2 = math.pi * cap_radius**2 * cap_height
+        print(f"[Step 2 - Cap Cylinder] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Cap Cylinder] Expected BBox: x={cap_diameter:.6f}, y={cap_diameter:.6f}, z={cap_height:.6f}")
+        print(f"[Step 2 - Cap Cylinder] Volume: {vol2:.6f}, Expected: {expected_vol2:.6f}")
+        print(f"[Step 2 - Cap Cylinder] Faces: {cap.faces().size()} (expected: 3 for a cylinder)")
+        print(f"[Step 2 - Cap Cylinder] zmin={bb2.zmin:.6f}, zmax={bb2.zmax:.6f}")
+        print(f"[Step 2 - Cap Cylinder] {'PASS' if abs(bb2.zlen - cap_height) < 0.001 and abs(bb2.xlen - cap_diameter) < 0.001 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 3: Union base + cap ---
+        result = base.union(cap)
+    
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        total_height = base_height + cap_height
+        expected_vol3 = expected_vol1 + expected_vol2  # no overlap since they share only a face
+        print(f"[Step 3 - Union] BoundingBox: x={bb3.xlen:.6f}, y={bb3.ylen:.6f}, z={bb3.zlen:.6f}")
+        print(f"[Step 3 - Union] Expected BBox: x={cap_diameter:.6f}, y={cap_diameter:.6f}, z={total_height:.6f}")
+        print(f"[Step 3 - Union] Volume: {vol3:.6f}, Expected: {expected_vol3:.6f}")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Union] Cylindrical faces: {result.faces('%Cylinder').size()} (expected: 2)")
+        print(f"[Step 3 - Union] zmin={bb3.zmin:.6f}, zmax={bb3.zmax:.6f}")
+        print(f"[Step 3 - Union] {'PASS' if abs(bb3.zlen - total_height) < 0.001 and abs(bb3.xlen - cap_diameter) < 0.001 else 'MISMATCH: dimensions wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.001
+        TOL = 0.005
+        total_height = base_height + cap_height
     
         # Bounding box checks
         bb = result.val().BoundingBox()
-    
-        # X and Y extents should be dominated by the cap diameter (1.5)
         assert abs(bb.xlen - cap_diameter) < TOL, \
-            f"X extent: expected {cap_diameter}, got {bb.xlen}"
+            f"Overall X: expected {cap_diameter}, got {bb.xlen}"
         assert abs(bb.ylen - cap_diameter) < TOL, \
-            f"Y extent: expected {cap_diameter}, got {bb.ylen}"
-    
-        # Total height
+            f"Overall Y: expected {cap_diameter}, got {bb.ylen}"
         assert abs(bb.zlen - total_height) < TOL, \
-            f"Total height: expected {total_height}, got {bb.zlen}"
+            f"Overall Z: expected {total_height}, got {bb.zlen}"
     
-        # Z extents: base at 0, top at total_height
+        # Z extents: base starts at 0, cap ends at total_height
         assert abs(bb.zmin) < TOL, \
-            f"Z min: expected 0, got {bb.zmin}"
+            f"zmin: expected ~0, got {bb.zmin}"
         assert abs(bb.zmax - total_height) < TOL, \
-            f"Z max: expected {total_height}, got {bb.zmax}"
+            f"zmax: expected {total_height}, got {bb.zmax}"
     
-        # Volume check: base cylinder + cap cylinder
-        vol_base = math.pi * base_radius**2 * base_height
-        vol_cap  = math.pi * cap_radius**2 * cap_height
-        expected_vol = vol_base + vol_cap
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume check
+        vol = result.val().Volume()
+        expected_vol = math.pi * base_radius**2 * base_height + math.pi * cap_radius**2 * cap_height
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected ~{expected_vol:.4f}, got {vol:.4f}"
     
-        # Should have exactly 2 cylindrical faces (one for each cylinder)
-        cyl_faces = result.faces("%Cylinder").size()
+        # Cylindrical faces: 2 (one for base, one for cap)
+        cyl_faces = result.faces('%Cylinder').size()
         assert cyl_faces == 2, \
             f"Cylindrical faces: expected 2, got {cyl_faces}"
     
-        # Should have 3 planar faces: bottom of base, top of base (annular ring), top of cap
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 3, \
-            f"Planar faces: expected 3, got {planar_faces}"
+        # The base cylinder should be narrower than the cap
+        assert base_diameter < cap_diameter, \
+            f"Base diameter {base_diameter} should be less than cap diameter {cap_diameter}"
     
-        # Center of mass should be on the Z axis (x=0, y=0)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
+        # Check that a point inside the base cylinder is inside the solid
+        base_interior = (0.0, 0.0, base_height / 2.0)
+        assert result.val().isInside(base_interior), \
+            f"Point {base_interior} should be inside the solid"
     
-        # The cap top face should be at total_height
-        top_face_z = result.faces(">Z").val().Center().z
-        assert abs(top_face_z - total_height) < TOL, \
-            f"Top face Z: expected {total_height}, got {top_face_z}"
+        # Check that a point inside the cap is inside the solid
+        cap_interior = (0.0, 0.0, base_height + cap_height / 2.0)
+        assert result.val().isInside(cap_interior), \
+            f"Point {cap_interior} should be inside the solid"
     
-        # The bottom face should be at z=0
-        bot_face_z = result.faces("<Z").val().Center().z
-        assert abs(bot_face_z) < TOL, \
-            f"Bottom face Z: expected 0, got {bot_face_z}"
+        # Check that a point outside the base but inside the cap's XY extent is NOT in the base region
+        # (i.e., at z = base_height/2, x = 0.6 is outside base radius 0.340909 but inside cap radius 0.75)
+        outside_base = (0.6, 0.0, base_height / 2.0)
+        assert not result.val().isInside(outside_base), \
+            f"Point {outside_base} should be OUTSIDE the solid (outside base cylinder)"
     
+        # Check that same x=0.6 IS inside the cap region
+        inside_cap = (0.6, 0.0, base_height + cap_height / 2.0)
+        assert result.val().isInside(inside_cap), \
+            f"Point {inside_cap} should be inside the cap cylinder"
+    
+        print("[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00982481/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00982481/gpt_generated.stl')

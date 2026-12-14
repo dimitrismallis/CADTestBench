@@ -10,109 +10,143 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        hex_circumradius = 20.0       # circumradius of hexagon (vertex to center)
-        hex_height = 30.0             # extrusion height of hexagon
-        hex_inradius = hex_circumradius * math.cos(math.radians(30))  # ~17.32mm
-        cyl_radius = 15.0             # slightly smaller than inradius (~17.32mm)
-        cyl_height = hex_height / 2   # half the hexagon height = 15mm
+        hex_circumradius = 15.0       # circumradius of hexagon (vertex to center)
+        hex_height = 20.0             # extrusion height of hexagon
+        hex_apothem = hex_circumradius * math.cos(math.radians(30))  # ~12.99mm
+        cyl_radius = 12.0             # slightly smaller than apothem (~12.99mm)
+        cyl_height = hex_height / 2   # half the hexagon height = 10mm
     
-        # --- Step 1: Create hexagon base and extrude ---
-        # polygon(6, diameter) where diameter = 2 * circumradius
-        hex_diameter = 2 * hex_circumradius  # 40mm
-        result = (
+        # polygon(6, diameter) uses circumdiameter (vertex-to-vertex)
+        hex_circumdiameter = 2 * hex_circumradius  # 30mm
+        # The flat-to-flat (apothem-to-apothem) extent in Y
+        hex_flat_to_flat = 2 * hex_apothem  # ~25.98mm
+    
+        print(f"[Params] hex_circumradius={hex_circumradius}, hex_height={hex_height}")
+        print(f"[Params] hex_apothem={hex_apothem:.4f}, hex_flat_to_flat={hex_flat_to_flat:.4f}")
+        print(f"[Params] cyl_radius={cyl_radius}, cyl_height={cyl_height}")
+    
+        # --- Step 1: Create hexagon profile and extrude ---
+        # polygon(6, diameter) where diameter = 2 * circumradius (vertex-to-vertex)
+        hex_base = (
             cq.Workplane("XY")
-            .polygon(6, hex_diameter)
+            .polygon(6, hex_circumdiameter)
             .extrude(hex_height)
         )
     
+        # --- Debug: Step 1 ---
+        bb1 = hex_base.val().BoundingBox()
+        vol1 = hex_base.val().Volume()
+        # Theoretical volume of regular hexagon prism: (3*sqrt(3)/2) * r^2 * h
+        expected_vol1 = (3 * math.sqrt(3) / 2) * (hex_circumradius ** 2) * hex_height
+        face_count1 = hex_base.faces().size()
+        print(f"[Step 1 - Hex Prism] BoundingBox: x={bb1.xlen:.4f}, y={bb1.ylen:.4f}, z={bb1.zlen:.4f}")
+        print(f"[Step 1 - Hex Prism] Expected bbox: x={hex_circumdiameter:.4f}, y={hex_flat_to_flat:.4f}, z={hex_height:.4f}")
+        print(f"[Step 1 - Hex Prism] Volume: {vol1:.4f}, Expected: {expected_vol1:.4f}")
+        print(f"[Step 1 - Hex Prism] Face count: {face_count1} (expected: 8 = 2 caps + 6 sides)")
+        print(f"[Step 1 - Hex Prism] Z range: zmin={bb1.zmin:.4f}, zmax={bb1.zmax:.4f}")
+        x_ok = abs(bb1.xlen - hex_circumdiameter) < 0.01
+        y_ok = abs(bb1.ylen - hex_flat_to_flat) < 0.01
+        z_ok = abs(bb1.zlen - hex_height) < 0.01
+        print(f"[Step 1 - Hex Prism] {'PASS' if x_ok and y_ok and z_ok and face_count1 == 8 else 'MISMATCH'}")
+    
         # --- Step 2: Create cylinder on top of hexagon ---
-        # Move workplane to top face of hexagon (z = hex_height)
-        # then draw circle and extrude upward
-        result = (
-            result
+        # The cylinder sits on the top face of the hexagon (z = hex_height)
+        # and extends upward by cyl_height
+        hex_with_cyl = (
+            hex_base
             .faces(">Z")
             .workplane()
             .circle(cyl_radius)
             .extrude(cyl_height)
         )
     
-        # --- Final object verification ---
-        TOL = 0.01
+        # --- Debug: Step 2 ---
+        bb2 = hex_with_cyl.val().BoundingBox()
+        vol2 = hex_with_cyl.val().Volume()
+        cyl_vol = math.pi * (cyl_radius ** 2) * cyl_height
+        expected_vol2 = expected_vol1 + cyl_vol
+        face_count2 = hex_with_cyl.faces().size()
+        cyl_faces2 = hex_with_cyl.faces("%Cylinder").size()
+        print(f"[Step 2 - With Cylinder] BoundingBox: x={bb2.xlen:.4f}, y={bb2.ylen:.4f}, z={bb2.zlen:.4f}")
+        print(f"[Step 2 - With Cylinder] Expected total Z height: {hex_height + cyl_height:.4f}")
+        print(f"[Step 2 - With Cylinder] Volume: {vol2:.4f}, Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - With Cylinder] Face count: {face_count2}")
+        print(f"[Step 2 - With Cylinder] Cylindrical faces: {cyl_faces2} (expected: 1)")
+        print(f"[Step 2 - With Cylinder] Z range: zmin={bb2.zmin:.4f}, zmax={bb2.zmax:.4f}")
+        z_total_ok = abs(bb2.zlen - (hex_height + cyl_height)) < 0.01
+        print(f"[Step 2 - With Cylinder] {'PASS' if z_total_ok and cyl_faces2 == 1 else 'MISMATCH'}")
     
-        # Overall bounding box checks
+        result = hex_with_cyl
+    
+        # --- Final object verification ---
+        TOL = 0.1
+    
         bb = result.val().BoundingBox()
     
-        # X and Y extents: hexagon dominates (circumradius=20 → xlen=40, ylen=40)
-        # Hexagon with flat sides: xlen = 2*circumradius = 40, ylen = 2*inradius = ~34.64
-        expected_xlen = 2 * hex_circumradius  # 40.0
-        expected_ylen = 2 * hex_inradius      # ~34.64
-        expected_zlen = hex_height + cyl_height  # 30 + 15 = 45
+        # Z extent: hex_height + cyl_height
+        assert abs(bb.zmin) < TOL, \
+            f"Z min should be ~0, got {bb.zmin}"
+        assert abs(bb.zmax - (hex_height + cyl_height)) < TOL, \
+            f"Z max should be {hex_height + cyl_height}, got {bb.zmax}"
+        assert abs(bb.zlen - (hex_height + cyl_height)) < TOL, \
+            f"Total Z height: expected {hex_height + cyl_height}, got {bb.zlen}"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"BBox X: expected {expected_xlen:.3f}, got {bb.xlen:.3f}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"BBox Y: expected {expected_ylen:.3f}, got {bb.ylen:.3f}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"BBox Z: expected {expected_zlen:.3f}, got {bb.zlen:.3f}"
+        # X extent: vertex-to-vertex = hex_circumdiameter = 30mm
+        assert abs(bb.xlen - hex_circumdiameter) < TOL, \
+            f"X extent: expected {hex_circumdiameter}, got {bb.xlen}"
     
-        # Volume check
-        # Hexagon volume: area of regular hexagon = (3*sqrt(3)/2) * r^2, r=circumradius
-        hex_area = (3 * math.sqrt(3) / 2) * (hex_circumradius ** 2)
-        hex_vol = hex_area * hex_height
+        # Y extent: flat-to-flat = 2 * apothem ~= 25.98mm
+        assert abs(bb.ylen - hex_flat_to_flat) < TOL, \
+            f"Y extent: expected {hex_flat_to_flat:.4f} (flat-to-flat), got {bb.ylen}"
+    
+        # Volume check: hex prism + cylinder
+        vol = result.val().Volume()
+        hex_vol = (3 * math.sqrt(3) / 2) * (hex_circumradius ** 2) * hex_height
         cyl_vol = math.pi * (cyl_radius ** 2) * cyl_height
-        expected_vol = hex_vol + cyl_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        expected_total_vol = hex_vol + cyl_vol
+        assert abs(vol - expected_total_vol) / expected_total_vol < 0.01, \
+            f"Volume: expected ~{expected_total_vol:.2f}, got {vol:.2f}"
     
-        # Face count checks:
-        # Hexagon prism: 6 side faces + 1 bottom + 1 top (but top is partially covered by cylinder base)
-        # Cylinder: 1 curved face + 1 top circle
-        # The interface between cylinder base and hex top creates a ring face on hex top
-        # Expected faces: 6 (hex sides) + 1 (hex bottom) + 1 (hex top ring) + 1 (cyl curved) + 1 (cyl top) = 10
+        # Face count: at least 10 faces
         face_count = result.faces().size()
-        assert face_count == 10, \
-            f"Face count: expected 10, got {face_count}"
+        print(f"[Final] Face count: {face_count}")
+        assert face_count >= 10, \
+            f"Face count: expected at least 10, got {face_count}"
     
-        # Check cylindrical faces (cylinder curved surface = 1)
+        # Cylindrical face check: exactly 1 (the cylinder side)
         cyl_faces = result.faces("%Cylinder").size()
         assert cyl_faces == 1, \
             f"Cylindrical faces: expected 1, got {cyl_faces}"
     
-        # Check planar faces (6 hex sides + 1 bottom + 1 hex top ring + 1 cyl top = 9)
-        plane_faces = result.faces("%Plane").size()
-        assert plane_faces == 9, \
-            f"Planar faces: expected 9, got {plane_faces}"
+        # Top face should be at z = hex_height + cyl_height
+        top_face_z = result.faces(">Z").val().Center().z
+        assert abs(top_face_z - (hex_height + cyl_height)) < TOL, \
+            f"Top face Z center: expected {hex_height + cyl_height}, got {top_face_z}"
     
-        # Check top face is at z = hex_height + cyl_height = 45
-        top_z = result.faces(">Z").val().Center().z
-        assert abs(top_z - (hex_height + cyl_height)) < TOL, \
-            f"Top face Z: expected {hex_height + cyl_height}, got {top_z}"
+        # Bottom face should be at z = 0
+        bot_face_z = result.faces("<Z").val().Center().z
+        assert abs(bot_face_z) < TOL, \
+            f"Bottom face Z center: expected 0, got {bot_face_z}"
     
-        # Check bottom face is at z = 0
-        bot_z = result.faces("<Z").val().Center().z
-        assert abs(bot_z - 0.0) < TOL, \
-            f"Bottom face Z: expected 0.0, got {bot_z}"
+        # Cylinder radius must be smaller than hex apothem
+        assert cyl_radius < hex_apothem, \
+            f"Cylinder radius {cyl_radius} should be < hex apothem {hex_apothem:.4f}"
     
-        # Check center of mass is on Z axis (symmetric shape)
+        # Cylinder height must be exactly half of hex height
+        assert abs(cyl_height - hex_height / 2) < TOL, \
+            f"Cylinder height {cyl_height} should be half of hex height {hex_height}"
+    
+        # The cylinder should be centered (center of mass X and Y near 0)
         com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected ~0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected ~0, got {com.y}"
+        assert abs(com.x) < TOL, \
+            f"Center of mass X should be ~0, got {com.x}"
+        assert abs(com.y) < TOL, \
+            f"Center of mass Y should be ~0, got {com.y}"
     
-        # Check cylinder is inside the hexagon footprint (point at cyl_radius-1 should be inside)
-        test_point = (cyl_radius - 1, 0, hex_height + cyl_height / 2)
-        assert result.val().isInside(test_point), \
-            f"Point {test_point} should be inside the cylinder"
-    
-        # Check a point outside cylinder but inside hex at hex mid-height is inside solid
-        test_point2 = (hex_inradius - 1, 0, hex_height / 2)
-        assert result.val().isInside(test_point2), \
-            f"Point {test_point2} should be inside the hexagon"
-    
-        # Check a point outside hex is NOT inside solid
-        test_point3 = (hex_circumradius + 1, 0, hex_height / 2)
-        assert not result.val().isInside(test_point3), \
-            f"Point {test_point3} should be outside the solid"
+        print(f"[Final] All assertions PASSED")
+        print(f"[Final] Hex prism: circumradius={hex_circumradius}, height={hex_height}")
+        print(f"[Final] Cylinder: radius={cyl_radius} (< apothem {hex_apothem:.4f}), height={cyl_height}")
+        print(f"[Final] Total volume: {vol:.4f}")
     
         return result
     
@@ -120,4 +154,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00980651/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00980651/gpt_generated.stl')

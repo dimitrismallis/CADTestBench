@@ -6,149 +6,154 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_width  = 0.477273   # length of the rectangular base
-        rect_height = 0.2727275  # height of the rectangular part
-        tri_base    = 0.204545   # base length of the triangular top part
-        extrude_w   = 0.75       # extrusion depth (width of prism)
+        rect_width = 0.477273    # length of rectangle base (bottom of pentagon)
+        rect_height = 0.2727275  # height of lower part
+        tri_base = 0.204545      # base of triangle (top part)
+        extrude_depth = 0.75     # width of prism (extrusion depth)
     
-        # Triangle height: use a reasonable value.
-        # The triangle is isoceles with base = tri_base.
-        # We'll use the same proportion as the rectangle: height = rect_height
-        tri_height  = rect_height  # 0.2727275
+        # Triangle height: equilateral triangle
+        tri_height = tri_base * math.sqrt(3) / 2
+        total_height = rect_height + tri_height
     
-        # --- Step 1: Define the 5 vertices of the pentagon ---
-        # The shape is centered horizontally.
-        # Rectangle spans from -rect_width/2 to +rect_width/2 in X, 0 to rect_height in Y.
-        # Triangle sits on top: base from -tri_base/2 to +tri_base/2 at Y=rect_height,
-        # apex at (0, rect_height + tri_height).
+        print(f"[Params] rect_width={rect_width}, rect_height={rect_height}")
+        print(f"[Params] tri_base={tri_base}, tri_height={tri_height:.6f}")
+        print(f"[Params] extrude_depth={extrude_depth}")
+        print(f"[Params] total pentagon height = {total_height:.6f}")
     
-        half_rw = rect_width / 2.0   # 0.238636
-        half_tb = tri_base / 2.0     # 0.102273
+        # --- Step 1: Define pentagon vertices ---
+        half_rect = rect_width / 2
+        half_tri  = tri_base / 2
     
-        pts = [
-            (-half_rw,  0.0),                        # bottom-left
-            ( half_rw,  0.0),                        # bottom-right
-            ( half_rw,  rect_height),                # upper-right of rectangle
-            ( half_tb,  rect_height),                # right base of triangle
-            ( 0.0,      rect_height + tri_height),   # apex
-            (-half_tb,  rect_height),                # left base of triangle
-            (-half_rw,  rect_height),                # upper-left of rectangle
-        ]
-        # Wait - this gives 7 vertices (heptagon), not 5.
-        # A true pentagon has exactly 5 vertices.
-        # Re-reading: "lower part is rectangular" and "top part is a triangle"
-        # For a pentagon (5 sides, 5 vertices):
-        # The rectangular part contributes 4 vertices (bottom 2 + top 2 of rectangle)
-        # but the triangle shares the top edge of the rectangle as its base.
-        # So: bottom-left, bottom-right, upper-right, apex, upper-left = 5 vertices
-        # This means the triangle base = rect_width = 0.477273, not 0.204545.
-        #
-        # UNLESS: the "triangle base" refers to the slant sides meeting at a narrower top,
-        # meaning the upper part tapers. In that case the 5 vertices are:
-        # bottom-left, bottom-right, upper-right (narrower), apex, upper-left (narrower)
-        # where upper-right = (half_tb, rect_height) and upper-left = (-half_tb, rect_height)
-        # This gives a trapezoid bottom + triangle top = pentagon with 5 vertices? No, still 5.
-        # Actually: bottom-left(-half_rw,0), bottom-right(half_rw,0),
-        #           right-shoulder(half_tb, rect_height), apex(0, rect_height+tri_height),
-        #           left-shoulder(-half_tb, rect_height) = 5 vertices! Yes!
-        # The "rectangular" lower part is actually a trapezoid (wider at bottom, narrower at top)
-        # but described as "rectangular" because it's the lower portion.
-        # OR: the lower part IS a true rectangle, meaning the shape has more than 5 vertices.
-        #
-        # Given the constraint of exactly 5 vertices (pentagon), I'll use:
-        # The shape tapers from rect_width at bottom to tri_base at the shoulder,
-        # then comes to an apex. This gives exactly 5 vertices.
+        # Vertices (counter-clockwise from bottom-left):
+        v1 = (-half_rect, 0)           # bottom-left
+        v2 = ( half_rect, 0)           # bottom-right
+        v3 = ( half_tri,  rect_height) # top-right of lower part / right of triangle base
+        v4 = ( 0,         total_height) # apex
+        v5 = (-half_tri,  rect_height) # top-left of lower part / left of triangle base
     
-        pts5 = [
-            (-half_rw,  0.0),                        # bottom-left
-            ( half_rw,  0.0),                        # bottom-right
-            ( half_tb,  rect_height),                # right shoulder
-            ( 0.0,      rect_height + tri_height),   # apex
-            (-half_tb,  rect_height),                # left shoulder
-        ]
+        print(f"[Step 1] Pentagon vertices:")
+        print(f"  v1={v1}")
+        print(f"  v2={v2}")
+        print(f"  v3={v3}")
+        print(f"  v4={v4}")
+        print(f"  v5={v5}")
     
-        # --- Step 2: Build the 2D profile using the Sketch API ---
-        # Use lineTo to trace the pentagon outline
-        profile = (
+        # Shoelace formula for cross-section area
+        verts = [v1, v2, v3, v4, v5]
+        n = len(verts)
+        area = 0
+        for i in range(n):
+            j = (i + 1) % n
+            area += verts[i][0] * verts[j][1]
+            area -= verts[j][0] * verts[i][1]
+        area = abs(area) / 2
+        expected_vol = area * extrude_depth
+    
+        print(f"[Step 1] Cross-section area (shoelace) = {area:.6f}")
+        print(f"[Step 1] Expected volume = {expected_vol:.6f}")
+    
+        # --- Step 2: Build the 2D pentagon profile using polyline ---
+        # Use a list of points with polyline for cleaner wire creation
+        points = [v1, v2, v3, v4, v5]
+    
+        pentagon_profile = (
             cq.Workplane("XY")
-            .moveTo(pts5[0][0], pts5[0][1])
-            .lineTo(pts5[1][0], pts5[1][1])
-            .lineTo(pts5[2][0], pts5[2][1])
-            .lineTo(pts5[3][0], pts5[3][1])
-            .lineTo(pts5[4][0], pts5[4][1])
+            .polyline(points)
             .close()
         )
     
-        # --- Step 3: Extrude to create the pentagonal prism ---
-        result = profile.extrude(extrude_w)
+        # --- Debug: Step 2 ---
+        wire_vals = pentagon_profile.vals()
+        print(f"[Step 2 - Profile] Number of items on stack: {len(wire_vals)}")
+        print(f"[Step 2 - Profile] Item type: {type(wire_vals[0])}")
+    
+        # Check wire edges
+        wire_obj = wire_vals[0]
+        edges = wire_obj.Edges()
+        print(f"[Step 2 - Profile] Number of edges in wire: {len(edges)} (expected 5)")
+    
+        # --- Step 3: Extrude the pentagon profile ---
+        result = pentagon_profile.extrude(extrude_depth)
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+    
+        print(f"[Step 3 - Extrude] BoundingBox:")
+        print(f"  xlen={bb.xlen:.6f} (expected ~{rect_width:.6f})")
+        print(f"  ylen={bb.ylen:.6f} (expected ~{total_height:.6f})")
+        print(f"  zlen={bb.zlen:.6f} (expected ~{extrude_depth:.6f})")
+        print(f"[Step 3 - Extrude] Volume: {vol:.6f} (expected {expected_vol:.6f})")
+        print(f"[Step 3 - Extrude] Face count: {face_count} (expected 7 for pentagonal prism)")
+        print(f"[Step 3 - Extrude] Volume match: {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - Extrude] BBox X: {'PASS' if abs(bb.xlen - rect_width) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Extrude] BBox Y: {'PASS' if abs(bb.ylen - total_height) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Extrude] BBox Z: {'PASS' if abs(bb.zlen - extrude_depth) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 3 - Extrude] Face count: {'PASS' if face_count == 7 else f'MISMATCH (expected 7, got {face_count})'}")
+    
+        # Cross-section from actual volume
+        actual_area = vol / extrude_depth
+        print(f"[Step 3 - Extrude] Actual cross-section area: {actual_area:.6f} (expected {area:.6f})")
     
         # --- Final object verification ---
-        TOL = 1e-4
-    
-        bb = result.val().BoundingBox()
+        TOL = 0.001
     
         # Bounding box checks
-        expected_xlen = rect_width   # 0.477273
-        expected_ylen = rect_height + tri_height  # 0.2727275 + 0.2727275 = 0.545455
-        expected_zlen = extrude_w    # 0.75
+        bb = result.val().BoundingBox()
+        assert abs(bb.xlen - rect_width) < TOL, \
+            f"BBox X: expected {rect_width}, got {bb.xlen}"
+        assert abs(bb.ylen - total_height) < TOL, \
+            f"BBox Y: expected {total_height:.6f}, got {bb.ylen:.6f}"
+        assert abs(bb.zlen - extrude_depth) < TOL, \
+            f"BBox Z: expected {extrude_depth}, got {bb.zlen}"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen}, got {bb.ylen}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen}, got {bb.zlen}"
-    
-        # Volume check: pentagon area × extrude depth
-        # Pentagon area = trapezoid area + triangle area
-        # Trapezoid: parallel sides = rect_width (bottom) and tri_base (top), height = rect_height
-        trap_area = 0.5 * (rect_width + tri_base) * rect_height
-        # Triangle: base = tri_base, height = tri_height
-        tri_area  = 0.5 * tri_base * tri_height
-        pent_area = trap_area + tri_area
-        expected_vol = pent_area * extrude_w
-    
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume check using shoelace area
+        vol = result.val().Volume()
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.6f}, got {vol:.6f}"
     
         # Face count: pentagonal prism has 7 faces (2 pentagons + 5 rectangles)
         face_count = result.faces().size()
         assert face_count == 7, \
             f"Face count: expected 7, got {face_count}"
     
-        # Edge count: pentagonal prism has 15 edges (5 per pentagon × 2 + 5 lateral)
-        edge_count = result.edges().size()
-        assert edge_count == 15, \
-            f"Edge count: expected 15, got {edge_count}"
+        # Planar faces: all 7 faces of a pentagonal prism are planar
+        planar_count = result.faces("%Plane").size()
+        assert planar_count == 7, \
+            f"Planar face count: expected 7, got {planar_count}"
     
-        # Vertex count: 10 (5 per pentagon face)
-        vertex_count = result.vertices().size()
-        assert vertex_count == 10, \
-            f"Vertex count: expected 10, got {vertex_count}"
+        # Check the shape contains the center of the lower region
+        center_lower = cq.Vector(0, rect_height / 2, extrude_depth / 2)
+        assert result.val().isInside(center_lower), \
+            f"Center of lower region {center_lower} should be inside the solid"
     
-        # Check the two pentagonal faces (front and back, perpendicular to Z)
-        z_faces = result.faces("|Z").size()
-        assert z_faces == 2, \
-            f"Pentagonal faces (|Z): expected 2, got {z_faces}"
+        # Check the apex region is inside
+        apex_inside = cq.Vector(0, rect_height + tri_height * 0.5, extrude_depth / 2)
+        assert result.val().isInside(apex_inside), \
+            f"Apex region {apex_inside} should be inside the solid"
     
-        # Check center of mass is at x=0 (symmetric about X), y = some positive value, z = extrude_w/2
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x - 0.0) < TOL, \
-            f"Center of mass X: expected 0.0, got {com.x}"
-        assert abs(com.z - extrude_w / 2.0) < TOL, \
-            f"Center of mass Z: expected {extrude_w/2.0}, got {com.z}"
+        # Check a point above the apex is NOT inside
+        above_apex = cq.Vector(0, total_height + 0.1, extrude_depth / 2)
+        assert not result.val().isInside(above_apex), \
+            f"Point above apex {above_apex} should be OUTSIDE the solid"
     
-        print("All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"  Faces: {face_count}, Edges: {edge_count}, Vertices: {vertex_count}")
-        print(f"  Center of mass: ({com.x:.6f}, {com.y:.6f}, {com.z:.6f})")
+        # Check a point outside the bottom rectangle (to the side) is NOT inside
+        outside_side = cq.Vector(half_rect + 0.05, rect_height / 2, extrude_depth / 2)
+        assert not result.val().isInside(outside_side), \
+            f"Point outside side {outside_side} should be OUTSIDE the solid"
+    
+        # Check that the bottom face spans rect_width in X
+        bottom_y_face = result.faces("<Y")
+        bb_bottom = bottom_y_face.val().BoundingBox()
+        assert abs(bb_bottom.xlen - rect_width) < TOL, \
+            f"Bottom face X width: expected {rect_width}, got {bb_bottom.xlen}"
+    
+        print("\n[Final Verification] All assertions PASSED!")
     
         return result
     
@@ -156,4 +161,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00670105/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00670105/gpt_generated.stl')

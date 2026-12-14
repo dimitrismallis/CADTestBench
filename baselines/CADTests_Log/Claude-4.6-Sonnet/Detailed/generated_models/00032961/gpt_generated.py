@@ -10,98 +10,132 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_length = 1.49973      # length of the rectangular portion
-        width = 0.16071            # width (diameter of semi-circles)
-        radius = width / 2         # = 0.080355
-        extrude_h = 0.05357        # extrusion height
-        hole_dia = 0.080357        # hole diameter
-        hole_radius = hole_dia / 2
+        rect_length = 1.49973   # length of the rectangular portion (between semi-circle centers)
+        rect_width  = 0.16071   # width of the rectangle (= diameter of semi-circles)
+        extrude_h   = 0.05357   # extrusion height
+        hole_dia    = 0.080357  # hole diameter
+        radius      = rect_width / 2.0  # semi-circle radius = 0.080355
     
-        # Total length including semi-circular ends
-        total_length = rect_length + 2 * radius  # 1.49973 + 0.16071 = 1.66044
+        # Total bounding length = rect_length + 2*radius = rect_length + rect_width
+        total_length = rect_length + rect_width  # 1.49973 + 0.16071 = 1.66044
     
-        # Half dimensions for convenience
-        half_len = rect_length / 2   # 0.749865
-        half_w = radius              # 0.080355
+        # slot2D(length, diameter) uses length as the TOTAL bounding box length
+        # So we pass total_length as the slot2D length parameter
+        slot_length = total_length   # = 1.66044
+        slot_diam   = rect_width     # = 0.16071
     
-        # --- Step 1: Build stadium shape manually ---
-        # Draw the outline: rectangle with semi-circular ends
-        # Starting from bottom-left corner of the rectangle, going clockwise:
-        # Bottom edge (left to right), right semi-circle, top edge (right to left), left semi-circle
+        # Semi-circle centers are at x = ±(rect_length/2) from origin
+        # = ±((total_length - rect_width)/2) = ±0.749865
+        semi_center_x = rect_length / 2.0  # = 0.749865
+    
+        print(f"[Params] rect_length={rect_length}, rect_width={rect_width}, radius={radius:.6f}")
+        print(f"[Params] total_length={total_length:.6f}, semi_center_x={semi_center_x:.6f}")
+        print(f"[Params] slot_length={slot_length:.6f}, slot_diam={slot_diam:.6f}")
+        print(f"[Params] extrude_h={extrude_h}, hole_dia={hole_dia}")
+    
+        # --- Step 1: Build the stadium profile using slot2D ---
+        # slot2D(length, diameter): length = total bounding box X, diameter = total bounding box Y
         result = (
             cq.Workplane("XY")
-            .moveTo(-half_len, -half_w)
-            .lineTo(half_len, -half_w)
-            .threePointArc((half_len + radius, 0), (half_len, half_w))
-            .lineTo(-half_len, half_w)
-            .threePointArc((-half_len - radius, 0), (-half_len, -half_w))
-            .close()
+            .slot2D(slot_length, slot_diam, angle=0)
             .extrude(extrude_h)
         )
     
-        # --- Step 2: Create two holes near the center of each semi-circular end ---
-        # Centers of semi-circular ends are at x = ±half_len, y = 0
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        expected_xlen = total_length   # 1.66044
+        expected_ylen = rect_width     # 0.16071
+        expected_zlen = extrude_h      # 0.05357
+        print(f"\n[Step 1 - Stadium extrude] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 1 - Stadium extrude] Expected:    x={expected_xlen:.5f}, y={expected_ylen:.5f}, z={expected_zlen:.5f}")
+        vol = result.val().Volume()
+        # Stadium area = rect portion + full circle (two semi-circles)
+        # rect portion center-to-center = rect_length, width = rect_width
+        # circle area = pi * radius^2
+        approx_vol = (rect_length * rect_width + math.pi * radius**2) * extrude_h
+        print(f"[Step 1 - Stadium extrude] Volume: {vol:.6f}, approx expected: {approx_vol:.6f}")
+        face_count = result.faces().size()
+        print(f"[Step 1 - Stadium extrude] Face count: {face_count} (expected: 6 = top+bottom+2 long sides+2 semi-cyl)")
+        xpass = abs(bb.xlen - expected_xlen) < 0.001
+        ypass = abs(bb.ylen - expected_ylen) < 0.001
+        zpass = abs(bb.zlen - expected_zlen) < 0.001
+        print(f"[Step 1] {'PASS' if xpass and ypass and zpass else 'MISMATCH: bounding box wrong'}")
+    
+        # --- Step 2: Add two holes near the centers of the semi-circular ends ---
+        # Semi-circle centers at x = ±semi_center_x = ±0.749865, y = 0
+        hole_x_pos =  semi_center_x   # +0.749865
+        hole_x_neg = -semi_center_x   # -0.749865
+    
         result = (
             result
-            .faces(">Z")
-            .workplane()
-            .pushPoints([(half_len, 0), (-half_len, 0)])
+            .faces(">Z").workplane()
+            .pushPoints([(hole_x_pos, 0), (hole_x_neg, 0)])
             .hole(hole_dia)
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        hole_vol = 2 * math.pi * (hole_dia / 2.0)**2 * extrude_h
+        expected_vol2 = approx_vol - hole_vol
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"\n[Step 2 - Holes] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        print(f"[Step 2 - Holes] Volume: {vol2:.6f}, expected ~{expected_vol2:.6f}")
+        print(f"[Step 2 - Holes] Cylindrical faces: {cyl_faces} (expected: 4 = 2 semi-circle sides + 2 hole walls)")
+        xpass2 = abs(bb2.xlen - expected_xlen) < 0.001
+        ypass2 = abs(bb2.ylen - expected_ylen) < 0.001
+        zpass2 = abs(bb2.zlen - expected_zlen) < 0.001
+        print(f"[Step 2] {'PASS' if xpass2 and ypass2 and zpass2 else 'MISMATCH: bounding box changed unexpectedly'}")
+        print(f"[Step 2] Cyl faces {'PASS' if cyl_faces == 4 else 'MISMATCH: expected 4 cylindrical faces'}")
     
         # --- Final object verification ---
         TOL = 0.001
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
-        expected_total_length = total_length  # 1.66044
-        expected_width = width                # 0.16071
-        expected_height = extrude_h           # 0.05357
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - total_length) < TOL, \
+            f"X bounding box: expected {total_length:.5f}, got {bb_final.xlen:.5f}"
+        assert abs(bb_final.ylen - rect_width) < TOL, \
+            f"Y bounding box: expected {rect_width:.5f}, got {bb_final.ylen:.5f}"
+        assert abs(bb_final.zlen - extrude_h) < TOL, \
+            f"Z bounding box: expected {extrude_h:.5f}, got {bb_final.zlen:.5f}"
     
-        assert abs(bb.xlen - expected_total_length) < TOL, \
-            f"X length: expected {expected_total_length:.5f}, got {bb.xlen:.5f}"
-        assert abs(bb.ylen - expected_width) < TOL, \
-            f"Y width: expected {expected_width:.5f}, got {bb.ylen:.5f}"
-        assert abs(bb.zlen - expected_height) < TOL, \
-            f"Z height: expected {expected_height:.5f}, got {bb.zlen:.5f}"
+        # Volume check: stadium area minus 2 holes, times height
+        stadium_area   = rect_length * rect_width + math.pi * radius**2
+        hole_area      = 2 * math.pi * (hole_dia / 2.0)**2
+        expected_vol_f = (stadium_area - hole_area) * extrude_h
+        actual_vol     = result.val().Volume()
+        assert abs(actual_vol - expected_vol_f) / expected_vol_f < 0.05, \
+            f"Volume: expected ~{expected_vol_f:.6f}, got {actual_vol:.6f}"
     
-        # Check cylindrical faces count (2 semi-circular ends + 2 holes >= 4)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 4, f"Cylindrical faces: expected >= 4, got {cyl_faces}"
+        # Cylindrical faces: 2 from semi-circular ends + 2 from holes = 4
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count == 4, \
+            f"Cylindrical faces: expected 4 (2 semi-circle + 2 holes), got {cyl_count}"
     
-        # Volume check:
-        # Stadium area = rect_length * width + pi * radius^2
-        stadium_area = rect_length * width + math.pi * radius**2
-        hole_area = 2 * math.pi * hole_radius**2
-        expected_vol = (stadium_area - hole_area) * extrude_h
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Planar faces: bottom, top, 2 long sides = 4
+        planar_count = result.faces("%Plane").size()
+        assert planar_count >= 4, \
+            f"Planar faces: expected at least 4, got {planar_count}"
     
-        # Check holes exist by verifying circular edges on top face
-        # Top face should have: 2 outer semi-circle arcs + 2 hole circles = at least 4 circular edges
-        top_circular_edges = result.faces(">Z").edges("%Circle").size()
-        assert top_circular_edges >= 4, \
-            f"Top circular edges: expected >= 4 (2 outer arcs + 2 holes), got {top_circular_edges}"
+        # Hole presence: center of each hole should be OUTSIDE the solid
+        solid_shape = result.val()
+        hole1_center = cq.Vector(hole_x_pos, 0, extrude_h / 2.0)
+        hole2_center = cq.Vector(hole_x_neg, 0, extrude_h / 2.0)
+        assert not solid_shape.isInside(hole1_center, tolerance=1e-4), \
+            f"Hole 1 center should be outside solid (inside hole), but isInside returned True"
+        assert not solid_shape.isInside(hole2_center, tolerance=1e-4), \
+            f"Hole 2 center should be outside solid (inside hole), but isInside returned True"
     
-        # Check center of mass is near origin (symmetric shape)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected ~0, got {com.x:.5f}"
-        assert abs(com.y) < TOL, f"Center of mass Y: expected ~0, got {com.y:.5f}"
-        assert abs(com.z - extrude_h / 2) < TOL, \
-            f"Center of mass Z: expected {extrude_h/2:.5f}, got {com.z:.5f}"
+        # Body center should be inside the solid
+        body_center = cq.Vector(0, 0, extrude_h / 2.0)
+        assert solid_shape.isInside(body_center, tolerance=1e-4), \
+            f"Body center should be inside solid, but isInside returned False"
     
-        # Verify holes by checking that a point inside a hole is NOT inside the solid
-        # A point at the center of hole 1, mid-height, should be outside the solid
-        solid = result.val()
-        hole_center_inside = solid.isInside((half_len, 0, extrude_h / 2))
-        assert not hole_center_inside, \
-            f"Point at hole center should be outside solid (hole should exist)"
-    
-        # Verify solid material exists between the holes (center of plate should be inside)
-        center_inside = solid.isInside((0, 0, extrude_h / 2))
-        assert center_inside, \
-            f"Point at plate center should be inside solid"
+        print(f"\n[Final] All assertions passed!")
+        print(f"[Final] BoundingBox: {bb_final.xlen:.5f} x {bb_final.ylen:.5f} x {bb_final.zlen:.5f}")
+        print(f"[Final] Volume: {actual_vol:.6f}")
+        print(f"[Final] Cylindrical faces: {cyl_count}, Planar faces: {planar_count}")
     
         return result
     
@@ -109,4 +143,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00032961/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00032961/gpt_generated.stl')

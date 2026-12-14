@@ -6,104 +6,163 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         sq_side   = 40.0   # square block side length
         sq_height = 20.0   # square block height
-        hole_d    = 16.0   # hole diameter (and pipe inner diameter)
-        hole_r    = hole_d / 2.0
-        pipe_od   = 20.0   # pipe outer diameter
-        pipe_or   = pipe_od / 2.0
+        hole_r    = 8.0    # hole radius (inner radius of pipe)
+        pipe_or   = 10.0   # pipe outer radius (slightly bigger than inner)
         pipe_h    = 18.0   # pipe height (almost same as block height)
     
-        # --- Step 1: Create the square block ---
-        # Extrude a 40x40 square to height 20mm
-        result = cq.Workplane("XY").rect(sq_side, sq_side).extrude(sq_height)
+        # ---------------------------------------------------------------
+        # Step 1: Create the square block (40 x 40 x 20 mm)
+        # ---------------------------------------------------------------
+        block = cq.Workplane("XY").rect(sq_side, sq_side).extrude(sq_height)
     
-        # --- Step 2: Negative extrusion (hole) through the square block ---
-        # Sketch a circle at the center of the top face and cut through
-        result = (
-            result
-            .faces(">Z")
-            .workplane()
+        # --- Debug: Step 1 ---
+        bb = block.val().BoundingBox()
+        vol = block.val().Volume()
+        expected_vol = sq_side * sq_side * sq_height
+        print(f"[Step 1 - Square Block] BBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Square Block] Expected: {sq_side} x {sq_side} x {sq_height}")
+        print(f"[Step 1 - Square Block] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Square Block] Faces: {block.faces().size()} (expected 6 for a box)")
+        print(f"[Step 1 - Square Block] {'PASS' if abs(bb.xlen - sq_side) < 0.01 and abs(bb.ylen - sq_side) < 0.01 and abs(bb.zlen - sq_height) < 0.01 else 'MISMATCH: dimensions wrong'}")
+    
+        # ---------------------------------------------------------------
+        # Step 2: Cut a circular hole through the block (negative extrusion)
+        #         Circle centered on top face, radius = hole_r
+        # ---------------------------------------------------------------
+        block_with_hole = (
+            block
+            .faces(">Z").workplane()
             .circle(hole_r)
             .cutThruAll()
         )
     
-        # --- Step 3: Sketch annulus on the top face of the square block ---
-        # The annulus has inner radius = hole_r, outer radius = pipe_or
-        # Extrude upward by pipe_h (18mm)
+        # --- Debug: Step 2 ---
+        bb2 = block_with_hole.val().BoundingBox()
+        vol2 = block_with_hole.val().Volume()
+        hole_vol = math.pi * hole_r**2 * sq_height
+        expected_vol2 = expected_vol - hole_vol
+        cyl_faces = block_with_hole.faces("%Cylinder").size()
+        print(f"[Step 2 - Hole Cut] BBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Hole Cut] Volume: {vol2:.2f}, Expected ~{expected_vol2:.2f}")
+        print(f"[Step 2 - Hole Cut] Cylindrical faces: {cyl_faces} (expected 1 for the hole)")
+        print(f"[Step 2 - Hole Cut] {'PASS' if cyl_faces >= 1 else 'MISMATCH: no cylindrical face found'}")
+    
+        # ---------------------------------------------------------------
+        # Step 3: Sketch an annulus on the top face of the block
+        #         Inner radius = hole_r, Outer radius = pipe_or
+        #         Extrude upward by pipe_h
+        #
+        # Note: Two concentric circles in CadQuery create an annular profile.
+        # The inner cylindrical wall of the pipe merges with the hole wall
+        # (same radius), so we get 2 cylindrical faces total:
+        #   1) merged hole + pipe inner wall
+        #   2) pipe outer wall
+        # ---------------------------------------------------------------
         result = (
-            result
-            .faces(">Z")
-            .workplane()
-            .circle(pipe_or)   # outer circle
-            .circle(hole_r)    # inner circle (creates annular region)
+            block_with_hole
+            .faces(">Z").workplane()
+            .circle(pipe_or)          # outer circle of annulus
+            .circle(hole_r)           # inner circle (creates annular region)
             .extrude(pipe_h)
         )
     
-        # --- Final object verification ---
-        TOL = 0.1
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        # Expected volume = block_with_hole volume + annulus pipe volume
+        annulus_vol = math.pi * (pipe_or**2 - hole_r**2) * pipe_h
+        expected_vol3 = expected_vol2 + annulus_vol
+        total_height = sq_height + pipe_h
+        cyl_faces3 = result.faces("%Cylinder").size()
+        planar_faces3 = result.faces("%Plane").size()
+        print(f"[Step 3 - Pipe Annulus] BBox: x={bb3.xlen:.2f}, y={bb3.ylen:.2f}, z={bb3.zlen:.2f}")
+        print(f"[Step 3 - Pipe Annulus] Expected BBox z: {total_height:.2f}")
+        print(f"[Step 3 - Pipe Annulus] Volume: {vol3:.2f}, Expected ~{expected_vol3:.2f}")
+        print(f"[Step 3 - Pipe Annulus] Cylindrical faces: {cyl_faces3}")
+        print(f"[Step 3 - Pipe Annulus]   - 1 merged inner wall (hole + pipe inner), 1 outer pipe wall = 2 total")
+        print(f"[Step 3 - Pipe Annulus] Planar faces: {planar_faces3}")
+        print(f"[Step 3 - Pipe Annulus] Total faces: {result.faces().size()}")
+        print(f"[Step 3 - Pipe Annulus] Z height {'PASS' if abs(bb3.zlen - total_height) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 3 - Pipe Annulus] Volume {'PASS' if abs(vol3 - expected_vol3) < 1.0 else 'MISMATCH'}")
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        # ---------------------------------------------------------------
+        # Final object verification
+        # ---------------------------------------------------------------
+        TOL_DIM = 0.01   # dimensional tolerance (mm)
+        TOL_VOL = 0.01   # volume tolerance (relative, 1%)
     
-        # Bounding box checks
-        # X and Y should still be 40mm (square block dominates)
-        assert abs(bb.xlen - sq_side) < TOL, f"BB xlen: expected {sq_side}, got {bb.xlen}"
-        assert abs(bb.ylen - sq_side) < TOL, f"BB ylen: expected {sq_side}, got {bb.ylen}"
-        # Total Z height = block (20) + pipe (18) = 38mm
-        expected_total_h = sq_height + pipe_h
-        assert abs(bb.zlen - expected_total_h) < TOL, f"BB zlen: expected {expected_total_h}, got {bb.zlen}"
+        bb_final = result.val().BoundingBox()
     
-        # Z extents: bottom at 0, top at 38
-        assert abs(bb.zmin - 0.0) < TOL, f"BB zmin: expected 0.0, got {bb.zmin}"
-        assert abs(bb.zmax - expected_total_h) < TOL, f"BB zmax: expected {expected_total_h}, got {bb.zmax}"
+        # --- Bounding box ---
+        assert abs(bb_final.xlen - sq_side) < TOL_DIM, \
+            f"X dimension: expected {sq_side}, got {bb_final.xlen:.4f}"
+        assert abs(bb_final.ylen - sq_side) < TOL_DIM, \
+            f"Y dimension: expected {sq_side}, got {bb_final.ylen:.4f}"
+        assert abs(bb_final.zlen - (sq_height + pipe_h)) < TOL_DIM, \
+            f"Z dimension: expected {sq_height + pipe_h}, got {bb_final.zlen:.4f}"
     
-        # Volume check:
-        # Block volume = 40*40*20 = 32000
-        # Hole volume  = pi * 8^2 * 20 = 4021.24
-        # Pipe volume  = pi * (10^2 - 8^2) * 18 = pi * 36 * 18 = 2035.75
-        block_vol = sq_side * sq_side * sq_height
-        hole_vol  = math.pi * hole_r**2 * sq_height
-        pipe_vol  = math.pi * (pipe_or**2 - hole_r**2) * pipe_h
-        expected_vol = block_vol - hole_vol + pipe_vol
-        actual_vol = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # --- Volume ---
+        block_vol_solid = sq_side * sq_side * sq_height
+        hole_volume     = math.pi * hole_r**2 * sq_height
+        pipe_volume     = math.pi * (pipe_or**2 - hole_r**2) * pipe_h
+        expected_total  = block_vol_solid - hole_volume + pipe_volume
+        actual_vol      = result.val().Volume()
+        assert abs(actual_vol - expected_total) / expected_total < TOL_VOL, \
+            f"Volume: expected ~{expected_total:.2f}, got {actual_vol:.2f}"
     
-        # Cylindrical faces: hole inner wall + pipe inner wall + pipe outer wall = 3 cylindrical faces
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 2, f"Expected at least 2 cylindrical faces, got {cyl_faces}"
+        # --- Cylindrical faces ---
+        # 2 cylindrical faces:
+        #   1) merged inner wall (hole through block + pipe inner wall, same radius)
+        #   2) pipe outer wall
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count == 2, \
+            f"Cylindrical faces: expected 2 (merged inner + outer pipe), got {cyl_count}"
     
-        # Check hole exists: a point at center of block mid-height should be outside (inside the hole)
-        center_mid = (0.0, 0.0, sq_height / 2.0)
-        assert not solid.isInside(center_mid), \
-            f"Center of block at mid-height should be inside the hole (outside solid), but isInside returned True"
+        # --- Hole is empty: center of block at mid-height should NOT be inside solid ---
+        center_point = (0.0, 0.0, sq_height / 2.0)
+        is_inside_hole = result.val().isInside(center_point)
+        assert not is_inside_hole, \
+            f"Center of hole at {center_point} should be empty, but isInside={is_inside_hole}"
     
-        # Check pipe wall exists: a point at pipe outer radius midpoint should be inside the solid
-        pipe_mid_z = sq_height + pipe_h / 2.0
-        pipe_wall_pt = ((hole_r + pipe_or) / 2.0, 0.0, pipe_mid_z)
-        assert solid.isInside(pipe_wall_pt), \
-            f"Point in pipe wall at {pipe_wall_pt} should be inside solid, but isInside returned False"
+        # --- Pipe wall is solid: point in annular region above block ---
+        # radius = (hole_r + pipe_or) / 2 = 9mm, well within [8, 10]
+        mid_r = (hole_r + pipe_or) / 2.0
+        pipe_wall_point = (mid_r, 0.0, sq_height + pipe_h / 2.0)
+        is_pipe_solid = result.val().isInside(pipe_wall_point)
+        assert is_pipe_solid, \
+            f"Pipe wall point {pipe_wall_point} should be inside solid, got isInside={is_pipe_solid}"
     
-        # Check that a point outside the pipe outer radius at pipe height is outside the solid
-        outside_pipe_pt = (pipe_or + 5.0, 0.0, pipe_mid_z)
-        assert not solid.isInside(outside_pipe_pt), \
-            f"Point outside pipe at {outside_pipe_pt} should be outside solid, but isInside returned True"
+        # --- Block corner is solid ---
+        corner_point = (sq_side / 2.0 - 1.0, sq_side / 2.0 - 1.0, sq_height / 2.0)
+        is_corner_solid = result.val().isInside(corner_point)
+        assert is_corner_solid, \
+            f"Block corner {corner_point} should be inside solid, got isInside={is_corner_solid}"
     
-        # Check that the block corner is inside the solid
-        block_corner_pt = (sq_side / 2.0 - 1.0, sq_side / 2.0 - 1.0, sq_height / 2.0)
-        assert solid.isInside(block_corner_pt), \
-            f"Block corner point {block_corner_pt} should be inside solid"
+        # --- Pipe interior (above block, inside inner radius) should be empty ---
+        pipe_interior_point = (0.0, 0.0, sq_height + pipe_h / 2.0)
+        is_pipe_interior_empty = result.val().isInside(pipe_interior_point)
+        assert not is_pipe_interior_empty, \
+            f"Pipe interior at {pipe_interior_point} should be empty, got isInside={is_pipe_interior_empty}"
     
-        print(f"All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f} mm")
-        print(f"  Volume: {actual_vol:.2f} mm³ (expected {expected_vol:.2f} mm³)")
-        print(f"  Cylindrical faces: {cyl_faces}")
+        # --- Block region outside pipe but inside block boundary should be solid ---
+        block_solid_point = (sq_side / 2.0 - 2.0, 0.0, sq_height / 2.0)
+        is_block_solid = result.val().isInside(block_solid_point)
+        assert is_block_solid, \
+            f"Block solid region at {block_solid_point} should be inside solid, got isInside={is_block_solid}"
+    
+        print("\n[Final Verification] All assertions PASSED.")
+        print(f"  BBox: {bb_final.xlen:.2f} x {bb_final.ylen:.2f} x {bb_final.zlen:.2f}")
+        print(f"  Volume: {actual_vol:.2f} (expected ~{expected_total:.2f})")
+        print(f"  Cylindrical faces: {cyl_count}")
+        print(f"  Hole is empty: {not is_inside_hole}")
+        print(f"  Pipe wall is solid: {is_pipe_solid}")
+        print(f"  Pipe interior is empty: {not is_pipe_interior_empty}")
     
         return result
     
@@ -111,4 +170,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00681399/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00681399/gpt_generated.stl')

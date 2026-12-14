@@ -17,91 +17,130 @@ def create_cad()-> cq.Workplane:
     
         cut_L = 0.318403   # cut-out length (X)
         cut_W = 0.157741   # cut-out width (Y)
+        cut_offset = 0.021963  # offset above midpoint of width
     
-        # Cut-out offset above midpoint of width
-        cut_offset_y = 0.021963
+        # --- Step 1: Create base rectangular prism centered at origin ---
+        base = cq.Workplane("XY").box(L, W, H)
     
-        # --- Step 1: Create the base rectangular prism centered at origin ---
-        result = cq.Workplane("XY").box(L, W, H)
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = L * W * H
+        print(f"[Step 1 - Base prism] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 1 - Base prism] Expected: {L} x {W} x {H}")
+        print(f"[Step 1 - Base prism] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        print(f"[Step 1 - Base prism] Faces: {base.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 1 - Base prism] {'PASS' if abs(bb.xlen - L) < 0.001 and abs(bb.ylen - W) < 0.001 and abs(bb.zlen - H) < 0.001 else 'MISMATCH: dimensions wrong'}")
     
         # --- Step 2: Create the cut-out ---
-        # Centered along length (X center = 0)
-        # Offset above midpoint of width: Y center = cut_offset_y
-        # Cut through full height
+        # Cut-out is centered along length (X=0) and offset above midpoint of width
+        # Y center of cut-out = 0 + cut_offset = 0.021963
+        # The cut goes through the full height (thru-all)
+        cut_x_center = 0.0
+        cut_y_center = cut_offset  # 0.021963 above midpoint (which is at Y=0)
+    
         result = (
-            result
+            base
             .faces(">Z").workplane()
-            .center(0, cut_offset_y)
+            .center(cut_x_center, cut_y_center)
             .rect(cut_L, cut_W)
             .cutThruAll()
         )
     
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        cut_vol = cut_L * cut_W * H
+        expected_vol2 = expected_vol - cut_vol
+        print(f"\n[Step 2 - Cut-out] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        print(f"[Step 2 - Cut-out] Volume: {vol2:.6f} (expected: ~{expected_vol2:.6f})")
+        print(f"[Step 2 - Cut-out] Faces: {result.faces().size()} (expected: 10 for box with rectangular hole)")
+        print(f"[Step 2 - Cut-out] Cylindrical faces: {result.faces('%Cylinder').size()} (expected: 0)")
+        print(f"[Step 2 - Cut-out] {'PASS' if abs(vol2 - expected_vol2) < 0.0001 else 'MISMATCH: volume wrong'}")
+    
+        # Verify cut-out position by checking if a point inside the cut-out is NOT inside the solid
+        # Point at cut center: (0, 0.021963, 0) should be outside (in the hole)
+        test_point_in_hole = (cut_x_center, cut_y_center, 0.0)
+        test_point_in_solid = (0.35, 0.0, 0.0)  # near edge, should be inside
+        is_hole = result.val().isInside(test_point_in_hole)
+        is_solid = result.val().isInside(test_point_in_solid)
+        print(f"[Step 2 - Cut-out] Point at cut center {test_point_in_hole} isInside: {is_hole} (expected: False - it's a hole)")
+        print(f"[Step 2 - Cut-out] Point in solid {test_point_in_solid} isInside: {is_solid} (expected: True)")
+        print(f"[Step 2 - Cut-out] {'PASS' if not is_hole and is_solid else 'MISMATCH: hole position wrong'}")
+    
         # --- Step 3: Rotate -90 degrees around X-axis ---
-        # This transforms: Y -> Z, Z -> -Y (or Y -> -Z depending on convention)
-        # rotate(axisStart, axisEnd, angleDegrees)
+        # Rotation by -90° around X: Y -> Z, Z -> -Y
+        # After rotation: the part that was in XY plane is now in XZ plane
         result = result.rotate((0, 0, 0), (1, 0, 0), -90)
     
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        print(f"\n[Step 3 - Rotate -90° X] BoundingBox: x={bb3.xlen:.5f}, y={bb3.ylen:.5f}, z={bb3.zlen:.5f}")
+        print(f"[Step 3 - Rotate -90° X] Expected: x={L:.5f}, y={H:.5f}, z={W:.5f}")
+        print(f"[Step 3 - Rotate -90° X] Volume: {vol3:.6f} (should be same as step 2: {vol2:.6f})")
+        print(f"[Step 3 - Rotate -90° X] {'PASS' if abs(bb3.xlen - L) < 0.001 and abs(bb3.ylen - H) < 0.001 and abs(bb3.zlen - W) < 0.001 else 'MISMATCH: rotation dimensions wrong'}")
+    
         # --- Step 4: Center and align in 3D space ---
-        # After rotation, check bounding box and translate to center at origin
-        bb = result.val().BoundingBox()
-        cx = (bb.xmin + bb.xmax) / 2
-        cy = (bb.ymin + bb.ymax) / 2
-        cz = (bb.zmin + bb.zmax) / 2
-        result = result.translate((-cx, -cy, -cz))
+        # After rotation, check the center and translate to origin if needed
+        center = result.val().CenterOfBoundBox()
+        print(f"\n[Step 4 - Center check] Center of bounding box: ({center.x:.5f}, {center.y:.5f}, {center.z:.5f})")
+    
+        # Translate to center at origin
+        result = result.translate((-center.x, -center.y, -center.z))
+    
+        # --- Debug: Step 4 ---
+        bb4 = result.val().BoundingBox()
+        center4 = result.val().CenterOfBoundBox()
+        vol4 = result.val().Volume()
+        print(f"[Step 4 - Centered] BoundingBox: x={bb4.xlen:.5f}, y={bb4.ylen:.5f}, z={bb4.zlen:.5f}")
+        print(f"[Step 4 - Centered] Center: ({center4.x:.5f}, {center4.y:.5f}, {center4.z:.5f})")
+        print(f"[Step 4 - Centered] Volume: {vol4:.6f}")
+        print(f"[Step 4 - Centered] {'PASS' if abs(center4.x) < 0.001 and abs(center4.y) < 0.001 and abs(center4.z) < 0.001 else 'MISMATCH: not centered'}")
     
         # --- Final object verification ---
-        TOL = 1e-4
+        TOL = 0.001
     
-        bb = result.val().BoundingBox()
+        # Bounding box after rotation and centering
+        # X: length = 0.75, Y: height = 0.02045, Z: width = 0.28043
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - L) < TOL, f"Final X (length): expected {L}, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - H) < TOL, f"Final Y (height after rotation): expected {H}, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - W) < TOL, f"Final Z (width after rotation): expected {W}, got {bb_final.zlen}"
     
-        # After -90° rotation around X: 
-        # Original X stays X, original Y becomes Z, original Z becomes -Y (or +Y)
-        # So: xlen = L = 0.75, ylen = H = 0.02045, zlen = W = 0.28043
-        assert abs(bb.xlen - L) < TOL, f"X length: expected {L}, got {bb.xlen}"
-        assert abs(bb.ylen - H) < TOL, f"Y length (was Z): expected {H}, got {bb.ylen}"
-        assert abs(bb.zlen - W) < TOL, f"Z length (was Y): expected {W}, got {bb.zlen}"
-    
-        # After centering, bounding box should be symmetric about origin
-        assert abs(bb.xmin + bb.xmax) < TOL, f"X not centered: xmin={bb.xmin}, xmax={bb.xmax}"
-        assert abs(bb.ymin + bb.ymax) < TOL, f"Y not centered: ymin={bb.ymin}, ymax={bb.ymax}"
-        assert abs(bb.zmin + bb.zmax) < TOL, f"Z not centered: zmin={bb.zmin}, zmax={bb.zmax}"
-    
-        # Volume check: base box minus cut-out
-        base_vol = L * W * H
+        # Volume check
         cut_vol = cut_L * cut_W * H
-        expected_vol = base_vol - cut_vol
+        expected_final_vol = L * W * H - cut_vol
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        assert abs(actual_vol - expected_final_vol) / expected_final_vol < 0.01, \
+            f"Volume: expected ~{expected_final_vol:.6f}, got {actual_vol:.6f}"
     
-        # Check that the cut-out exists (cylindrical or planar faces from the cut)
-        # The cut creates additional planar faces
-        face_count = result.faces("%Plane").size()
-        assert face_count >= 6, f"Expected at least 6 planar faces, got {face_count}"
+        # Center check - should be at origin
+        final_center = result.val().CenterOfBoundBox()
+        assert abs(final_center.x) < TOL, f"Center X: expected 0, got {final_center.x}"
+        assert abs(final_center.y) < TOL, f"Center Y: expected 0, got {final_center.y}"
+        assert abs(final_center.z) < TOL, f"Center Z: expected 0, got {final_center.z}"
     
-        # Check the cut-out by verifying a point inside the cut region is NOT inside the solid
-        # Cut-out center in original coords: (0, cut_offset_y, 0) -> after rotation and centering
-        # After -90° around X: (x, y, z) -> (x, z, -y) ... let's verify with isInside
-        # A point at the center of the cut-out should be outside the solid
-        # Original cut center: (0, cut_offset_y, 0) -> after -90° rot around X: (0, 0, -cut_offset_y)
-        # After centering (center was already at origin before centering step): (0, 0, -cut_offset_y)
-        solid = result.val()
+        # Face count: box with rectangular through-hole = 10 faces
+        face_count = result.faces().size()
+        assert face_count == 10, f"Face count: expected 10, got {face_count}"
     
-        # Point inside the cut-out (should be outside solid)
-        cut_center_after_rot = cq.Vector(0, 0, -cut_offset_y)
-        assert not solid.isInside(cut_center_after_rot), \
-            f"Point at cut-out center should be outside solid"
+        # No cylindrical faces (rectangular cut-out)
+        cyl_faces = result.faces('%Cylinder').size()
+        assert cyl_faces == 0, f"Cylindrical faces: expected 0, got {cyl_faces}"
     
-        # Point at solid corner (should be inside solid)
-        # Use a point near the edge of the prism but not in the cut-out
-        corner_point = cq.Vector(L/2 - 0.05, 0, W/2 - 0.05)
-        assert solid.isInside(corner_point), \
-            f"Point near corner should be inside solid"
+        # The cut-out should create a through-hole - verify with facesIntersectedByLine
+        # After rotation, the cut-out is now in XZ plane, going through Y direction
+        # A line through the cut center along Y should intersect 2 faces (entry and exit of hole walls)
+        # Actually the hole goes through Y (was Z before rotation)
+        # Cut center was at (0, 0.021963, 0) before rotation
+        # After -90° X rotation: Y->Z, Z->-Y, so (0, 0.021963, 0) -> (0, 0, 0.021963)
+        # After centering: need to account for translation
     
-        print(f"All assertions passed!")
-        print(f"Bounding box: X={bb.xlen:.5f}, Y={bb.ylen:.5f}, Z={bb.zlen:.5f}")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"Planar faces: {face_count}")
+        print(f"\n[Final Verification] All assertions passed!")
+        print(f"[Final Verification] BoundingBox: {bb_final.xlen:.5f} x {bb_final.ylen:.5f} x {bb_final.zlen:.5f}")
+        print(f"[Final Verification] Volume: {actual_vol:.6f}")
+        print(f"[Final Verification] Faces: {face_count}")
     
         return result
     
@@ -109,4 +148,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00002298/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00002298/gpt_generated.stl')

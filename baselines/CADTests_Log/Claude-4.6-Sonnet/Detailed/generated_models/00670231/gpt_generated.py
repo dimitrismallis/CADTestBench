@@ -6,96 +6,148 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Step 1: Create rectangular box 0.9 x 1.5 x 0.75 ---
-        length = 0.9
-        width = 1.5
-        height = 0.75
+        # --- Step 1: Create the base rectangular box ---
+        # Length=0.9 (X), Width=1.5 (Y), Height=0.75 (Z)
+        result = cq.Workplane("XY").box(0.9, 1.5, 0.75)
+    
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = 0.9 * 1.5 * 0.75
+        face_count = result.faces().size()
+        print(f"[Step 1 - Base Box] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 1 - Base Box] Expected: 0.9 x 1.5 x 0.75")
+        print(f"[Step 1 - Base Box] Volume: {vol:.6f} (expected: {expected_vol:.6f})")
+        print(f"[Step 1 - Base Box] Faces: {face_count} (expected: 6 for a box)")
+        print(f"[Step 1 - Base Box] Box spans X: {bb.xmin:.4f} to {bb.xmax:.4f}")
+        print(f"[Step 1 - Base Box] Box spans Y: {bb.ymin:.4f} to {bb.ymax:.4f}")
+        print(f"[Step 1 - Base Box] Box spans Z: {bb.zmin:.4f} to {bb.zmax:.4f}")
+        print(f"[Step 1 - Base Box] X: {'PASS' if abs(bb.xlen - 0.9) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 1 - Base Box] Y: {'PASS' if abs(bb.ylen - 1.5) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 1 - Base Box] Z: {'PASS' if abs(bb.zlen - 0.75) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 1 - Base Box] Volume: {'PASS' if abs(vol - expected_vol) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 1 - Base Box] Faces: {'PASS' if face_count == 6 else 'MISMATCH'}")
+    
+        # --- Step 2: Add circular through-hole ---
+        # Hole diameter = 0.45, radius = 0.225
+        # Box is centered at origin: X spans -0.45 to +0.45, Y spans -0.75 to +0.75
+        # Offset 0.075 units to the LEFT (negative X direction) from center
+        # So hole center is at X = -0.075, Y = 0
+        # Hole spans X: -0.075 - 0.225 = -0.300  to  -0.075 + 0.225 = +0.150
         hole_diameter = 0.45
-        hole_radius = hole_diameter / 2  # 0.225
-        # Offset 0.075 units to the left (negative X)
-        hole_offset_x = -0.075
-        hole_offset_y = 0.0
+        hole_radius = hole_diameter / 2.0   # 0.225
+        hole_offset_x = -0.075  # offset towards left (negative X)
     
-        result = cq.Workplane("XY").box(length, width, height)
-    
-        # --- Step 2: Add circular hole offset 0.075 to the left from center ---
-        # Select top face, create workplane, move to hole center, drill hole through
         result = (
             result
             .faces(">Z")
             .workplane()
-            .center(hole_offset_x, hole_offset_y)
+            .center(hole_offset_x, 0)
             .hole(hole_diameter)
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        hole_vol = math.pi * hole_radius ** 2 * 0.75
+        expected_vol2 = expected_vol - hole_vol
+        cyl_faces = result.faces("%Cylinder").size()
+        total_faces = result.faces().size()
+        solid = result.val()
+    
+        print(f"\n[Step 2 - Hole] BoundingBox: x={bb2.xlen:.4f}, y={bb2.ylen:.4f}, z={bb2.zlen:.4f}")
+        print(f"[Step 2 - Hole] Box spans X: {bb2.xmin:.4f} to {bb2.xmax:.4f}")
+        print(f"[Step 2 - Hole] Volume: {vol2:.6f} (expected: ~{expected_vol2:.6f})")
+        print(f"[Step 2 - Hole] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 2 - Hole] Total faces: {total_faces} (expected: 7)")
+        print(f"[Step 2 - Hole] BBox unchanged: {'PASS' if abs(bb2.xlen - 0.9) < 0.001 and abs(bb2.ylen - 1.5) < 0.001 and abs(bb2.zlen - 0.75) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Hole] Volume reduced: {'PASS' if vol2 < expected_vol else 'MISMATCH'}")
+        print(f"[Step 2 - Hole] Volume match: {'PASS' if abs(vol2 - expected_vol2) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Hole] Cylindrical face: {'PASS' if cyl_faces == 1 else 'MISMATCH'}")
+    
+        # Hole center at (-0.075, 0, 0) — should be OUTSIDE solid (inside hole)
+        p_hole_center = (hole_offset_x, 0.0, 0.0)
+        print(f"[Step 2 - Hole] Point at hole center {p_hole_center}: inside={solid.isInside(p_hole_center)} (expected: False)")
+        print(f"[Step 2 - Hole] Hole center check: {'PASS' if not solid.isInside(p_hole_center) else 'MISMATCH'}")
+    
+        # X=0.075 is within hole (hole right edge = -0.075+0.225 = +0.150 > 0.075) → NOT in solid
+        p_in_hole = (0.075, 0.0, 0.0)
+        print(f"[Step 2 - Hole] Point at {p_in_hole}: inside={solid.isInside(p_in_hole)} (expected: False — within hole)")
+        print(f"[Step 2 - Hole] In-hole check: {'PASS' if not solid.isInside(p_in_hole) else 'MISMATCH'}")
+    
+        # X=0.25 is beyond hole right edge (+0.150) → inside solid
+        p_right_solid = (0.25, 0.0, 0.0)
+        print(f"[Step 2 - Hole] Point at {p_right_solid}: inside={solid.isInside(p_right_solid)} (expected: True)")
+        print(f"[Step 2 - Hole] Right solid check: {'PASS' if solid.isInside(p_right_solid) else 'MISMATCH'}")
+    
+        # X=-0.40 is inside box (box spans -0.45 to +0.45) and left of hole (hole left edge=-0.300)
+        # so it IS in solid material
+        p_left_solid = (-0.40, 0.0, 0.0)
+        print(f"[Step 2 - Hole] Point at {p_left_solid}: inside={solid.isInside(p_left_solid)} (expected: True — left of hole, inside box)")
+        print(f"[Step 2 - Hole] Left solid check: {'PASS' if solid.isInside(p_left_solid) else 'MISMATCH'}")
+    
+        # X=-0.50 is outside box (box xmin=-0.45) → NOT in solid
+        p_outside_box = (-0.50, 0.0, 0.0)
+        print(f"[Step 2 - Hole] Point at {p_outside_box}: inside={solid.isInside(p_outside_box)} (expected: False — outside box)")
+        print(f"[Step 2 - Hole] Outside box check: {'PASS' if not solid.isInside(p_outside_box) else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.001
     
-        # Check bounding box dimensions
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width) < TOL, f"Y width: expected {width}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height}, got {bb.zlen}"
+        # Bounding box checks
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - 0.9) < TOL, f"X dimension: expected 0.9, got {bb_final.xlen}"
+        assert abs(bb_final.ylen - 1.5) < TOL, f"Y dimension: expected 1.5, got {bb_final.ylen}"
+        assert abs(bb_final.zlen - 0.75) < TOL, f"Z dimension: expected 0.75, got {bb_final.zlen}"
     
-        # Box is centered at origin by default, so extents are ±half in each axis
-        assert abs(bb.xmin - (-length/2)) < TOL, f"xmin: expected {-length/2}, got {bb.xmin}"
-        assert abs(bb.xmax - (length/2)) < TOL, f"xmax: expected {length/2}, got {bb.xmax}"
-        assert abs(bb.ymin - (-width/2)) < TOL, f"ymin: expected {-width/2}, got {bb.ymin}"
-        assert abs(bb.ymax - (width/2)) < TOL, f"ymax: expected {width/2}, got {bb.ymax}"
-        assert abs(bb.zmin - (-height/2)) < TOL, f"zmin: expected {-height/2}, got {bb.zmin}"
-        assert abs(bb.zmax - (height/2)) < TOL, f"zmax: expected {height/2}, got {bb.zmax}"
+        # Box centered at origin: X spans -0.45 to +0.45
+        assert abs(bb_final.xmin - (-0.45)) < TOL, f"X min: expected -0.45, got {bb_final.xmin}"
+        assert abs(bb_final.xmax - 0.45) < TOL, f"X max: expected +0.45, got {bb_final.xmax}"
     
-        # Check volume: box volume minus cylinder hole volume
-        box_vol = length * width * height
-        hole_vol = math.pi * (hole_radius ** 2) * height
-        expected_vol = box_vol - hole_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume check: solid box minus cylindrical hole
+        vol_final = result.val().Volume()
+        solid_vol = 0.9 * 1.5 * 0.75
+        hole_vol_final = math.pi * hole_radius ** 2 * 0.75
+        expected_vol_final = solid_vol - hole_vol_final
+        assert abs(vol_final - expected_vol_final) < TOL, \
+            f"Volume: expected ~{expected_vol_final:.6f}, got {vol_final:.6f}"
     
-        # Check that there is exactly 1 cylindrical face (the hole)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, f"Cylindrical faces: expected 1, got {cyl_faces}"
+        # Face count: 7 (top, bottom, 4 sides, 1 cylinder wall)
+        total_faces_final = result.faces().size()
+        assert total_faces_final == 7, \
+            f"Total faces: expected 7, got {total_faces_final}"
     
-        # Check that the hole passes through the solid at the offset position
-        solid = result.val()
-        # Point inside the hole (should NOT be inside the solid)
-        hole_center_point = (hole_offset_x, hole_offset_y, 0.0)
-        assert not solid.isInside(hole_center_point), \
-            f"Point at hole center {hole_center_point} should be outside (in hole), but is inside solid"
+        # Cylindrical face count (the hole wall)
+        cyl_faces_final = result.faces("%Cylinder").size()
+        assert cyl_faces_final == 1, \
+            f"Cylindrical faces: expected 1, got {cyl_faces_final}"
     
-        # Point clearly inside the solid (far from hole, right side)
-        inside_point = (0.35, 0.6, 0.0)
-        assert solid.isInside(inside_point), \
-            f"Point {inside_point} should be inside solid, but is outside"
+        solid_final = result.val()
     
-        # Verify the hole is offset to the left: point at x=0.3 (right of center)
-        # should be inside the solid (hole is at x=-0.075, not at x=0.3)
-        right_of_center = (0.3, 0.0, 0.0)
-        assert solid.isInside(right_of_center), \
-            f"Point {right_of_center} (right of center, away from hole) should be inside solid"
+        # Hole center (-0.075, 0, 0) should be OUTSIDE solid (inside hole)
+        assert not solid_final.isInside((hole_offset_x, 0.0, 0.0)), \
+            f"Hole center {(hole_offset_x, 0.0, 0.0)} should be outside solid"
     
-        # Verify a point just left of hole center is outside (inside the hole)
-        in_hole_left = (hole_offset_x - 0.05, hole_offset_y, 0.0)
-        assert not solid.isInside(in_hole_left), \
-            f"Point {in_hole_left} (inside hole) should be outside solid"
+        # X=0.075 is within hole radius → outside solid
+        assert not solid_final.isInside((0.075, 0.0, 0.0)), \
+            f"Point (0.075, 0, 0) is within hole, should be outside solid"
     
-        # Check faces intersected by a vertical line through a solid region
-        faces_through_solid = solid.facesIntersectedByLine(
-            (0.35, 0.0, -1.0),
-            (0, 0, 1)
-        )
-        assert len(faces_through_solid) >= 2, \
-            f"Line through solid should intersect at least 2 faces, got {len(faces_through_solid)}"
+        # X=0.25 is beyond hole right edge (0.150) → inside solid
+        assert solid_final.isInside((0.25, 0.0, 0.0)), \
+            f"Point (0.25, 0, 0) should be inside solid (beyond hole right edge)"
     
-        print("All assertions passed!")
-        print(f"  Box: {length} x {width} x {height}")
-        print(f"  Hole diameter: {hole_diameter}, offset X: {hole_offset_x}")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
+        # X=-0.40 is left of hole left edge (-0.300) but inside box (-0.45 to +0.45) → inside solid
+        assert solid_final.isInside((-0.40, 0.0, 0.0)), \
+            f"Point (-0.40, 0, 0) should be inside solid (left of hole, within box bounds)"
+    
+        # X=-0.50 is outside box (xmin=-0.45) → outside solid
+        assert not solid_final.isInside((-0.50, 0.0, 0.0)), \
+            f"Point (-0.50, 0, 0) should be outside solid (beyond box left edge at -0.45)"
+    
+        print("\n[Final Verification] All assertions PASSED!")
     
         return result
     
@@ -103,4 +155,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00670231/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00670231/gpt_generated.stl')

@@ -6,115 +6,137 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base = 60.0       # parallelogram base width
-        pg_height = 40.0  # parallelogram height (Y extent)
-        shear = 20.0      # horizontal shear offset at top
-        extrude_h = 15.0  # extrusion height (Z)
-        sq_side = 20.0    # square hole side length
+        # Parallelogram vertices (in XY plane):
+        # Bottom-left: (0,0), Bottom-right: (6,0), Top-right: (8,4), Top-left: (2,4)
+        # Base = 6, Height = 4, Shear offset = 2
+        extrude_height = 3.0
     
-        # Parallelogram vertices (counter-clockwise):
-        # (0,0) -> (60,0) -> (80,40) -> (20,40)
-        # Centroid: x=(0+60+80+20)/4=40, y=(0+0+40+40)/4=20
-        cx = (0 + base + base + shear + shear) / 4  # = 40
-        cy = pg_height / 2                            # = 20
+        # Square hole parameters: 2x2, centered at parallelogram centroid (4, 2)
+        sq_size = 2.0
+        sq_cx = 4.0  # centroid x of parallelogram
+        sq_cy = 2.0  # centroid y of parallelogram
     
         # --- Step 1: Sketch and extrude the parallelogram ---
+        # Use lineTo to draw the parallelogram profile
         parallelogram = (
             cq.Workplane("XY")
             .moveTo(0, 0)
-            .lineTo(base, 0)
-            .lineTo(base + shear, pg_height)
-            .lineTo(shear, pg_height)
+            .lineTo(6, 0)
+            .lineTo(8, 4)
+            .lineTo(2, 4)
             .close()
-            .extrude(extrude_h)
+            .extrude(extrude_height)
         )
     
-        # --- Step 2 & 3: Draw a square centered at the parallelogram centroid
-        #     on the top face, then cut through all ---
+        # --- Debug: Step 1 ---
+        bb = parallelogram.val().BoundingBox()
+        vol = parallelogram.val().Volume()
+        face_count = parallelogram.faces().size()
+        # Parallelogram area = base * height = 6 * 4 = 24, volume = 24 * 3 = 72
+        expected_vol = 6 * 4 * extrude_height  # = 72
+        print(f"[Step 1 - Parallelogram Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Parallelogram Extrude] Expected BBox: x=8.00, y=4.00, z=3.00")
+        print(f"[Step 1 - Parallelogram Extrude] Volume: {vol:.4f}, Expected: {expected_vol:.4f}")
+        print(f"[Step 1 - Parallelogram Extrude] Face count: {face_count} (expected 6: top, bottom, 4 sides)")
+        print(f"[Step 1 - Parallelogram Extrude] BBox PASS: {abs(bb.xlen-8)<0.01 and abs(bb.ylen-4)<0.01 and abs(bb.zlen-3)<0.01}")
+        print(f"[Step 1 - Parallelogram Extrude] Volume PASS: {abs(vol - expected_vol) < 0.01}")
+    
+        # --- Step 2: Cut a square hole through the parallelogram ---
+        # Select the top face, place workplane, draw square centered at (sq_cx, sq_cy)
+        # The square center in the workplane coordinate system:
+        # The top face workplane origin is projected from the previous origin (0,0,0) onto the top face
+        # We need to position the square at the centroid of the parallelogram (4, 2) in XY
+        # Using .workplane() on top face and then .center() to move to centroid
         result = (
             parallelogram
             .faces(">Z")
             .workplane()
-            .center(cx, cy)
-            .rect(sq_side, sq_side)
+            .center(sq_cx, sq_cy)
+            .rect(sq_size, sq_size)
             .cutThruAll()
         )
     
-        # --- Final object verification ---
-        TOL = 0.1
-    
-        # Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xmin - 0) < TOL, f"xmin expected 0, got {bb.xmin}"
-        assert abs(bb.xmax - (base + shear)) < TOL, f"xmax expected {base+shear}, got {bb.xmax}"
-        assert abs(bb.ymin - 0) < TOL, f"ymin expected 0, got {bb.ymin}"
-        assert abs(bb.ymax - pg_height) < TOL, f"ymax expected {pg_height}, got {bb.ymax}"
-        assert abs(bb.zmin - 0) < TOL, f"zmin expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - extrude_h) < TOL, f"zmax expected {extrude_h}, got {bb.zmax}"
-    
-        # Volume check:
-        # Parallelogram area = base * height = 60 * 40 = 2400 mm²
-        # Square hole area = 20 * 20 = 400 mm²
-        # Net area = 2400 - 400 = 2000 mm²
-        # Volume = net_area * extrude_h = 2000 * 15 = 30000 mm³
-        pg_area = base * pg_height
-        sq_area = sq_side * sq_side
-        expected_vol = (pg_area - sq_area) * extrude_h
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume expected ~{expected_vol:.1f}, got {actual_vol:.1f}"
-    
-        # Check that the square hole exists: a point inside the hole region
-        # should NOT be inside the solid
-        hole_center = (cx, cy, extrude_h / 2)
-        assert not result.val().isInside(hole_center), \
-            f"Point {hole_center} should be inside the hole (not solid), but isInside returned True"
-    
-        # Check that a point clearly inside the solid IS inside
-        # Near bottom-left of parallelogram, well away from the hole
-        solid_point = (5.0, 5.0, extrude_h / 2)
-        assert result.val().isInside(solid_point), \
-            f"Point {solid_point} should be inside the solid, but isInside returned False"
-    
-        # No cylindrical faces — all cuts are planar (square hole)
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        face_count2 = result.faces().size()
         cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, f"Expected 0 cylindrical faces, got {cyl_faces}"
+        plane_faces = result.faces("%Plane").size()
+        sq_hole_vol = sq_size * sq_size * extrude_height  # 2*2*3 = 12
+        expected_vol2 = expected_vol - sq_hole_vol  # 72 - 12 = 60
+        print(f"\n[Step 2 - Square Hole Cut] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Square Hole Cut] Volume: {vol2:.4f}, Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - Square Hole Cut] Total faces: {face_count2}")
+        print(f"[Step 2 - Square Hole Cut] Planar faces: {plane_faces} (expected 10: top, bottom, 4 para sides, 4 square hole walls)")
+        print(f"[Step 2 - Square Hole Cut] Cylindrical faces: {cyl_faces} (expected 0, square hole has flat walls)")
+        print(f"[Step 2 - Square Hole Cut] BBox unchanged PASS: {abs(bb2.xlen-8)<0.01 and abs(bb2.ylen-4)<0.01 and abs(bb2.zlen-3)<0.01}")
+        print(f"[Step 2 - Square Hole Cut] Volume PASS: {abs(vol2 - expected_vol2) < 0.1}")
     
-        # Count planar faces — should be at least 8
-        # (2 top/bottom + 4 outer sides + 4 inner hole walls, some may be merged by OCCT)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 8, f"Expected at least 8 planar faces, got {planar_faces}"
-        print(f"Planar face count: {planar_faces}")
+        # --- Step 3: Verify the square hole exists by checking interior points ---
+        shape = result.val()
+        # Point inside the square hole (should NOT be inside the solid)
+        hole_point_inside = cq.Vector(sq_cx, sq_cy, extrude_height / 2)
+        # Point in the solid body (outside the hole, inside the parallelogram)
+        solid_point = cq.Vector(1.0, 1.0, extrude_height / 2)
     
-        # Verify the hole goes all the way through:
-        # A vertical line through the hole center should intersect 0 faces
-        # (the hole is open — no horizontal face blocks it)
-        intersected_hole = result.val().facesIntersectedByLine(
-            (cx, cy, -1), (0, 0, 1)
-        )
-        assert len(intersected_hole) == 0, \
-            f"Line through hole center should intersect 0 faces (open hole), got {len(intersected_hole)}"
+        hole_check = shape.isInside(hole_point_inside)
+        solid_check = shape.isInside(solid_point)
+        print(f"\n[Step 3 - Hole Verification]")
+        print(f"[Step 3] Point at hole center ({sq_cx},{sq_cy},{extrude_height/2}) isInside: {hole_check} (expected False - it's a hole)")
+        print(f"[Step 3] Point in solid body (1,1,{extrude_height/2}) isInside: {solid_check} (expected True)")
+        print(f"[Step 3] Hole check PASS: {not hole_check}")
+        print(f"[Step 3] Solid check PASS: {solid_check}")
     
-        # A vertical line through a solid point should intersect 2 faces (top and bottom)
-        solid_x, solid_y = 5.0, 5.0
-        intersected_solid = result.val().facesIntersectedByLine(
-            (solid_x, solid_y, -1), (0, 0, 1)
-        )
-        assert len(intersected_solid) == 2, \
-            f"Line through solid point should intersect 2 faces (top+bottom), got {len(intersected_solid)}"
+        # --- Final object verification ---
+        TOL = 0.01
+        bb_final = result.val().BoundingBox()
     
-        # Verify edges parallel to Z: 4 outer corners + 4 inner hole corners = 8
-        z_edges = result.edges("|Z").size()
-        print(f"Edges parallel to Z: {z_edges}")
-        assert z_edges == 8, f"Expected 8 vertical edges (4 outer + 4 inner), got {z_edges}"
+        # Bounding box: parallelogram spans x=[0,8], y=[0,4], z=[0,3]
+        assert abs(bb_final.xlen - 8.0) < TOL, f"BBox X: expected 8.0, got {bb_final.xlen:.4f}"
+        assert abs(bb_final.ylen - 4.0) < TOL, f"BBox Y: expected 4.0, got {bb_final.ylen:.4f}"
+        assert abs(bb_final.zlen - extrude_height) < TOL, f"BBox Z: expected {extrude_height}, got {bb_final.zlen:.4f}"
     
-        # Verify circular edges count = 0 (square hole, no circles)
-        circ_edges = result.edges("%Circle").size()
-        assert circ_edges == 0, f"Expected 0 circular edges, got {circ_edges}"
+        # Volume: parallelogram volume minus square hole volume
+        expected_final_vol = (6 * 4 * extrude_height) - (sq_size * sq_size * extrude_height)
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_final_vol) < 0.1, \
+            f"Volume: expected {expected_final_vol:.2f}, got {actual_vol:.4f}"
+    
+        # Face count: 6 (parallelogram solid) + 4 (square hole inner walls) = 10
+        # top face gets a hole so it's still 1 face with inner wire, bottom same
+        # Actually: top(1) + bottom(1) + 4 para sides + 4 square hole walls = 10
+        actual_faces = result.faces().size()
+        assert actual_faces == 10, f"Face count: expected 10, got {actual_faces}"
+    
+        # No cylindrical faces (square hole has flat walls)
+        assert result.faces("%Cylinder").size() == 0, \
+            f"Cylindrical faces: expected 0, got {result.faces('%Cylinder').size()}"
+    
+        # All faces should be planar
+        assert result.faces("%Plane").size() == 10, \
+            f"Planar faces: expected 10, got {result.faces('%Plane').size()}"
+    
+        # The hole center should NOT be inside the solid
+        assert not shape.isInside(hole_point_inside), \
+            f"Hole center point should be outside solid (it's a hole), but isInside returned True"
+    
+        # A point clearly in the solid body should be inside
+        assert shape.isInside(solid_point), \
+            f"Solid body point should be inside solid, but isInside returned False"
+    
+        # The solid should have exactly 1 solid body
+        assert result.solids().size() == 1, \
+            f"Expected 1 solid, got {result.solids().size()}"
+    
+        print(f"\n[Final Verification] All assertions PASSED!")
+        print(f"[Final Verification] Parallelogram with square through-hole created successfully.")
+        print(f"[Final Verification] BBox: {bb_final.xlen:.2f} x {bb_final.ylen:.2f} x {bb_final.zlen:.2f}")
+        print(f"[Final Verification] Volume: {actual_vol:.4f} (parallelogram {6*4*3:.1f} - square hole {sq_size**2*extrude_height:.1f})")
     
         return result
     
@@ -122,4 +144,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00039365/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00039365/gpt_generated.stl')

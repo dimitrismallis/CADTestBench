@@ -13,316 +13,208 @@ def create_cad()-> cq.Workplane:
         # --- Parameters ---
         d_large = 0.485133
         d_small = 0.157385
+        r_large = d_large / 2.0   # 0.2425665
+        r_small = d_small / 2.0   # 0.0786925
         total_length = 0.993343
         extrude_width = 0.243343
     
-        r_large = d_large / 2.0   # 0.2425665
-        r_small = d_small / 2.0   # 0.0786925
-    
         # Center separation = total_length - r_large - r_small
         center_sep = total_length - r_large - r_small
+        print(f"[Params] r_large={r_large:.6f}, r_small={r_small:.6f}")
+        print(f"[Params] center_sep={center_sep:.6f}")
+        print(f"[Params] total_length check: {r_large + center_sep + r_small:.6f} (expected {total_length:.6f})")
     
-        # Large circle center at origin, small circle center at (center_sep, 0)
+        # Large circle center at (0, 0), small circle center at (center_sep, 0)
         cx1, cy1 = 0.0, 0.0
         cx2, cy2 = center_sep, 0.0
     
         # --- External tangent geometry ---
+        # For external tangent of two circles C1=(0,0),r1 and C2=(d,0),r2 (r1>r2):
+        # Normal to tangent line: n = (sin_alpha, ±cos_alpha)
+        # where sin_alpha = (r1 - r2) / d
+        # Tangent point on Ci: Ci + ri * n
         d = center_sep
         sin_alpha = (r_large - r_small) / d
-        cos_alpha = math.sqrt(1.0 - sin_alpha**2)
         alpha = math.asin(sin_alpha)
+        cos_alpha = math.cos(alpha)
     
-        # Tangent points on large circle:
-        # The tangent point on large circle is at angle (pi/2 + alpha) from +x
-        t1_upper_x = cx1 + r_large * (-sin_alpha)
-        t1_upper_y = cy1 + r_large * cos_alpha
-        t1_lower_x = cx1 + r_large * (-sin_alpha)
-        t1_lower_y = cy1 - r_large * cos_alpha
+        print(f"[Tangent] sin_alpha={sin_alpha:.6f}, alpha={math.degrees(alpha):.4f} deg")
     
-        # Tangent points on small circle:
-        t2_upper_x = cx2 + r_small * (-sin_alpha)
-        t2_upper_y = cy2 + r_small * cos_alpha
-        t2_lower_x = cx2 + r_small * (-sin_alpha)
-        t2_lower_y = cy2 - r_small * cos_alpha
+        # Upper tangent: normal n = (sin_alpha, cos_alpha)
+        tp1_large_x = cx1 + r_large * sin_alpha
+        tp1_large_y = cy1 + r_large * cos_alpha
+        tp1_small_x = cx2 + r_small * sin_alpha
+        tp1_small_y = cy2 + r_small * cos_alpha
     
-        # Arc midpoints:
-        arc1_mid_x = cx1 - r_large   # leftmost point of large circle
-        arc1_mid_y = cy1
+        # Lower tangent: normal n = (sin_alpha, -cos_alpha)
+        tp2_large_x = cx1 + r_large * sin_alpha
+        tp2_large_y = cy1 - r_large * cos_alpha
+        tp2_small_x = cx2 + r_small * sin_alpha
+        tp2_small_y = cy2 - r_small * cos_alpha
     
-        arc2_mid_x = cx2 + r_small   # rightmost point of small circle
-        arc2_mid_y = cy2
+        print(f"[Tangent] Upper: large=({tp1_large_x:.6f}, {tp1_large_y:.6f}), small=({tp1_small_x:.6f}, {tp1_small_y:.6f})")
+        print(f"[Tangent] Lower: large=({tp2_large_x:.6f}, {tp2_large_y:.6f}), small=({tp2_small_x:.6f}, {tp2_small_y:.6f})")
     
-        # --- Build the closed 2D profile ---
-        profile = (
+        # Verify tangent points are on circles
+        dist_tp1_large = math.sqrt((tp1_large_x - cx1)**2 + (tp1_large_y - cy1)**2)
+        dist_tp1_small = math.sqrt((tp1_small_x - cx2)**2 + (tp1_small_y - cy2)**2)
+        print(f"[Tangent] dist tp1 from large center: {dist_tp1_large:.6f} (expected {r_large:.6f})")
+        print(f"[Tangent] dist tp1 from small center: {dist_tp1_small:.6f} (expected {r_small:.6f})")
+    
+        # Verify tangent line perpendicularity to radii
+        tx = tp1_small_x - tp1_large_x
+        ty = tp1_small_y - tp1_large_y
+        dot_large = tx * (tp1_large_x - cx1) + ty * (tp1_large_y - cy1)
+        dot_small = tx * (tp1_small_x - cx2) + ty * (tp1_small_y - cy2)
+        print(f"[Tangent] Perpendicularity: dot_large={dot_large:.8f}, dot_small={dot_small:.8f} (both ~0)")
+        print(f"[Tangent] Perpendicularity {'PASS' if abs(dot_large) < 1e-6 and abs(dot_small) < 1e-6 else 'MISMATCH'}")
+    
+        # Arc midpoints
+        # Large circle arc: from tp1_large, going CCW (left/up/around) through (-r_large, 0), to tp2_large
+        # This arc is > 180 degrees (reflex arc), passing through top (0, r_large) and left (-r_large, 0)
+        mid_large_x = cx1 - r_large   # leftmost point of large circle
+        mid_large_y = cy1
+        # Small circle arc: from tp2_small, going CCW through (cx2+r_small, 0), to tp1_small
+        # This arc is < 180 degrees
+        mid_small_x = cx2 + r_small   # rightmost point of small circle
+        mid_small_y = cy2
+    
+        print(f"[Arc] Large arc midpoint: ({mid_large_x:.6f}, {mid_large_y:.6f})")
+        print(f"[Arc] Small arc midpoint: ({mid_small_x:.6f}, {mid_small_y:.6f})")
+    
+        # Expected bounding box values
+        # The large arc passes through (0, r_large) — the topmost point of the large circle
+        # So ymax = r_large, ymin = -r_large, ylen = d_large
+        expected_xmin = cx1 - r_large          # leftmost point of large arc
+        expected_xmax = cx2 + r_small          # rightmost point of small arc
+        expected_xlen = expected_xmax - expected_xmin   # = total_length
+        expected_ylen = d_large                # = 2 * r_large (arc passes through top of large circle)
+    
+        print(f"[Expected] xlen={expected_xlen:.6f} (total_length={total_length:.6f})")
+        print(f"[Expected] ylen={expected_ylen:.6f} (= d_large, arc passes through top of large circle)")
+    
+        # --- Step 1: Build the closed wire profile ---
+        # Traversal:
+        # 1. Start at upper tangent point on large circle (tp1_large)
+        # 2. Arc CCW through (-r_large, 0) to lower tangent point on large circle (tp2_large)
+        #    [This arc goes: up through (0,r_large), left through (-r_large,0), down to tp2_large]
+        # 3. Line to lower tangent point on small circle (tp2_small)
+        # 4. Arc CCW through (cx2+r_small, 0) to upper tangent point on small circle (tp1_small)
+        # 5. Close (line back to tp1_large)
+        result_wire = (
             cq.Workplane("XY")
-            .moveTo(t1_lower_x, t1_lower_y)
-            .threePointArc((arc1_mid_x, arc1_mid_y), (t1_upper_x, t1_upper_y))
-            .lineTo(t2_upper_x, t2_upper_y)
-            .threePointArc((arc2_mid_x, arc2_mid_y), (t2_lower_x, t2_lower_y))
+            .moveTo(tp1_large_x, tp1_large_y)
+            .threePointArc((mid_large_x, mid_large_y), (tp2_large_x, tp2_large_y))
+            .lineTo(tp2_small_x, tp2_small_y)
+            .threePointArc((mid_small_x, mid_small_y), (tp1_small_x, tp1_small_y))
             .close()
         )
     
-        # Extrude the profile
-        result = profile.extrude(extrude_width)
+        # --- Debug: Step 1 ---
+        wire_bb = result_wire.val().BoundingBox()
+        print(f"[Step 1 - Wire] BoundingBox: x=[{wire_bb.xmin:.6f}, {wire_bb.xmax:.6f}], y=[{wire_bb.ymin:.6f}, {wire_bb.ymax:.6f}]")
+        print(f"[Step 1 - Wire] xlen={wire_bb.xlen:.6f} (expected {expected_xlen:.6f})")
+        print(f"[Step 1 - Wire] ylen={wire_bb.ylen:.6f} (expected {expected_ylen:.6f})")
+        print(f"[Step 1 - Wire] xlen {'PASS' if abs(wire_bb.xlen - expected_xlen) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 1 - Wire] ylen {'PASS' if abs(wire_bb.ylen - expected_ylen) < 0.001 else 'MISMATCH'}")
+    
+        # --- Step 2: Extrude the profile ---
+        # .extrude() goes from z=0 upward to z=extrude_width
+        result = result_wire.extrude(extrude_width)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        cyl_count = result.faces("%Cylinder").size()
+        plane_count = result.faces("%Plane").size()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2 - Extrude] zmin={bb.zmin:.6f}, zmax={bb.zmax:.6f}")
+        print(f"[Step 2 - Extrude] Volume: {vol:.6f}")
+        print(f"[Step 2 - Extrude] Face count: {face_count} (cyl={cyl_count}, plane={plane_count})")
+        print(f"[Step 2 - Extrude] xlen {'PASS' if abs(bb.xlen - expected_xlen) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] ylen {'PASS' if abs(bb.ylen - expected_ylen) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] zlen {'PASS' if abs(bb.zlen - extrude_width) < 0.001 else 'MISMATCH'}")
+    
+        # Volume sanity bounds
+        min_vol = math.pi * r_small**2 * extrude_width   # at least the small full circle extruded
+        max_vol = expected_xlen * expected_ylen * extrude_width
+        print(f"[Step 2 - Extrude] Volume sanity: {min_vol:.6f} < {vol:.6f} < {max_vol:.6f}")
+        print(f"[Step 2 - Extrude] Volume sanity {'PASS' if min_vol < vol < max_vol else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.005
-    
         bb = result.val().BoundingBox()
+        vol = result.val().Volume()
     
-        print(f"BBox: xlen={bb.xlen:.6f}, ylen={bb.ylen:.6f}, zlen={bb.zlen:.6f}")
+        # Bounding box X checks
+        assert abs(bb.xlen - expected_xlen) < TOL, \
+            f"X length: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.xmin - expected_xmin) < TOL, \
+            f"xmin: expected {expected_xmin:.6f}, got {bb.xmin:.6f}"
+        assert abs(bb.xmax - expected_xmax) < TOL, \
+            f"xmax: expected {expected_xmax:.6f}, got {bb.xmax:.6f}"
     
-        # X extent = total_length
-        assert abs(bb.xlen - total_length) < TOL, \
-            f"X length: expected {total_length}, got {bb.xlen}"
-    
-        # Y extent = 2 * r_large * cos_alpha (tangent point height)
-        expected_ylen = 2.0 * r_large * cos_alpha
+        # Bounding box Y checks: arc passes through top of large circle → ylen = d_large
         assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
+            f"Y length: expected {expected_ylen:.6f} (d_large), got {bb.ylen:.6f}"
+        assert abs(bb.ymin - (-r_large)) < TOL, \
+            f"ymin: expected {-r_large:.6f}, got {bb.ymin:.6f}"
+        assert abs(bb.ymax - r_large) < TOL, \
+            f"ymax: expected {r_large:.6f}, got {bb.ymax:.6f}"
     
-        # Z extent: extrude width
+        # Bounding box Z checks: extrusion from z=0 to z=extrude_width
         assert abs(bb.zlen - extrude_width) < TOL, \
-            f"Z length: expected {extrude_width}, got {bb.zlen}"
-    
-        # Z bounds: starts at 0, ends at extrude_width
-        assert abs(bb.zmin) < TOL, f"Z min should be ~0, got {bb.zmin}"
+            f"Z length: expected {extrude_width:.6f}, got {bb.zlen:.6f}"
+        assert abs(bb.zmin - 0.0) < TOL, \
+            f"zmin: expected 0.0, got {bb.zmin:.6f}"
         assert abs(bb.zmax - extrude_width) < TOL, \
-            f"Z max should be ~{extrude_width}, got {bb.zmax}"
+            f"zmax: expected {extrude_width:.6f}, got {bb.zmax:.6f}"
     
-        # --- Correct volume calculation using numerical integration ---
-        # Compute profile area using Green's theorem by sampling the boundary
-        # The boundary consists of:
-        # 1. Large arc: from angle -(pi/2+alpha) to +(pi/2+alpha) going CCW through pi
-        #    i.e., from angle (3pi/2 - alpha) to (pi/2 + alpha) going CCW
-        #    Parametrize: theta from -(pi/2+alpha) to (pi/2+alpha) going through pi
-        #    = from -(pi/2+alpha) decreasing (going CCW means increasing angle in standard math)
-        #    Actually CCW means angle increases. The arc goes from lower to upper passing through leftmost.
-        #    Lower point angle: -(pi/2 + alpha) = -pi/2 - alpha
-        #    Upper point angle: pi/2 + alpha
-        #    Going CCW (increasing angle) from -pi/2-alpha to pi/2+alpha would go through 0 (right side)
-        #    But we want to go through pi (left side), so we go CW or equivalently:
-        #    from -pi/2-alpha going in decreasing direction to -(pi) then to pi/2+alpha
-        #    OR: from pi/2+alpha to -pi/2-alpha going CCW (increasing) through pi
-        #    Let's parametrize: theta from (pi/2+alpha) to (3pi/2-alpha) = -(pi/2+alpha)+2pi
-        #    going CCW (increasing theta), passing through pi
+        # Volume checks
+        assert vol > 0, f"Volume should be positive, got {vol}"
+        bbox_vol = bb.xlen * bb.ylen * bb.zlen
+        assert vol < bbox_vol, \
+            f"Volume {vol:.6f} should be less than bbox volume {bbox_vol:.6f}"
+        assert vol > min_vol, \
+            f"Volume {vol:.6f} should be greater than min estimate {min_vol:.6f}"
+        assert vol > 0.3 * bbox_vol, \
+            f"Volume {vol:.6f} seems too small vs bbox {bbox_vol:.6f} (ratio={vol/bbox_vol:.3f})"
     
-        N = 10000
-    
-        # Use Green's theorem: Area = 0.5 * integral(x dy - y dx)
-    
-        # Segment 1: Large arc from t1_lower to t1_upper going CCW through leftmost point
-        # Angles: start = -(pi/2 + alpha), end = pi/2 + alpha, going through pi
-        # CCW through pi means: start at -(pi/2+alpha), go to -pi, then to pi, then to pi/2+alpha
-        # In terms of increasing angle: from -(pi/2+alpha) we need to go to pi/2+alpha
-        # passing through pi. Since -(pi/2+alpha) < 0 < pi/2+alpha, going through pi means
-        # going in the negative direction (CW in standard) or equivalently:
-        # theta from -(pi/2+alpha) going to -(pi) = -pi, then wrapping to +pi, then to pi/2+alpha
-        # Simpler: theta from (pi/2+alpha) down to -(pi/2+alpha) going through pi
-        # i.e., theta decreases from pi/2+alpha to -(pi/2+alpha) but passing through pi
-        # = theta from pi/2+alpha increases to pi, then continues to 3pi/2-alpha = 2pi-(pi/2+alpha)
-        # Let's use: theta from (pi/2+alpha) to (2pi - (pi/2+alpha)) = (3pi/2 - alpha)
-        # going in increasing direction (CCW)
-    
-        theta1_start = math.pi/2 + alpha   # upper tangent point angle
-        theta1_end = 2*math.pi - (math.pi/2 + alpha)  # = 3pi/2 - alpha (lower tangent point, going CCW)
-    
-        thetas1 = np.linspace(theta1_start, theta1_end, N)
-        x1 = cx1 + r_large * np.cos(thetas1)
-        y1 = cy1 + r_large * np.sin(thetas1)
-    
-        # Segment 2: Line from t1_upper to t2_upper (already handled by arc endpoint)
-        # Wait, I need to reconsider the direction.
-        # The profile goes: t1_lower -> (arc CCW through left) -> t1_upper -> line -> t2_upper
-        #                   -> (arc CCW through right) -> t2_lower -> line -> t1_lower
-    
-        # Let me redo with correct parametrization:
-        # Large arc: t1_lower to t1_upper going CCW through leftmost (-r_large, 0)
-        # t1_lower angle = -(pi/2 + alpha)
-        # t1_upper angle = pi/2 + alpha  
-        # Going CCW through pi: angles go from -(pi/2+alpha) decreasing to -pi, 
-        # then from pi decreasing to pi/2+alpha... that's CW.
-        # 
-        # Actually "CCW" in standard math = increasing angle.
-        # From -(pi/2+alpha) increasing to pi/2+alpha goes through 0 (right side) - WRONG
-        # From -(pi/2+alpha) decreasing to -(pi) then to pi/2+alpha... 
-        # 
-        # The correct path: start at -(pi/2+alpha), go to -pi (= pi), then to pi/2+alpha
-        # This means: theta from -(pi/2+alpha) to -(pi) [decreasing, i.e., going CW]
-        # then from pi to pi/2+alpha [decreasing, still CW]
-        # So the large arc is traversed CLOCKWISE.
-        # 
-        # For Green's theorem with CCW boundary = positive area:
-        # The overall boundary should be CCW for positive area.
-        # Let me just compute numerically.
-    
-        def compute_area_numerical(cx1, cy1, r_large, cx2, cy2, r_small, 
-                                    t1_upper_x, t1_upper_y, t1_lower_x, t1_lower_y,
-                                    t2_upper_x, t2_upper_y, t2_lower_x, t2_lower_y,
-                                    alpha, N=50000):
-            """Compute area using Green's theorem: A = 0.5 * sum(x_i*(y_{i+1}-y_{i-1}))"""
-    
-            # Build boundary points going around the profile
-            # Order: t1_lower -> large arc (through left) -> t1_upper -> line -> t2_upper 
-            #        -> small arc (through right) -> t2_lower -> line -> t1_lower
-    
-            # Large arc: from t1_lower to t1_upper going through leftmost point
-            # t1_lower is at angle -(pi/2+alpha) on large circle
-            # t1_upper is at angle +(pi/2+alpha) on large circle
-            # Going through leftmost (angle=pi): 
-            #   from -(pi/2+alpha) we go to -pi (same as pi), then to pi/2+alpha
-            #   This is going in the NEGATIVE direction (clockwise)
-            #   OR equivalently: from -(pi/2+alpha) to -(pi) to -(3pi/2-alpha) = -(pi/2+alpha)-pi
-            #   Hmm, let me just use: from angle_start to angle_end going through pi
-    
-            angle_t1_lower = -(math.pi/2 + alpha)  # negative
-            angle_t1_upper = math.pi/2 + alpha      # positive
-    
-            # Going from t1_lower to t1_upper through pi (leftmost):
-            # We go from angle_t1_lower in the negative direction to -pi,
-            # then continue (wrapping) to pi, then to angle_t1_upper
-            # Total angular span = pi - angle_t1_upper + (pi - abs(angle_t1_lower))
-            #                    = pi - (pi/2+alpha) + pi - (pi/2+alpha) = pi - 2*alpha... 
-            # Wait: from -(pi/2+alpha) going CW (decreasing angle):
-            # -(pi/2+alpha) -> -(pi/2+alpha) - delta -> ... -> -pi
-            # then wrapping: -pi = pi, continuing: pi -> pi - delta -> ... -> pi/2+alpha
-            # Total span = (pi - (pi/2+alpha)) + (pi - (pi/2+alpha)) = pi - 2*alpha... 
-            # No: from -(pi/2+alpha) to -pi is a span of pi - (pi/2+alpha) = pi/2 - alpha
-            # from pi to pi/2+alpha is a span of pi - (pi/2+alpha) = pi/2 - alpha
-            # Total = pi - 2*alpha... that's less than pi. But the arc should be more than pi!
-    
-            # I'm confusing myself. Let me think differently.
-            # The large arc subtends the angle from t1_lower to t1_upper going through the LEFT side.
-            # The angle at center between t1_lower and t1_upper:
-            # t1_lower is at angle -(pi/2+alpha), t1_upper is at angle (pi/2+alpha)
-            # The SHORT arc (going through right, angle=0) spans: (pi/2+alpha) - (-(pi/2+alpha)) = pi+2*alpha
-            # The LONG arc (going through left, angle=pi) spans: 2*pi - (pi+2*alpha) = pi - 2*alpha
-            # 
-            # Wait, that means the arc through the LEFT is SHORTER (pi-2*alpha < pi)?
-            # Let me verify with alpha=21.58 deg:
-            # Short arc (through right): pi + 2*21.58*pi/180 = pi + 0.753 = 3.895 rad = 223 deg
-            # Long arc (through left): 2*pi - 3.895 = 2.388 rad = 137 deg
-            # 
-            # Hmm, so the arc through the LEFT is actually the SHORTER one (137 deg)?
-            # That seems wrong for a bike chain link shape...
-    
-            # Let me reconsider: t1_upper_x = -r_large*sin_alpha (negative x)
-            # t1_upper_y = r_large*cos_alpha (positive y)
-            # This point is in the second quadrant (x<0, y>0)
-            # angle = pi - arcsin(cos_alpha)... let me just compute:
-            # angle = atan2(r_large*cos_alpha, -r_large*sin_alpha) = atan2(cos_alpha, -sin_alpha)
-            # = pi - atan2(cos_alpha, sin_alpha) = pi - (pi/2 - alpha) = pi/2 + alpha ✓
-    
-            # So t1_upper is at angle pi/2+alpha (second quadrant for alpha < pi/2)
-            # t1_lower is at angle -(pi/2+alpha) = -pi/2-alpha (third quadrant)
-    
-            # Going from t1_lower (angle=-pi/2-alpha) to t1_upper (angle=pi/2+alpha):
-            # CCW (increasing angle): span = (pi/2+alpha) - (-pi/2-alpha) = pi + 2*alpha (goes through 0, right side)
-            # CW (decreasing angle): span = 2*pi - (pi+2*alpha) = pi - 2*alpha (goes through pi, left side)
-    
-            # So the arc through the LEFT (leftmost point) is the SHORTER arc (pi-2*alpha)!
-            # And the arc through the RIGHT is the LONGER arc (pi+2*alpha).
-    
-            # For a bike chain link, the large circle is on the LEFT and the small on the RIGHT.
-            # The profile wraps around the LEFT side of the large circle (shorter arc)
-            # and the RIGHT side of the small circle.
-    
-            # Large arc (left side, CW from t1_lower to t1_upper through leftmost):
-            # Going CW = decreasing angle
-            # from -pi/2-alpha, decreasing to -pi (= pi), then to pi/2+alpha
-            # Parametrize: theta from -pi/2-alpha to -(pi) [decreasing] then pi to pi/2+alpha
-            # Equivalently: theta from pi/2+alpha to -pi/2-alpha going through pi (increasing from pi/2+alpha to pi, then... no)
-    
-            # Simplest parametrization for CW arc from t1_lower to t1_upper through pi:
-            # theta = -pi/2-alpha + t*(-(pi-2*alpha)) for t in [0,1]... 
-            # At t=0: theta = -pi/2-alpha (t1_lower) ✓
-            # At t=1: theta = -pi/2-alpha - (pi-2*alpha) = -pi/2-alpha-pi+2*alpha = -3pi/2+alpha
-            # = -3pi/2+alpha, which should equal pi/2+alpha - 2pi = pi/2+alpha (mod 2pi)? 
-            # -3pi/2+alpha + 2pi = pi/2+alpha ✓
-    
-            # So: theta goes from -pi/2-alpha to -pi/2-alpha-(pi-2*alpha) = -3pi/2+alpha
-            # (going in negative/CW direction)
-    
-            arc1_start = -math.pi/2 - alpha
-            arc1_end = -3*math.pi/2 + alpha  # = -(3pi/2 - alpha)
-    
-            thetas1 = np.linspace(arc1_start, arc1_end, N//4)
-            x_arc1 = cx1 + r_large * np.cos(thetas1)
-            y_arc1 = cy1 + r_large * np.sin(thetas1)
-    
-            # Line from t1_upper to t2_upper
-            x_line1 = np.linspace(t1_upper_x, t2_upper_x, N//4)
-            y_line1 = np.linspace(t1_upper_y, t2_upper_y, N//4)
-    
-            # Small arc: from t2_upper to t2_lower going through rightmost point (CCW)
-            # t2_upper angle on small circle: atan2(r_small*cos_alpha, -r_small*sin_alpha) = pi/2+alpha
-            # t2_lower angle: -(pi/2+alpha)
-            # Going through rightmost (angle=0): CCW from pi/2+alpha decreasing to 0 to -(pi/2+alpha)
-            # That's CW (decreasing). Span = pi+2*alpha (going CW through 0)
-            # OR CCW (increasing) from pi/2+alpha to 2pi-(pi/2+alpha) = 3pi/2-alpha, span = pi-2*alpha
-    
-            # For the profile to be consistent (going around the outside), 
-            # the small arc should go CW from t2_upper to t2_lower through rightmost:
-            arc2_start = math.pi/2 + alpha   # t2_upper angle
-            arc2_end = -(math.pi/2 + alpha)  # t2_lower angle (going CW, decreasing)
-            # But going CW from pi/2+alpha to -(pi/2+alpha) through 0:
-            # span = pi+2*alpha (CW)
-            # Parametrize: theta from pi/2+alpha to -(pi/2+alpha) decreasing
-    
-            thetas2 = np.linspace(arc2_start, arc2_end, N//4)
-            x_arc2 = cx2 + r_small * np.cos(thetas2)
-            y_arc2 = cy2 + r_small * np.sin(thetas2)
-    
-            # Line from t2_lower to t1_lower
-            x_line2 = np.linspace(t2_lower_x, t1_lower_x, N//4)
-            y_line2 = np.linspace(t2_lower_y, t1_lower_y, N//4)
-    
-            # Concatenate all boundary points
-            x_all = np.concatenate([x_arc1, x_line1, x_arc2, x_line2])
-            y_all = np.concatenate([y_arc1, y_line1, y_arc2, y_line2])
-    
-            # Shoelace formula
-            n = len(x_all)
-            area = 0.0
-            for i in range(n):
-                j = (i + 1) % n
-                area += x_all[i] * y_all[j] - x_all[j] * y_all[i]
-            area = abs(area) / 2.0
-            return area
-    
-        area_profile = compute_area_numerical(
-            cx1, cy1, r_large, cx2, cy2, r_small,
-            t1_upper_x, t1_upper_y, t1_lower_x, t1_lower_y,
-            t2_upper_x, t2_upper_y, t2_lower_x, t2_lower_y,
-            alpha
-        )
-    
-        expected_vol = area_profile * extrude_width
-        actual_vol = result.val().Volume()
-    
-        print(f"alpha={math.degrees(alpha):.4f} deg")
-        print(f"area_profile (numerical)={area_profile:.6f}")
-        print(f"Volume: expected={expected_vol:.6f}, actual={actual_vol:.6f}")
-    
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Face count: 2 flat (top/bottom) + 2 cylindrical (arcs) + 2 planar (tangent sides) = 6
+        # Face counts: 2 cylindrical (arc sides) + 4 planar (top, bottom, 2 tangent sides) = 6
         face_count = result.faces().size()
-        print(f"Face count: {face_count}")
         assert face_count == 6, f"Expected 6 faces, got {face_count}"
     
-        # Cylindrical faces from the two arcs
         cyl_faces = result.faces("%Cylinder").size()
-        print(f"Cylindrical faces: {cyl_faces}")
         assert cyl_faces == 2, f"Expected 2 cylindrical faces, got {cyl_faces}"
     
-        # Center of mass checks
+        plane_faces = result.faces("%Plane").size()
+        assert plane_faces == 4, f"Expected 4 planar faces, got {plane_faces}"
+    
+        # Symmetry: center of mass should be at y=0 (symmetric about XZ plane)
         com = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({com.x:.6f}, {com.y:.6f}, {com.z:.6f})")
-        assert abs(com.z - extrude_width / 2.0) < TOL, \
-            f"COM z: expected {extrude_width/2.0:.6f}, got {com.z:.6f}"
-        assert abs(com.y) < TOL, f"COM y: expected ~0, got {com.y:.6f}"
+        assert abs(com.y) < TOL, \
+            f"Center of mass y should be ~0 (symmetric), got {com.y:.6f}"
+    
+        # Containment checks at z_mid
+        z_mid = extrude_width / 2.0
+        # Large circle center should be inside
+        assert result.val().isInside((0.0, 0.0, z_mid)), \
+            "Shape should contain the large circle center"
+        # Small circle center should be inside
+        assert result.val().isInside((cx2, 0.0, z_mid)), \
+            f"Shape should contain the small circle center ({cx2:.4f}, 0, {z_mid:.4f})"
+        # Point far outside in X should not be inside
+        assert not result.val().isInside((total_length + 0.1, 0.0, z_mid)), \
+            "Shape should NOT contain point far outside in +X"
+        # Point far outside in Y should not be inside
+        assert not result.val().isInside((0.0, r_large + 0.1, z_mid)), \
+            "Shape should NOT contain point far outside in +Y"
+    
+        print(f"[Final] All assertions PASSED")
+        print(f"[Final] BoundingBox: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
+        print(f"[Final] Volume: {vol:.6f}")
+        print(f"[Final] Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
     
         return result
     
@@ -330,4 +222,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00037276/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00037276/gpt_generated.stl')

@@ -11,43 +11,41 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        W = 20.0          # rectangle width
-        rect_h = W / 20   # = 1.0  (thin rectangle height)
-        sq1_side = W / 2  # = 10.0 (first square side)
-        sq2_side = sq1_side * 0.9  # = 9.0 (second square, slightly smaller)
-        depth = 20 * W    # = 400.0 (extrusion depth)
+        W = 100.0          # rectangle width
+        H = W / 20.0       # rectangle height = 5
+        S1 = W / 2.0       # square 1 side = 50
+        S2 = S1 - 5.0      # square 2 side = 45 (slightly smaller)
+        DEPTH = 20.0 * W   # extrusion depth = 2000
     
-        # --- Step 1: Define profile vertices ---
-        # Rectangle: x=[0, W], y=[0, rect_h]
-        # Square 1:  x=[W/2, W], y=[rect_h, rect_h + sq1_side]
-        #            bottom-right = (W, rect_h) = top-right of rectangle ✓
-        #            bottom-left  = (W/2, rect_h) on vertical line x=W/2 (center of rect) ✓
-        # Square 2:  x=[W - sq2_side, W], y=[rect_h + sq1_side, rect_h + sq1_side + sq2_side]
-        #            bottom-right = (W, rect_h + sq1_side) = top-right of Square 1 ✓
+        print(f"[Params] W={W}, H={H}, S1={S1}, S2={S2}, DEPTH={DEPTH}")
     
-        x0 = 0.0
-        x_center = W / 2          # = 10.0
-        x_sq2_left = W - sq2_side  # = 11.0
-        x_right = W               # = 20.0
+        # --- Profile vertices (closed polygon, XY plane) ---
+        # Rectangle: x=[0,W], y=[0,H]
+        # Square 1:  x=[W-S1, W] = [50,100], y=[H, H+S1] = [5,55]
+        #            bottom-right=(100,5)=top-right of rect ✓
+        #            bottom-left=(50,5) on vertical x=W/2=50 ✓
+        # Square 2:  x=[W-S2, W] = [55,100], y=[H+S1, H+S1+S2] = [55,100]
+        #            bottom-right=(100,55)=top-right of Square1 ✓
     
-        y0 = 0.0
-        y1 = rect_h                        # = 1.0  (top of rectangle)
-        y2 = rect_h + sq1_side             # = 11.0 (top of square 1)
-        y3 = rect_h + sq1_side + sq2_side  # = 20.0 (top of square 2)
-    
-        # Closed polygon vertices (counterclockwise)
+        # Closed profile vertices (counterclockwise):
         pts = [
-            (x0,       y0),   # bottom-left of rectangle
-            (x_right,  y0),   # bottom-right of rectangle
-            (x_right,  y3),   # top-right of square 2
-            (x_sq2_left, y3), # top-left of square 2
-            (x_sq2_left, y2), # bottom-left of square 2 = top-left of square 1 area
-            (x_center, y2),   # top-left of square 1
-            (x_center, y1),   # bottom-left of square 1 = top-left of rectangle area
-            (x0,       y1),   # top-left of rectangle
+            (0,    0),          # 0: bottom-left of rectangle
+            (W,    0),          # 1: bottom-right of rectangle
+            (W,    H),          # 2: top-right of rectangle = bottom-right of Square1
+            (W,    H + S1),     # 3: top-right of Square1 = bottom-right of Square2
+            (W,    H + S1 + S2),# 4: top-right of Square2
+            (W - S2, H + S1 + S2), # 5: top-left of Square2
+            (W - S2, H + S1),   # 6: bottom-left of Square2 = top-right of step
+            (W - S1, H + S1),   # 7: top-left of Square1
+            (W - S1, H),        # 8: bottom-left of Square1
+            (0,    H),          # 9: top-left of rectangle
         ]
     
-        # --- Step 2: Build the 2D profile as a closed wire ---
+        print(f"[Profile] Vertices:")
+        for i, p in enumerate(pts):
+            print(f"  {i}: {p}")
+    
+        # --- Step 1: Build the 2D profile as a closed wire ---
         profile = (
             cq.Workplane("XY")
             .moveTo(pts[0][0], pts[0][1])
@@ -58,77 +56,107 @@ def create_cad()-> cq.Workplane:
             .lineTo(pts[5][0], pts[5][1])
             .lineTo(pts[6][0], pts[6][1])
             .lineTo(pts[7][0], pts[7][1])
+            .lineTo(pts[8][0], pts[8][1])
+            .lineTo(pts[9][0], pts[9][1])
             .close()
         )
     
-        # --- Step 3: Extrude the profile ---
-        result = profile.extrude(depth)
+        # --- Debug: Step 1 ---
+        wire = profile.val()
+        bb_wire = wire.BoundingBox()
+        print(f"[Step 1 - Profile Wire] BoundingBox: x=[{bb_wire.xmin:.2f},{bb_wire.xmax:.2f}], y=[{bb_wire.ymin:.2f},{bb_wire.ymax:.2f}]")
+        print(f"[Step 1 - Profile Wire] Expected xlen={W:.1f}, ylen={H+S1+S2:.1f}")
+        print(f"[Step 1 - Profile Wire] xlen={bb_wire.xlen:.2f}, ylen={bb_wire.ylen:.2f}")
+        xlen_ok = abs(bb_wire.xlen - W) < 0.01
+        ylen_ok = abs(bb_wire.ylen - (H + S1 + S2)) < 0.01
+        print(f"[Step 1 - Profile Wire] {'PASS' if xlen_ok and ylen_ok else 'MISMATCH: wire bounds wrong'}")
+    
+        # --- Step 2: Extrude the profile ---
+        result = profile.extrude(DEPTH)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x=[{bb.xmin:.2f},{bb.xmax:.2f}], y=[{bb.ymin:.2f},{bb.ymax:.2f}], z=[{bb.zmin:.2f},{bb.zmax:.2f}]")
+        print(f"[Step 2 - Extrude] xlen={bb.xlen:.2f} (expected {W:.1f})")
+        print(f"[Step 2 - Extrude] ylen={bb.ylen:.2f} (expected {H+S1+S2:.1f})")
+        print(f"[Step 2 - Extrude] zlen={bb.zlen:.2f} (expected {DEPTH:.1f})")
+    
+        # Compute expected volume:
+        # Profile area = rectangle + square1 + square2
+        rect_area = W * H
+        sq1_area  = S1 * S1
+        sq2_area  = S2 * S2
+        profile_area = rect_area + sq1_area + sq2_area
+        expected_vol = profile_area * DEPTH
+        actual_vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {actual_vol:.2f} (expected {expected_vol:.2f})")
+        vol_ok = abs(actual_vol - expected_vol) / expected_vol < 0.01
+        print(f"[Step 2 - Extrude] {'PASS' if vol_ok else 'MISMATCH: volume wrong'}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count}")
     
         # --- Final object verification ---
-        TOL = 0.01
-    
+        TOL = 0.1
         bb = result.val().BoundingBox()
     
         # Bounding box checks
         assert abs(bb.xlen - W) < TOL, f"X extent: expected {W}, got {bb.xlen}"
-        assert abs(bb.ylen - y3) < TOL, f"Y extent: expected {y3}, got {bb.ylen}"
-        assert abs(bb.zlen - depth) < TOL, f"Z extent (depth): expected {depth}, got {bb.zlen}"
+        assert abs(bb.ylen - (H + S1 + S2)) < TOL, f"Y extent: expected {H+S1+S2}, got {bb.ylen}"
+        assert abs(bb.zlen - DEPTH) < TOL, f"Z extent (depth): expected {DEPTH}, got {bb.zlen}"
     
-        # Bounding box origin checks
-        assert abs(bb.xmin - 0.0) < TOL, f"xmin: expected 0, got {bb.xmin}"
-        assert abs(bb.ymin - 0.0) < TOL, f"ymin: expected 0, got {bb.ymin}"
+        # Origin alignment
+        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
+        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
+        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
     
         # Volume check
-        # Profile area = rectangle area + square1 area + square2 area
-        rect_area  = W * rect_h                  # 20 * 1 = 20
-        sq1_area   = sq1_side * sq1_side         # 10 * 10 = 100
-        sq2_area   = sq2_side * sq2_side         # 9 * 9 = 81
-        profile_area = rect_area + sq1_area + sq2_area  # 201
-        expected_vol = profile_area * depth      # 201 * 400 = 80400
+        rect_area = W * H
+        sq1_area  = S1 * S1
+        sq2_area  = S2 * S2
+        profile_area = rect_area + sq1_area + sq2_area
+        expected_vol = profile_area * DEPTH
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
-            f"Volume: expected {expected_vol}, got {actual_vol}"
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # Face count: extruded polygon with 8 edges → 8 side faces + 2 end faces = 10
-        face_count = result.faces().size()
-        assert face_count == 10, f"Face count: expected 10, got {face_count}"
+        # The profile is an L-staircase shape — not a simple box
+        # Check that the solid does NOT fill the full bounding box
+        full_box_vol = W * (H + S1 + S2) * DEPTH
+        assert actual_vol < full_box_vol, \
+            f"Volume should be less than full bounding box: {full_box_vol:.2f}, got {actual_vol:.2f}"
     
-        # Check planar faces only (all faces should be planar for this shape)
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 10, f"Planar face count: expected 10, got {planar_count}"
+        # Check a point inside the solid (center of rectangle region)
+        solid_shape = result.val()
+        pt_in_rect = cq.Vector(W/2, H/2, DEPTH/2)
+        assert solid_shape.isInside(pt_in_rect), \
+            f"Point {pt_in_rect} should be inside solid (rectangle region)"
     
-        # Check that the shape is a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, f"Solid count: expected 1, got {solid_count}"
+        # Check a point inside Square 1 region
+        pt_in_sq1 = cq.Vector(W - S1/2, H + S1/2, DEPTH/2)
+        assert solid_shape.isInside(pt_in_sq1), \
+            f"Point {pt_in_sq1} should be inside solid (Square 1 region)"
     
-        # Verify key geometric points are inside the solid
-        solid = result.val()
-        # Center of rectangle region (extruded midway)
-        assert solid.isInside((W/2, rect_h/2, depth/2)), \
-            "Center of rectangle region should be inside solid"
-        # Center of square 1 region
-        assert solid.isInside((W*3/4, rect_h + sq1_side/2, depth/2)), \
-            "Center of square 1 region should be inside solid"
-        # Center of square 2 region
-        assert solid.isInside(((x_sq2_left + x_right)/2, y2 + sq2_side/2, depth/2)), \
-            "Center of square 2 region should be inside solid"
-        # Point outside (left of square 1, above rectangle)
-        assert not solid.isInside((W/4, rect_h + sq1_side/2, depth/2)), \
-            "Left of square 1 should be outside solid"
-        # Point outside (left of square 2, above square 1)
-        assert not solid.isInside((W/4, y2 + sq2_side/2, depth/2)), \
-            "Left of square 2 should be outside solid"
+        # Check a point inside Square 2 region
+        pt_in_sq2 = cq.Vector(W - S2/2, H + S1 + S2/2, DEPTH/2)
+        assert solid_shape.isInside(pt_in_sq2), \
+            f"Point {pt_in_sq2} should be inside solid (Square 2 region)"
     
-        print(f"All assertions passed!")
-        print(f"  W={W}, rect_h={rect_h}, sq1_side={sq1_side}, sq2_side={sq2_side}, depth={depth}")
-        print(f"  Bounding box: {bb.xlen} x {bb.ylen} x {bb.zlen}")
-        print(f"  Volume: {actual_vol:.1f} (expected {expected_vol:.1f})")
-        print(f"  Faces: {face_count}")
+        # Check a point that should be OUTSIDE (left of Square 1, above rectangle)
+        pt_outside = cq.Vector(W/4, H + S1/2, DEPTH/2)
+        assert not solid_shape.isInside(pt_outside), \
+            f"Point {pt_outside} should be OUTSIDE solid (left of Square 1)"
     
+        # Check a point that should be OUTSIDE (left of Square 2, between sq1 top and sq2 top)
+        pt_outside2 = cq.Vector(W/4, H + S1 + S2/2, DEPTH/2)
+        assert not solid_shape.isInside(pt_outside2), \
+            f"Point {pt_outside2} should be OUTSIDE solid (left of Square 2)"
+    
+        print("[Final] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00997040/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00997040/gpt_generated.stl')

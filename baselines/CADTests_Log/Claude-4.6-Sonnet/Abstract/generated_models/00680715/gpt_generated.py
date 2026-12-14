@@ -10,94 +10,113 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_radius = 15.0   # outer radius of the ring
-        inner_radius = 10.0   # inner radius of the ring (hole)
-        extrude_length = 40.0 # length of extrusion along X-axis
+        outer_radius = 10.0   # mm
+        inner_radius = 6.0    # mm
+        extrude_length = 30.0 # mm along X-axis
     
-        # --- Step 1: Create the ring profile on the YZ plane ---
-        # The YZ plane faces the X-axis, so extruding in the normal direction
-        # goes along the X-axis.
-        # Draw outer circle, then subtract inner circle to form an annular ring.
+        # --- Step 1: Create the ring (annulus) profile on the YZ plane ---
+        # We work on the YZ plane so that extrusion goes along X-axis.
+        # Draw outer circle, then subtract inner circle to form the ring.
         ring_profile = (
             cq.Workplane("YZ")
-            .circle(outer_radius)   # outer boundary
-            .circle(inner_radius)   # inner boundary (creates a hole when extruded)
+            .circle(outer_radius)   # outer circle
+            .circle(inner_radius)   # inner circle (creates a hole in the profile)
         )
+    
+        # --- Debug: Step 1 ---
+        pending_wires = ring_profile.ctx.pendingWires
+        print(f"[Step 1 - Ring Profile] Pending wires count: {len(pending_wires)} (expected: 2 — outer + inner)")
+        print(f"[Step 1 - Ring Profile] {'PASS' if len(pending_wires) == 2 else 'MISMATCH: expected 2 pending wires'}")
     
         # --- Step 2: Extrude the ring profile along the X-axis ---
         result = ring_profile.extrude(extrude_length)
     
-        # --- Final object verification ---
-        TOL = 0.1
-    
-        # Check bounding box dimensions
+        # --- Debug: Step 2 ---
         bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected: x={extrude_length:.2f}, y={2*outer_radius:.2f}, z={2*outer_radius:.2f}")
+        vol = result.val().Volume()
+        expected_vol = math.pi * (outer_radius**2 - inner_radius**2) * extrude_length
+        print(f"[Step 2 - Extrude] Volume: {vol:.4f} (expected: {expected_vol:.4f})")
+        print(f"[Step 2 - Extrude] Volume match: {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
     
-        # X extent should equal extrude_length (40 mm)
+        # Face counts: a hollow cylinder (tube) has:
+        # - 2 annular flat faces (front and back)
+        # - 1 outer cylindrical face
+        # - 1 inner cylindrical face
+        # Total: 4 faces
+        face_count = result.faces().size()
+        cyl_face_count = result.faces("%Cylinder").size()
+        plane_face_count = result.faces("%Plane").size()
+        print(f"[Step 2 - Extrude] Total faces: {face_count} (expected: 4)")
+        print(f"[Step 2 - Extrude] Cylindrical faces: {cyl_face_count} (expected: 2 — inner + outer)")
+        print(f"[Step 2 - Extrude] Planar faces: {plane_face_count} (expected: 2 — front + back annuli)")
+        print(f"[Step 2 - Extrude] Face counts: {'PASS' if face_count == 4 and cyl_face_count == 2 and plane_face_count == 2 else 'MISMATCH'}")
+    
+        # Check bounding box center is at origin (symmetric)
+        center = result.val().CenterOfBoundBox()
+        print(f"[Step 2 - Extrude] BBox center: ({center.x:.4f}, {center.y:.4f}, {center.z:.4f})")
+        print(f"[Step 2 - Extrude] Center at origin XY: {'PASS' if abs(center.y) < 0.01 and abs(center.z) < 0.01 else 'MISMATCH'}")
+    
+        # --- Step 3: Verify the tube is hollow (inner hole check) ---
+        # A point at the center of the tube (on the axis) should be OUTSIDE the solid
+        axis_point = (extrude_length / 2, 0, 0)
+        is_inside_axis = result.val().isInside(axis_point)
+        print(f"[Step 3 - Hollow check] Point on axis {axis_point} is inside solid: {is_inside_axis} (expected: False — hollow)")
+        print(f"[Step 3 - Hollow check] {'PASS' if not is_inside_axis else 'MISMATCH: tube should be hollow'}")
+    
+        # A point in the wall of the tube should be INSIDE the solid
+        wall_point = (extrude_length / 2, (outer_radius + inner_radius) / 2, 0)
+        is_inside_wall = result.val().isInside(wall_point)
+        print(f"[Step 3 - Wall check] Point in wall {wall_point} is inside solid: {is_inside_wall} (expected: True)")
+        print(f"[Step 3 - Wall check] {'PASS' if is_inside_wall else 'MISMATCH: wall point should be inside solid'}")
+    
+        # --- Final object verification ---
+        TOL = 0.01
+    
+        # Bounding box
+        bb = result.val().BoundingBox()
         assert abs(bb.xlen - extrude_length) < TOL, \
-            f"X length: expected {extrude_length}, got {bb.xlen}"
+            f"X length: expected {extrude_length}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - 2 * outer_radius) < TOL, \
+            f"Y length: expected {2*outer_radius}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - 2 * outer_radius) < TOL, \
+            f"Z length: expected {2*outer_radius}, got {bb.zlen:.4f}"
     
-        # Y extent should equal 2 * outer_radius (30 mm)
-        expected_yz_span = 2 * outer_radius
-        assert abs(bb.ylen - expected_yz_span) < TOL, \
-            f"Y length: expected {expected_yz_span}, got {bb.ylen}"
+        # Volume
+        vol = result.val().Volume()
+        expected_vol = math.pi * (outer_radius**2 - inner_radius**2) * extrude_length
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected ~{expected_vol:.2f}, got {vol:.2f}"
     
-        # Z extent should equal 2 * outer_radius (30 mm)
-        assert abs(bb.zlen - expected_yz_span) < TOL, \
-            f"Z length: expected {expected_yz_span}, got {bb.zlen}"
+        # Face counts
+        assert result.faces().size() == 4, \
+            f"Total faces: expected 4, got {result.faces().size()}"
+        assert result.faces("%Cylinder").size() == 2, \
+            f"Cylindrical faces: expected 2, got {result.faces('%Cylinder').size()}"
+        assert result.faces("%Plane").size() == 2, \
+            f"Planar faces: expected 2, got {result.faces('%Plane').size()}"
     
-        # Check volume: annular cross-section area * length
-        annular_area = math.pi * (outer_radius**2 - inner_radius**2)
-        expected_volume = annular_area * extrude_length
-        actual_volume = result.val().Volume()
-        assert abs(actual_volume - expected_volume) / expected_volume < 0.01, \
-            f"Volume: expected ~{expected_volume:.2f}, got {actual_volume:.2f}"
+        # Hollow check — axis point should be outside
+        assert not result.val().isInside(axis_point), \
+            f"Axis point {axis_point} should be outside (hollow tube), but isInside returned True"
     
-        # Check cylindrical faces: should have 2 (outer cylinder + inner cylinder)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 2, \
-            f"Cylindrical faces: expected 2 (inner + outer), got {cyl_faces}"
+        # Wall check — wall point should be inside
+        assert result.val().isInside(wall_point), \
+            f"Wall point {wall_point} should be inside solid, but isInside returned False"
     
-        # Check planar faces: should have 2 (the two annular end caps)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 2, \
-            f"Planar faces: expected 2 (two annular end caps), got {planar_faces}"
+        # Symmetry: bounding box center Y and Z should be ~0
+        center = result.val().CenterOfBoundBox()
+        assert abs(center.y) < TOL, \
+            f"BBox center Y: expected ~0, got {center.y:.4f}"
+        assert abs(center.z) < TOL, \
+            f"BBox center Z: expected ~0, got {center.z:.4f}"
     
-        # Check total face count: 2 cylindrical + 2 planar = 4
-        total_faces = result.faces().size()
-        assert total_faces == 4, \
-            f"Total faces: expected 4, got {total_faces}"
-    
-        # Check that the center of mass is at the geometric center
-        com = cq.Shape.centerOfMass(result.val())
-        # Center should be at (extrude_length/2, 0, 0) since YZ plane is at x=0
-        assert abs(com.x - extrude_length / 2) < TOL, \
-            f"Center of mass X: expected {extrude_length/2}, got {com.x}"
-        assert abs(com.y) < TOL, \
-            f"Center of mass Y: expected 0, got {com.y}"
-        assert abs(com.z) < TOL, \
-            f"Center of mass Z: expected 0, got {com.z}"
-    
-        # Check that a point inside the tube wall is inside the solid
-        mid_x = extrude_length / 2
-        mid_r = (outer_radius + inner_radius) / 2  # midpoint of wall
-        assert result.val().isInside((mid_x, mid_r, 0)), \
-            "Point in tube wall should be inside the solid"
-    
-        # Check that a point in the hollow center is NOT inside the solid
-        assert not result.val().isInside((mid_x, 0, 0)), \
-            "Point in hollow center should NOT be inside the solid"
-    
-        print("All assertions passed!")
-        print(f"  Bounding box: X={bb.xlen:.2f}, Y={bb.ylen:.2f}, Z={bb.zlen:.2f}")
-        print(f"  Volume: {actual_volume:.2f} mm³ (expected {expected_volume:.2f})")
-        print(f"  Cylindrical faces: {cyl_faces}, Planar faces: {planar_faces}")
-        print(f"  Center of mass: ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
-    
+        print("\n[Final Verification] All assertions passed ✓")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00680715/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00680715/gpt_generated.stl')

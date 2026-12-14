@@ -1,14 +1,28 @@
+<div align="center">
+
 # Text-to-CAD Evaluation with CADTests
 
-### [Dimitrios Mallis](https://dimitrismallis.github.io/), [Marco Wang](https://marcowang.tech/), [Ahmet Serdar Karadeniz](https://askaradeniz.github.io/), [Elisa Ricci](https://eliricci.eu/), [Anis Kacem](https://www.uni.lu/en/person/NTAwMzU1NDVfX0FuaXMgS0FDRU0=/), [Djamila Aouada](https://www.uni.lu/snt-en/people/djamila-aouada/)
+**NeurIPS 2026 · Evaluations & Datasets Track**
 
-This repository contains the CADTestBench, the first test-based benchmark for Text-to-CAD, along with code for evaluating any Text-to-CAD method against CADTestBench and for computing dataset metrics.
+[Dimitrios Mallis](https://dimitrismallis.github.io/)<sup>1</sup>, [Marco Wang](https://marcowang.tech/)<sup>1</sup>, [Ahmet Serdar Karadeniz](https://askaradeniz.github.io/)<sup>1</sup>, [Elisa Ricci](https://eliricci.eu/)<sup>2,3</sup>, [Anis Kacem](https://www.uni.lu/en/person/NTAwMzU1NDVfX0FuaXMgS0FDRU0=/)<sup>1</sup>, [Djamila Aouada](https://www.uni.lu/snt-en/people/djamila-aouada/)<sup>1</sup>
 
-CADTestBench is described on the paper:
+<sup>1</sup>SnT, University of Luxembourg &nbsp;&nbsp; <sup>2</sup>University of Trento &nbsp;&nbsp; <sup>3</sup>Fondazione Bruno Kessler
 
-> __Text-to-CAD Evaluation with CADTests__.
+[![Project Page](https://img.shields.io/badge/Project-Page-1f6feb)](https://dimitrismallis.github.io/cadtests/)
+[![arXiv](https://img.shields.io/badge/arXiv-2605.07807-b31b1b)](https://arxiv.org/abs/2605.07807)
+[![Hugging Face Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-ffd21e)](https://huggingface.co/datasets/dimitrismallis/CADTestBench)
+[![OpenReview](https://img.shields.io/badge/OpenReview-NeurIPS%202026-8c1b13)](https://openreview.net/forum?id=LITtdZUzkt)
+[![Demo](https://img.shields.io/badge/Demo-Viewer-2ea44f)](https://cadtestbench-viewer.vercel.app/)
+[![Poster](https://img.shields.io/badge/Poster-PDF-6e7781)](https://dimitrismallis.github.io/assets/pdf/CADTestsPoster.pdf)
+[![Slides](https://img.shields.io/badge/Slides-PDF-6e7781)](https://neurips.cc/media/neurips-2026/Slides/139514.pdf)
 
-The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)).
+</div>
+
+This repository contains CADTestBench, the first test-based benchmark for Text-to-CAD, and the code to evaluate any Text-to-CAD method on it. The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)).
+
+## News
+
+- **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
 
 ## CADTestBench
 
@@ -17,7 +31,7 @@ The benchmark data is loaded from Hugging Face by default ([`dimitrismallis/CADT
 CADTestBench replaces geometric-similarity metrics (e.g., Chamfer Distance) with executable software tests that directly verify whether a generated CAD model satisfies the geometric and topological requirements of its prompt. Each prompt is paired with a suite of **CADTests** — Python predicates over the generated B-rep — and a model is correct only if it passes every test.
 
 
-![CADTest Overview](assets/teaser_fig.png)
+![CADTest Overview](assets/teaser.svg)
 
 ### Why test-based evaluation?
 
@@ -37,9 +51,9 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 
 ## Installation
 
-Use a **dedicated virtual environment** for this repo so CadQuery and its dependencies.
+Use a **dedicated virtual environment** for this repo, so that the pinned CadQuery and its dependencies don't conflict with packages from your other projects.
 
-Requires **Python 3.10+**. From the repository root:
+Requires **Python 3.11+**. From the repository root:
 
 ```bash
 python3 -m venv cadtestenv
@@ -48,6 +62,8 @@ pip install --upgrade pip setuptools wheel
 pip install -e . --timeout 120 --retries 10
 ```
 
+CadQuery is pinned to **`cadquery==2.8.0`** with **`cadquery-ocp==7.9.3.1.1`**. Scores depend on the OpenCascade version: other releases build a few models differently, which changes some baselines' scores by a sample or two. Install into a fresh environment so these exact versions are used.
+
 
 ## Quick Start in Browser
 
@@ -55,24 +71,50 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 [![CADTestBench Viewer — paper baselines and per-sample cadtests](assets/CADTestBenchViewer.png)](https://cadtestbench-viewer.vercel.app/)
 
-## Run Paper Baselines
+## Paper Baselines
 
-The repo includes four paper baselines (GPT-5.2 and Claude 4.6 Sonnet, abstract and detailed splits). From the project root, after `pip install -e .`, run:
+[`baselines/`](baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
 
 ```bash
-cadtestbench evaluate baselines/GPT-5.2/Abstract --partition abstract
-cadtestbench evaluate baselines/GPT-5.2/Detailed --partition detailed
-cadtestbench evaluate baselines/Claude-4.6-Sonnet/Abstract --partition abstract
-cadtestbench evaluate baselines/Claude-4.6-Sonnet/Detailed --partition detailed
+# one baseline, one split
+cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
+
+# every baseline, both splits; prints the table below
+python scripts/run_all_baselines.py
 ```
 
-Each command loads prompts and cadtests from [`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Use `--limit N` for a short run.
+<table>
+<thead>
+<tr><th rowspan="2" align="left">Method</th><th rowspan="2" align="left">Planner</th><th colspan="3">Detailed</th><th colspan="3">Abstract</th></tr>
+<tr><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th></tr>
+</thead>
+<tbody>
+<tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
+<tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.795</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.630</td></tr>
+<tr><td>10-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.742</td><td align="center">0.580</td></tr>
+<tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.766</td><td align="center">0.600</td></tr>
+<tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.816</td><td align="center">0.390</td></tr>
+<tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.881</td><td align="center">0.605</td></tr>
+<tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.835</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.822</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.916</td><td align="center">0.695</td></tr>
+<tr><td>10-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.835</td><td align="center">0.645</td></tr>
+<tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.640</td></tr>
+<tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.715</td></tr>
+<tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
+<tr><td>CADTests</td><td>GPT-5.2</td><td align="center">0.020</td><td align="center">0.824</td><td align="center">0.500</td><td align="center">0.020</td><td align="center">0.922</td><td align="center">0.720</td></tr>
+<tr><td>CADTests + Log</td><td>GPT-5.2</td><td align="center">0.015</td><td align="center">0.852</td><td align="center">0.515</td><td align="center">0.020</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>CADTests</td><td>Claude-4.6-Sonnet</td><td align="center">0.005</td><td align="center">0.882</td><td align="center">0.590</td><td align="center"><b>0.000</b></td><td align="center">0.953</td><td align="center">0.765</td></tr>
+<tr><td>CADTests + Log</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center"><b>0.897</b></td><td align="center"><b>0.625</b></td><td align="center"><b>0.000</b></td><td align="center"><b>0.962</b></td><td align="center"><b>0.810</b></td></tr>
+</tbody>
+</table>
 
-## Usage
+Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
+
+## Evaluate Your Generated Models with CADTestBench
 
 To evaluate a Text-to-CAD method with CADTestBench, load the benchmark prompts from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)), then produce your method’s outputs in the directory layout described below.
 
-### Method Result layout (generated models)
+### Generated models layout
 
 Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benchmark sample id is a folder:
 
@@ -95,7 +137,7 @@ def create_cad() -> cq.Workplane:
 final_result = create_cad()
 ```
 
-### Evaluation
+### Run the evaluation
 
 - **Partition** — **`--partition` is required:** `abstract` or `detailed`.
 
@@ -103,13 +145,15 @@ final_result = create_cad()
 cadtestbench evaluate path/to/method --partition abstract
 ```
 
-More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root` — see `cadtestbench evaluate --help`.
+More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root`, `--sample-timeout`, `--sample-max-memory-mb` — see `cadtestbench evaluate --help`.
+
+- **Per-sample limits** — each sample (model + cadtests) runs in a forked child process with a 20 s time limit and a 2048 MB memory limit (resident memory, checked once a second). A sample that exceeds a limit, for example an OpenCascade operation that never returns, or whose process dies without a result, is scored as invalid with all its cadtests failed, the same as a model that raises an error. Set either flag to `0` to disable that limit; with both at `0`, or on platforms without `fork` (Windows), samples run in-process without limits.
 
 ```bash
 cadtestbench evaluate path/to/method --partition detailed --limit 10
 ```
 
-## Evaluation output
+### Evaluation output
 
 Each run is written under `eval_root` (default `{project_root}/eval`) in a timestamped folder:
 
@@ -130,17 +174,11 @@ Inspect runs in **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)
 
 ## The `cadtest` metrics
 
-For each sample, `cadtest`:
+For each sample, the generated model is run and each of the sample's cadtests is checked against the resulting CadQuery object in memory, not against the exported mesh. Each split reports three metrics:
 
-1. Loads the cadtest suite for the sample from the configured Hugging Face dataset.
-2. Executes the generated model code.
-3. Runs each cadtest against the live CadQuery object.
-4. Combines results to compute reported metrics.
-
-
-## Hugging Face
-
-CADTestBench is loaded from **[dimitrismallis/CADTestBench](https://huggingface.co/datasets/dimitrismallis/CADTestBench)** by default.
+- **IR — invalid ratio (lower is better).** The share of samples whose model fails to run: it raises an error, produces no model, or exceeds the per-sample time or memory limit. All cadtests of such a sample count as failed.
+- **RS — requirement score (higher is better).** Cadtests are grouped by the requirement of the prompt they check, and a requirement is met only if all of its cadtests pass. A sample scores the fraction of its requirements that are met; RS is the average over all samples, with a sample whose model fails to run scoring 0.
+- **PR — pass rate (higher is better).** The share of samples that pass every one of their cadtests.
 
 ## License
 
@@ -150,11 +188,11 @@ MIT — see [`LICENSE`](LICENSE).
 
 If you find this work useful for your research, please cite our paper:
 
-```
-@article{mallis2026cadtests,
+```bibtex
+@inproceedings{mallis2026cadtests,
   title={Text-to-CAD Evaluation with CADTests},
   author={Dimitrios Mallis and Marco Wang and Ahmet Serdar Karadeniz and Elisa Ricci and Anis Kacem and Djamila Aouada},
-  journal={arXiv preprint arXiv:2605.07807},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
   year={2026}
 }
 ```

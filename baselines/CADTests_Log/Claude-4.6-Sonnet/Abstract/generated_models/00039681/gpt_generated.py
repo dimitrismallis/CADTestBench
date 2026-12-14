@@ -10,126 +10,142 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_radius    = 8.0    # mm, same for both halves
-        small_hole_r    = 4.0    # mm, smaller hole radius (diameter = 8mm)
-        large_hole_r    = 6.0    # mm, larger hole radius (diameter = 12mm)
-        half_length     = 20.0   # mm, length of each half
-        # Ratio check: small_hole_d / large_hole_d = 8/12 = 2/3 ✓
+        # Small hole (first half): inner_d_small = 8mm, outer_d = 20mm
+        # Large hole (second half): inner_d_large = 12mm, outer_d = 20mm
+        # Ratio: 8/12 = 2/3 ✓
+        # Each half length: 20mm
+        outer_d       = 20.0
+        inner_d_small = 8.0    # smaller hole diameter
+        inner_d_large = 12.0   # larger hole diameter (= 3/2 * small)
+        half_len      = 20.0
+    
+        outer_r       = outer_d / 2
+        inner_r_small = inner_d_small / 2
+        inner_r_large = inner_d_large / 2
     
         # --- Step 1: First half — annular cross-section with small hole, extruded 20mm ---
-        # Sketch on XY plane: outer circle minus inner (small) circle
-        result = (
+        first_half = (
             cq.Workplane("XY")
-            .circle(outer_radius)          # outer profile
-            .circle(small_hole_r)          # inner hole (creates a pending wire that cuts)
-            .extrude(half_length)          # extrude 20mm along +Z
+            .circle(outer_r)          # outer circle
+            .circle(inner_r_small)    # inner circle (hole) — creates a cutout in the profile
+            .extrude(half_len)
         )
     
+        # --- Debug: Step 1 ---
+        bb1 = first_half.val().BoundingBox()
+        vol1 = first_half.val().Volume()
+        expected_vol1 = math.pi * (outer_r**2 - inner_r_small**2) * half_len
+        face_count1 = first_half.faces().size()
+        cyl_faces1  = first_half.faces("%Cylinder").size()
+        print(f"[Step 1 - First half] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - First half] Expected bbox: {outer_d:.2f} x {outer_d:.2f} x {half_len:.2f}")
+        print(f"[Step 1 - First half] Volume: {vol1:.4f}, Expected: {expected_vol1:.4f}")
+        print(f"[Step 1 - First half] Face count: {face_count1} (expected 4: top, bottom, outer cyl, inner cyl)")
+        print(f"[Step 1 - First half] Cylindrical faces: {cyl_faces1} (expected 2)")
+        print(f"[Step 1 - First half] {'PASS' if abs(bb1.zlen - half_len) < 0.01 and cyl_faces1 == 2 else 'MISMATCH'}")
+    
         # --- Step 2: Second half — annular cross-section with large hole, extruded 20mm ---
-        # Move to the top face of the first half and sketch the second annular section
         result = (
-            result
-            .faces(">Z")                   # select top face of first half
-            .workplane()                   # set workplane there
-            .circle(outer_radius)          # outer profile (same outer diameter)
-            .circle(large_hole_r)          # inner hole (larger, diameter = 12mm)
-            .extrude(half_length)          # extrude another 20mm along +Z
+            first_half
+            .faces(">Z")
+            .workplane()
+            .circle(outer_r)          # outer circle (same outer diameter)
+            .circle(inner_r_large)    # inner circle (hole) — larger hole
+            .extrude(half_len)
         )
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        expected_vol2 = (
+            math.pi * (outer_r**2 - inner_r_small**2) * half_len +
+            math.pi * (outer_r**2 - inner_r_large**2) * half_len
+        )
+        face_count2 = result.faces().size()
+        cyl_faces2  = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Full pipe] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Full pipe] Expected bbox: {outer_d:.2f} x {outer_d:.2f} x {2*half_len:.2f}")
+        print(f"[Step 2 - Full pipe] Volume: {vol2:.4f}, Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - Full pipe] Face count: {face_count2}")
+        print(f"[Step 2 - Full pipe] Cylindrical faces: {cyl_faces2} (expected 3: outer, inner-small, inner-large)")
+        print(f"[Step 2 - Full pipe] {'PASS' if abs(bb2.zlen - 2*half_len) < 0.01 else 'MISMATCH: Z length wrong'}")
+        print(f"[Step 2 - Full pipe] {'PASS' if abs(vol2 - expected_vol2)/expected_vol2 < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Check hole diameters via cylindrical face bounding boxes ---
+        cyl_faces_list = result.faces("%Cylinder").vals()
+        print(f"[Step 2 - Cylinders] Number of cylindrical faces: {len(cyl_faces_list)}")
+        for i, f in enumerate(cyl_faces_list):
+            bb_f = f.BoundingBox()
+            r_approx = max(bb_f.xlen, bb_f.ylen) / 2
+            print(f"  Cyl face {i}: bbox xlen={bb_f.xlen:.3f}, ylen={bb_f.ylen:.3f}, approx radius={r_approx:.3f}")
     
         # --- Final object verification ---
         TOL = 0.1
+        solid = result.val()
     
-        # 1. Bounding box checks
-        bb = result.val().BoundingBox()
-        total_length = 2 * half_length  # 40mm
-        outer_diameter = 2 * outer_radius  # 16mm
+        # Bounding box
+        bb = solid.BoundingBox()
+        assert abs(bb.xlen - outer_d) < TOL, f"X bbox: expected {outer_d}, got {bb.xlen}"
+        assert abs(bb.ylen - outer_d) < TOL, f"Y bbox: expected {outer_d}, got {bb.ylen}"
+        assert abs(bb.zlen - 2*half_len) < TOL, f"Z bbox: expected {2*half_len}, got {bb.zlen}"
     
-        assert abs(bb.zlen - total_length) < TOL, \
-            f"Total Z length: expected {total_length}, got {bb.zlen}"
-        assert abs(bb.xlen - outer_diameter) < TOL, \
-            f"X diameter: expected {outer_diameter}, got {bb.xlen}"
-        assert abs(bb.ylen - outer_diameter) < TOL, \
-            f"Y diameter: expected {outer_diameter}, got {bb.ylen}"
+        # Volume
+        vol_total = solid.Volume()
+        expected_vol_total = (
+            math.pi * (outer_r**2 - inner_r_small**2) * half_len +
+            math.pi * (outer_r**2 - inner_r_large**2) * half_len
+        )
+        assert abs(vol_total - expected_vol_total) / expected_vol_total < 0.01, \
+            f"Volume: expected {expected_vol_total:.2f}, got {vol_total:.2f}"
     
-        # 2. Z extents
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"Z min: expected 0.0, got {bb.zmin}"
-        assert abs(bb.zmax - total_length) < TOL, \
-            f"Z max: expected {total_length}, got {bb.zmax}"
+        # Cylindrical faces: outer (1) + inner small (1) + inner large (1) = 3
+        n_cyl = result.faces("%Cylinder").size()
+        assert n_cyl == 3, f"Cylindrical faces: expected 3, got {n_cyl}"
     
-        # 3. Volume check
-        # First half: annulus with outer_r=8, inner_r=4, length=20
-        vol_half1 = math.pi * (outer_radius**2 - small_hole_r**2) * half_length
-        # Second half: annulus with outer_r=8, inner_r=6, length=20
-        vol_half2 = math.pi * (outer_radius**2 - large_hole_r**2) * half_length
-        expected_vol = vol_half1 + vol_half2
+        # Hole ratio check: large / small = 3/2
+        ratio = inner_d_large / inner_d_small
+        assert abs(ratio - 1.5) < 0.001, f"Hole diameter ratio: expected 1.5 (large/small), got {ratio}"
     
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Small hole: point at center of first half should be inside the hole (not solid)
+        # radius=0 is inside the small hole (r=4mm)
+        pt_in_small_hole = (0.0, 0.0, half_len / 2)
+        assert not solid.isInside(pt_in_small_hole), \
+            f"Point {pt_in_small_hole} should be inside the small hole (not solid material)"
     
-        # 4. Cylindrical faces:
-        # The two halves share the same outer radius, so the outer cylindrical surfaces
-        # merge into a single face. We expect 3 cylindrical faces:
-        #   - 1 merged outer surface (full 40mm length)
-        #   - 1 inner surface of first half (small hole, r=4)
-        #   - 1 inner surface of second half (large hole, r=6)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 3, \
-            f"Cylindrical faces: expected 3, got {cyl_faces}"
+        # Large hole: point at center of second half should be inside the hole (not solid)
+        # radius=0 is inside the large hole (r=6mm)
+        pt_in_large_hole = (0.0, 0.0, half_len + half_len / 2)
+        assert not solid.isInside(pt_in_large_hole), \
+            f"Point {pt_in_large_hole} should be inside the large hole (not solid material)"
     
-        # 5. Planar faces:
-        # - bottom face (z=0, annulus with small hole)
-        # - top face (z=40, annulus with large hole)
-        # - interface annular ring at z=20 (the step between small and large hole)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 3, \
-            f"Planar faces: expected 3, got {planar_faces}"
+        # Wall material check — first half: point in wall (radius between inner_r_small and outer_r)
+        # Use radius = (inner_r_small + outer_r) / 2 = (4 + 10) / 2 = 7mm
+        pt_in_wall_first = (7.0, 0.0, half_len / 2)
+        assert solid.isInside(pt_in_wall_first), \
+            f"Point {pt_in_wall_first} should be inside the pipe wall of first half"
     
-        # 6. Check that the small hole is present at z=10 (midpoint of first half)
-        # A point at the center of the small hole should be OUTSIDE the solid
-        small_hole_test_pt = (0, 0, 10)  # center of pipe at mid-height of first half
-        assert not result.val().isInside(small_hole_test_pt), \
-            f"Point {small_hole_test_pt} should be outside (inside small hole), but isInside returned True"
+        # Wall material check — second half: point in wall (radius between inner_r_large and outer_r)
+        # Use radius = (inner_r_large + outer_r) / 2 = (6 + 10) / 2 = 8mm
+        pt_in_wall_second = (8.0, 0.0, half_len + half_len / 2)
+        assert solid.isInside(pt_in_wall_second), \
+            f"Point {pt_in_wall_second} should be inside the pipe wall of second half"
     
-        # 7. Check that the large hole is present at z=30 (midpoint of second half)
-        large_hole_test_pt = (0, 0, 30)  # center of pipe at mid-height of second half
-        assert not result.val().isInside(large_hole_test_pt), \
-            f"Point {large_hole_test_pt} should be outside (inside large hole), but isInside returned True"
+        # Point between inner_r_small and inner_r_large in the SECOND half should be in the large hole
+        # radius = 5mm is > inner_r_small (4mm) but < inner_r_large (6mm) → inside large hole
+        pt_in_large_hole_annular = (5.0, 0.0, half_len + half_len / 2)
+        assert not solid.isInside(pt_in_large_hole_annular), \
+            f"Point {pt_in_large_hole_annular} at r=5mm in second half should be inside large hole (not solid)"
     
-        # 8. Check that the pipe wall is solid at z=10 (between small hole and outer wall)
-        wall_test_pt_half1 = (6, 0, 10)  # inside the wall of first half (r=6, between 4 and 8)
-        assert result.val().isInside(wall_test_pt_half1), \
-            f"Point {wall_test_pt_half1} should be inside the pipe wall (first half), but isInside returned False"
+        # Point at radius 5mm in the FIRST half should be inside the wall (small hole r=4mm < 5mm < outer r=10mm)
+        pt_in_wall_first_r5 = (5.0, 0.0, half_len / 2)
+        assert solid.isInside(pt_in_wall_first_r5), \
+            f"Point {pt_in_wall_first_r5} at r=5mm in first half should be inside wall (small hole r=4mm)"
     
-        # 9. Check that the pipe wall is solid at z=30 (between large hole and outer wall)
-        wall_test_pt_half2 = (7, 0, 30)  # inside the wall of second half (r=7, between 6 and 8)
-        assert result.val().isInside(wall_test_pt_half2), \
-            f"Point {wall_test_pt_half2} should be inside the pipe wall (second half), but isInside returned False"
-    
-        # 10. Check that r=5 at z=30 is OUTSIDE (inside the large hole, r=6)
-        inside_large_hole_pt = (5, 0, 30)  # r=5, inside large hole (r=6) at second half
-        assert not result.val().isInside(inside_large_hole_pt), \
-            f"Point {inside_large_hole_pt} should be outside (inside large hole), but isInside returned True"
-    
-        # 11. Check that r=5 at z=10 IS inside the solid (wall of first half, since small hole r=4)
-        inside_wall_half1_pt = (5, 0, 10)  # r=5, inside wall of first half (hole r=4, outer r=8)
-        assert result.val().isInside(inside_wall_half1_pt), \
-            f"Point {inside_wall_half1_pt} should be inside the pipe wall (first half), but isInside returned False"
-    
-        # 12. Single solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
-    
-        # 13. Verify hole diameter ratio: small_hole_d / large_hole_d = 2/3
-        ratio = (2 * small_hole_r) / (2 * large_hole_r)
-        assert abs(ratio - 2/3) < 0.01, \
-            f"Hole diameter ratio: expected 2/3 (~0.667), got {ratio:.4f}"
-    
+        print("\n[Final verification] ALL ASSERTIONS PASSED ✓")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00039681/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00039681/gpt_generated.stl')

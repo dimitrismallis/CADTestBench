@@ -6,138 +6,137 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        cyl_diameter   = 100.0
-        cyl_radius     = cyl_diameter / 2.0       # 50 mm
-        cyl_height     = 20.0                     # short cylinder
+        cyl_radius = 40.0
+        cyl_height = 20.0
+        cyl_diameter = cyl_radius * 2  # 80
     
-        center_hole_d  = cyl_diameter / 8.0       # 12.5 mm
-        center_hole_r  = center_hole_d / 2.0      # 6.25 mm
+        center_hole_diameter = cyl_diameter / 8.0  # 10.0
+        center_hole_radius = center_hole_diameter / 2.0  # 5.0
     
-        small_hole_d   = center_hole_d / 2.0      # 6.25 mm  (half of center hole)
-        small_hole_r   = small_hole_d / 2.0       # 3.125 mm
+        small_hole_diameter = 6.0   # smaller than center hole (10)
+        small_hole_radius = small_hole_diameter / 2.0  # 3.0
+        small_hole_offset = 20.0    # radial distance from center for the 3 holes
     
-        # Triangular formation radius: midway between center hole edge and cylinder edge
-        tri_radius     = (center_hole_r + cyl_radius) / 2.0  # ~28.125 mm
-    
-        # --- Step 1: Create the large, short cylinder ---
+        # --- Step 1: Create the large, short base cylinder ---
         result = cq.Workplane("XY").cylinder(cyl_height, cyl_radius)
     
-        # --- Step 2: Create the center hole (1/8th diameter of cylinder, through all) ---
-        result = (
-            result
-            .faces(">Z").workplane()
-            .hole(center_hole_d)
-        )
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = math.pi * cyl_radius**2 * cyl_height
+        print(f"[Step 1 - Base Cylinder] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Cylinder] Expected bbox: x={cyl_diameter:.2f}, y={cyl_diameter:.2f}, z={cyl_height:.2f}")
+        print(f"[Step 1 - Base Cylinder] Volume: {vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Base Cylinder] Faces: {result.faces().size()} (expected: 3 for cylinder: top, bottom, side)")
+        print(f"[Step 1 - Base Cylinder] {'PASS' if abs(bb.xlen - cyl_diameter) < 0.1 and abs(bb.ylen - cyl_diameter) < 0.1 and abs(bb.zlen - cyl_height) < 0.1 else 'MISMATCH: cylinder dimensions wrong'}")
     
-        # --- Step 3: Create three smaller holes in triangular formation (120° apart) ---
-        angles = [90, 210, 330]  # degrees, 120° apart for equilateral triangle
-        hole_positions = [
-            (tri_radius * math.cos(math.radians(a)),
-             tri_radius * math.sin(math.radians(a)))
-            for a in angles
+        # --- Step 2: Create center through-hole (diameter = cyl_diameter/8 = 10) ---
+        result = result.faces(">Z").workplane().hole(center_hole_diameter)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        center_hole_vol = math.pi * center_hole_radius**2 * cyl_height
+        expected_vol_after_center = math.pi * cyl_radius**2 * cyl_height - center_hole_vol
+        print(f"\n[Step 2 - Center Hole] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Center Hole] Volume: {vol:.2f}, Expected: {expected_vol_after_center:.2f}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Center Hole] Cylindrical faces: {cyl_faces} (expected: 2 — outer + center hole)")
+        print(f"[Step 2 - Center Hole] Total faces: {result.faces().size()} (expected: 4 — top, bottom, outer cyl, inner cyl)")
+        print(f"[Step 2 - Center Hole] {'PASS' if abs(vol - expected_vol_after_center) / expected_vol_after_center < 0.01 else 'MISMATCH: volume after center hole wrong'}")
+    
+        # --- Step 3: Create three small holes in triangular formation ---
+        # Place 3 holes at 120° intervals at radial offset from center
+        # Angles: 90°, 210°, 330° (or 0°, 120°, 240°)
+        angles_deg = [90.0, 210.0, 330.0]
+        hole_points = [
+            (small_hole_offset * math.cos(math.radians(a)),
+             small_hole_offset * math.sin(math.radians(a)))
+            for a in angles_deg
         ]
     
         result = (
             result
             .faces(">Z").workplane()
-            .pushPoints(hole_positions)
-            .hole(small_hole_d)
+            .pushPoints(hole_points)
+            .hole(small_hole_diameter)
         )
+    
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        small_hole_vol_each = math.pi * small_hole_radius**2 * cyl_height
+        expected_vol_final = (math.pi * cyl_radius**2 * cyl_height
+                              - center_hole_vol
+                              - 3 * small_hole_vol_each)
+        cyl_faces = result.faces("%Cylinder").size()
+        total_faces = result.faces().size()
+        print(f"\n[Step 3 - Three Small Holes] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 3 - Three Small Holes] Volume: {vol:.2f}, Expected: {expected_vol_final:.2f}")
+        print(f"[Step 3 - Three Small Holes] Cylindrical faces: {cyl_faces} (expected: 5 — outer + center + 3 small)")
+        print(f"[Step 3 - Three Small Holes] Total faces: {total_faces}")
+        print(f"[Step 3 - Three Small Holes] {'PASS' if abs(vol - expected_vol_final) / expected_vol_final < 0.01 else 'MISMATCH: volume after small holes wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.5   # mm tolerance for geometry checks
+        TOL = 0.1
+        VOL_TOL = 0.01  # 1% tolerance
     
-        solid = result.val()
-        bb = solid.BoundingBox()
-    
-        # 1. Bounding box checks
+        bb = result.val().BoundingBox()
+        # Bounding box should still match the outer cylinder
         assert abs(bb.xlen - cyl_diameter) < TOL, \
-            f"X extent: expected {cyl_diameter}, got {bb.xlen}"
+            f"BBox X: expected {cyl_diameter}, got {bb.xlen:.4f}"
         assert abs(bb.ylen - cyl_diameter) < TOL, \
-            f"Y extent: expected {cyl_diameter}, got {bb.ylen}"
+            f"BBox Y: expected {cyl_diameter}, got {bb.ylen:.4f}"
         assert abs(bb.zlen - cyl_height) < TOL, \
-            f"Z extent: expected {cyl_height}, got {bb.zlen}"
+            f"BBox Z: expected {cyl_height}, got {bb.zlen:.4f}"
     
-        # 2. Volume check
-        vol_main        = math.pi * cyl_radius**2 * cyl_height
-        vol_center_hole = math.pi * center_hole_r**2 * cyl_height
-        vol_small_holes = 3 * math.pi * small_hole_r**2 * cyl_height
-        expected_vol    = vol_main - vol_center_hole - vol_small_holes
-        actual_vol      = solid.Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Volume check
+        final_vol = result.val().Volume()
+        expected_vol_final = (math.pi * cyl_radius**2 * cyl_height
+                              - math.pi * center_hole_radius**2 * cyl_height
+                              - 3 * math.pi * small_hole_radius**2 * cyl_height)
+        assert abs(final_vol - expected_vol_final) / expected_vol_final < VOL_TOL, \
+            f"Volume: expected ~{expected_vol_final:.2f}, got {final_vol:.2f}"
     
-        # 3. Cylindrical faces: outer (1) + center hole (1) + 3 small holes (3) = 5
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 5, \
-            f"Cylindrical faces: expected 5, got {cyl_faces}"
+        # Cylindrical face count: outer (1) + center hole (1) + 3 small holes (3) = 5
+        cyl_face_count = result.faces("%Cylinder").size()
+        assert cyl_face_count == 5, \
+            f"Cylindrical faces: expected 5, got {cyl_face_count}"
     
-        # 4. Planar faces: OCCT may split annular faces; verify at least 2 (top + bottom)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 2, \
-            f"Planar faces: expected at least 2, got {planar_faces}"
-        # Also verify it's an even number (symmetric top/bottom)
-        assert planar_faces % 2 == 0, \
-            f"Planar faces should be even (symmetric top/bottom), got {planar_faces}"
+        # Total face count: 2 flat (top/bottom annular) + 5 cylindrical = 7
+        # (top and bottom are each one planar face with holes = still 1 face each in OCCT)
+        total_face_count = result.faces().size()
+        print(f"[Final] Total faces: {total_face_count}")
+        # At minimum we expect 7 faces (2 planar + 5 cylindrical)
+        assert total_face_count >= 7, \
+            f"Total faces: expected >= 7, got {total_face_count}"
     
-        # 5. Center hole verification: center of cylinder should be inside the hole (not solid)
-        center_point = (0.0, 0.0, 0.0)
-        assert not solid.isInside(center_point), \
-            "Center (0,0,0) should be inside the center hole, not inside the solid"
+        # Check center hole is at origin: the center hole cylindrical face should be centered at (0,0,0)
+        # Verify the solid contains a point just inside the outer cylinder wall
+        solid = result.val()
+        assert solid.isInside((cyl_radius * 0.9, 0, 0)), \
+            "Point near outer edge should be inside solid"
     
-        # 6. A point on the solid body (not in any hole) should be inside
-        # Pick a point just outside center hole, between the small holes
-        body_point = (0.0, center_hole_r + 2.0, 0.0)
-        assert solid.isInside(body_point), \
-            f"Point {body_point} should be inside the solid body"
+        # Verify center hole is actually a hole (point at center should be outside solid)
+        assert not solid.isInside((0, 0, 0)), \
+            "Center point should be outside solid (center hole goes through)"
     
-        # 7. A point outside the cylinder should not be inside
-        outside_point = (cyl_radius + 5.0, 0.0, 0.0)
-        assert not solid.isInside(outside_point), \
-            f"Point {outside_point} should be outside the cylinder"
+        # Verify one of the small holes is actually a hole
+        hole_center_x = small_hole_offset * math.cos(math.radians(90.0))
+        hole_center_y = small_hole_offset * math.sin(math.radians(90.0))
+        assert not solid.isInside((hole_center_x, hole_center_y, 0)), \
+            f"Small hole center at ({hole_center_x:.1f}, {hole_center_y:.1f}, 0) should be outside solid"
     
-        # 8. Verify triangular hole positions: center of each small hole should NOT be inside solid
-        for a in angles:
-            hx = tri_radius * math.cos(math.radians(a))
-            hy = tri_radius * math.sin(math.radians(a))
-            hole_center = (hx, hy, 0.0)
-            assert not solid.isInside(hole_center), \
-                f"Point {hole_center} at angle {a}° should be inside a small hole, not the solid"
-    
-        # 9. Center of mass should be near (0, 0, 0) due to rotational symmetry
-        com = cq.Shape.centerOfMass(solid)
-        assert abs(com.x) < TOL, f"Center of mass X: expected ~0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y: expected ~0, got {com.y}"
-        assert abs(com.z) < TOL, f"Center of mass Z: expected ~0, got {com.z}"
-    
-        # 10. Total face count: 5 cylindrical + planar faces
-        total_faces = result.faces().size()
-        assert total_faces == cyl_faces + planar_faces, \
-            f"Total faces: expected {cyl_faces + planar_faces}, got {total_faces}"
-    
-        # 11. Verify the three small holes are evenly spaced (120° apart) by checking
-        #     that the distances between hole centers are equal (equilateral triangle).
-        #     Fixed: use correct point indices for all three sides.
-        pts = [
-            (tri_radius * math.cos(math.radians(a)),
-             tri_radius * math.sin(math.radians(a)))
-            for a in angles
-        ]
-        d01 = math.sqrt((pts[0][0] - pts[1][0])**2 + (pts[0][1] - pts[1][1])**2)
-        d12 = math.sqrt((pts[1][0] - pts[2][0])**2 + (pts[1][1] - pts[2][1])**2)
-        d20 = math.sqrt((pts[2][0] - pts[0][0])**2 + (pts[2][1] - pts[0][1])**2)  # fixed: pts[0][1] not pts[1][1]
-        assert abs(d01 - d12) < TOL, f"Triangle side 01 vs 12: {d01:.3f} vs {d12:.3f}"
-        assert abs(d12 - d20) < TOL, f"Triangle side 12 vs 20: {d12:.3f} vs {d20:.3f}"
-        assert abs(d20 - d01) < TOL, f"Triangle side 20 vs 01: {d20:.3f} vs {d01:.3f}"
-    
+        print("\n[Final] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00997300/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00997300/gpt_generated.stl')

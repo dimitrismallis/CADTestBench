@@ -10,39 +10,89 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        side = 40.0
-        extrude_height = 20.0
+        side = 40.0       # side length of equilateral triangle (mm)
+        height = 20.0     # extrusion height (mm)
     
-        # --- Step 1: Compute triangle vertices (equilateral, centered at origin) ---
-        h = side * math.sqrt(3) / 2  # height of equilateral triangle ≈ 34.641
+        # Equilateral triangle vertices centered at origin:
+        # Place one vertex at top, two at bottom-left and bottom-right
+        # Circumradius R = side / sqrt(3)
+        R = side / math.sqrt(3)
+        # Vertices:
+        # Top:          (0,  R)
+        # Bottom-left:  (-side/2, -R/2)
+        # Bottom-right: ( side/2, -R/2)
+        v0 = (0.0,          R)
+        v1 = (-side / 2.0, -R / 2.0)
+        v2 = ( side / 2.0, -R / 2.0)
     
-        # Centroid is at h/3 from base, 2h/3 from apex
-        # Vertices centered so centroid is at (0, 0):
-        v1 = (-side / 2, -h / 3)       # bottom-left
-        v2 = ( side / 2, -h / 3)       # bottom-right
-        v3 = (0,          2 * h / 3)   # top apex
+        print(f"[Params] side={side}, height={height}, R={R:.4f}")
+        print(f"[Params] v0={v0}, v1={v1}, v2={v2}")
     
-        # --- Step 2: Draw the triangle profile and extrude ---
-        result = (
+        # --- Step 1: Draw the triangle profile on XY plane ---
+        profile = (
             cq.Workplane("XY")
-            .moveTo(v1[0], v1[1])
+            .moveTo(v0[0], v0[1])
+            .lineTo(v1[0], v1[1])
             .lineTo(v2[0], v2[1])
-            .lineTo(v3[0], v3[1])
             .close()
-            .extrude(extrude_height)
         )
+    
+        # --- Debug: Step 1 ---
+        wire_count = profile.wires().size()
+        print(f"[Step 1 - Triangle profile] Wire count: {wire_count} (expected: 1)")
+        print(f"[Step 1 - Triangle profile] {'PASS' if wire_count == 1 else 'MISMATCH: expected 1 wire'}")
+    
+        # --- Step 2: Extrude the triangle profile ---
+        result = profile.extrude(height)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        edge_count = result.edges().size()
+        vertex_count = result.vertices().size()
+    
+        # Expected bounding box:
+        # X: from -side/2 to +side/2  => xlen = side = 40
+        # Y: from -R/2 to R           => ylen = R + R/2 = 3R/2
+        expected_xlen = side
+        expected_ylen = R * 1.5   # = 3R/2
+        expected_zlen = height
+    
+        # Expected volume: area of equilateral triangle * height
+        # Area = (sqrt(3)/4) * side^2
+        tri_area = (math.sqrt(3) / 4.0) * side ** 2
+        expected_vol = tri_area * height
+    
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 2 - Extrude] Expected BB: x={expected_xlen:.4f}, y={expected_ylen:.4f}, z={expected_zlen:.4f}")
+        print(f"[Step 2 - Extrude] BB X: {'PASS' if abs(bb.xlen - expected_xlen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] BB Y: {'PASS' if abs(bb.ylen - expected_ylen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] BB Z: {'PASS' if abs(bb.zlen - expected_zlen) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Volume: {vol:.4f} (expected: {expected_vol:.4f})")
+        print(f"[Step 2 - Extrude] Volume: {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Faces: {face_count} (expected: 5 — 2 triangular + 3 rectangular)")
+        print(f"[Step 2 - Extrude] Faces: {'PASS' if face_count == 5 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Edges: {edge_count} (expected: 9 — 3 bottom + 3 top + 3 vertical)")
+        print(f"[Step 2 - Extrude] Edges: {'PASS' if edge_count == 9 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Vertices: {vertex_count} (expected: 6)")
+        print(f"[Step 2 - Extrude] Vertices: {'PASS' if vertex_count == 6 else 'MISMATCH'}")
+    
+        # --- Debug: Face type breakdown ---
+        planar_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Extrude] Planar faces: {planar_faces} (expected: 5 — all faces are planar for a prism)")
+        print(f"[Step 2 - Extrude] Planar faces: {'PASS' if planar_faces == 5 else 'MISMATCH'}")
+    
+        # --- Debug: Z-extent faces ---
+        top_face_count = result.faces(">Z").size()
+        bot_face_count = result.faces("<Z").size()
+        print(f"[Step 2 - Extrude] Top face (>Z): {top_face_count} (expected: 1)")
+        print(f"[Step 2 - Extrude] Bottom face (<Z): {bot_face_count} (expected: 1)")
     
         # --- Final object verification ---
         TOL = 0.01
     
-        solid = result.val()
-        bb = solid.BoundingBox()
-    
-        # Bounding box checks
-        expected_xlen = side  # 40.0
-        expected_ylen = h     # ≈ 34.641
-        expected_zlen = extrude_height  # 20.0
-    
+        # Bounding box
         assert abs(bb.xlen - expected_xlen) < TOL, \
             f"X length: expected {expected_xlen:.4f}, got {bb.xlen:.4f}"
         assert abs(bb.ylen - expected_ylen) < TOL, \
@@ -50,60 +100,56 @@ def create_cad()-> cq.Workplane:
         assert abs(bb.zlen - expected_zlen) < TOL, \
             f"Z length: expected {expected_zlen:.4f}, got {bb.zlen:.4f}"
     
-        # Volume check: area of equilateral triangle * height
-        triangle_area = (math.sqrt(3) / 4) * side ** 2  # ≈ 692.82
-        expected_volume = triangle_area * extrude_height  # ≈ 13856.4
-        assert abs(solid.Volume() - expected_volume) / expected_volume < 0.001, \
-            f"Volume: expected ~{expected_volume:.2f}, got {solid.Volume():.2f}"
+        # Volume
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.4f}, got {vol:.4f}"
     
-        # Face count: 2 triangular faces (top + bottom) + 3 rectangular side faces = 5
-        face_count = result.faces().size()
+        # Face count: 2 triangular caps + 3 rectangular sides = 5
         assert face_count == 5, \
             f"Face count: expected 5, got {face_count}"
     
-        # Edge count: 3 bottom edges + 3 top edges + 3 vertical edges = 9
-        edge_count = result.edges().size()
+        # Edge count: 3 bottom + 3 top + 3 vertical = 9
         assert edge_count == 9, \
             f"Edge count: expected 9, got {edge_count}"
     
         # Vertex count: 3 bottom + 3 top = 6
-        vertex_count = result.vertices().size()
         assert vertex_count == 6, \
             f"Vertex count: expected 6, got {vertex_count}"
     
-        # Planar faces: all 5 faces should be planar (triangular prism)
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 5, \
-            f"Planar face count: expected 5, got {planar_face_count}"
+        # All faces are planar (triangular prism has no curved faces)
+        assert planar_faces == 5, \
+            f"Planar face count: expected 5, got {planar_faces}"
     
-        # Check centroid is near (0, 0, extrude_height/2)
-        centroid = cq.Shape.centerOfMass(solid)
-        assert abs(centroid.x) < TOL, \
-            f"Centroid X: expected ~0, got {centroid.x:.4f}"
-        assert abs(centroid.y) < TOL, \
-            f"Centroid Y: expected ~0, got {centroid.y:.4f}"
-        assert abs(centroid.z - extrude_height / 2) < TOL, \
-            f"Centroid Z: expected {extrude_height/2:.4f}, got {centroid.z:.4f}"
+        # Z extents
+        assert abs(bb.zmin - 0.0) < TOL, \
+            f"Z min: expected 0.0, got {bb.zmin:.4f}"
+        assert abs(bb.zmax - height) < TOL, \
+            f"Z max: expected {height}, got {bb.zmax:.4f}"
     
-        # Check a point inside the solid is truly inside
-        assert solid.isInside((0, 0, extrude_height / 2)), \
-            "Centroid point should be inside the solid"
+        # Center of mass should be at (0, 0, height/2) approximately
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Final] Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        assert abs(com.z - height / 2.0) < TOL, \
+            f"CoM Z: expected {height/2.0}, got {com.z:.4f}"
+        assert abs(com.x - 0.0) < TOL, \
+            f"CoM X: expected 0.0, got {com.x:.4f}"
     
-        # Check a point outside the solid is not inside
-        assert not solid.isInside((side, side, extrude_height / 2)), \
-            "Far corner point should be outside the solid"
+        # Point inside the solid (centroid of triangle at mid-height)
+        # Centroid of equilateral triangle centered at origin = (0, 0)
+        inside_pt = (0.0, 0.0, height / 2.0)
+        assert result.val().isInside(inside_pt), \
+            f"Point {inside_pt} should be inside the solid"
     
-        print("All assertions passed!")
-        print(f"  Side length:    {side} mm")
-        print(f"  Extrude height: {extrude_height} mm")
-        print(f"  Triangle area:  {triangle_area:.4f} mm²")
-        print(f"  Volume:         {solid.Volume():.4f} mm³")
-        print(f"  Bounding box:   {bb.xlen:.4f} x {bb.ylen:.4f} x {bb.zlen:.4f}")
+        # Point outside the solid
+        outside_pt = (side, side, height / 2.0)
+        assert not result.val().isInside(outside_pt), \
+            f"Point {outside_pt} should be outside the solid"
     
+        print("[Final] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00001977/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00001977/gpt_generated.stl')

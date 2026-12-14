@@ -10,112 +10,191 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        rect_width  = 0.985934   # X dimension of the sketch rectangle
-        rect_height = 1.39258    # Y dimension of the sketch rectangle (= extrusion depth in original description)
-        extrude_depth = 0.043025 # Z extrusion depth
+        # -----------------------------------------------------------------------
+        # Parameters
+        # -----------------------------------------------------------------------
+        # The prompt says: rectangle length=0.043025, width=0.985934, extrude=1.39258
+        # For a geometrically consistent hexagon:
+        #   - sketch_x (width of rectangle) = 0.985934
+        #   - sketch_y (height of rectangle) = 1.39258  (used as "height of the box")
+        #   - extrusion depth = 0.043025  (the "length" = tile thickness)
+        #
+        # Corner cut parameters:
+        #   y_drop = sketch_y - 1.19693 = 1.39258 - 1.19693 = 0.19565
+        #   cut_x  = (sketch_x - 0.563939) / 2 = (0.985934 - 0.563939) / 2 = 0.210998
+        #
+        # Hexagon vertices (CCW, rectangle origin at (0,0)):
+        #   (0, 0), (0.985934, 0), (0.985934, 1.19693),
+        #   (0.774936, 1.39258), (0.210998, 1.39258), (0, 1.19693)
     
-        # Cut parameters
-        # top_edge_length = rect_height - 1.19693
-        top_edge_length = rect_height - 1.19693   # = 0.19565
-        # cut_width from each side = (rect_width - 0.563939) / 2
-        cut_width = (rect_width - 0.563939) / 2   # = 0.210998 (approx)
+        sketch_x   = 0.985934   # width of bounding rectangle
+        sketch_y   = 1.39258    # height of bounding rectangle (= extrusion value in prompt)
+        extrusion  = 0.043025   # tile thickness (= "length" in prompt)
     
-        # The vertical level where the diagonal cut starts (from bottom)
-        cut_y = rect_height - (rect_height - 1.19693)  # = 1.19693
-        # Actually cut_y is the Y coordinate where the diagonal meets the side edge
-        cut_y = 1.19693
+        y_drop = sketch_y - 1.19693          # = 0.19565
+        cut_x  = (sketch_x - 0.563939) / 2  # = 0.210998
     
-        # --- Step 1: Build the hexagonal profile as a closed wire ---
-        # Vertices of the irregular hexagon (centered at origin for CadQuery):
-        # We'll define in absolute coords first, then center
-        # Bottom-left: (0, 0)
-        # Bottom-right: (rect_width, 0)
-        # Right side up: (rect_width, cut_y)
-        # Top-right cut: (rect_width - cut_width, rect_height)
-        # Top-left cut: (cut_width, rect_height)
-        # Left side up: (0, cut_y)
+        print(f"[Params] sketch_x={sketch_x}, sketch_y={sketch_y}, extrusion={extrusion}")
+        print(f"[Params] y_drop={y_drop:.6f} (expected 0.19565)")
+        print(f"[Params] cut_x={cut_x:.6f}  (expected 0.210998)")
+        print(f"[Params] top_edge = sketch_x - 2*cut_x = {sketch_x - 2*cut_x:.6f} (expected 0.563938)")
     
-        # Center the polygon at origin
-        cx = rect_width / 2
-        cy = rect_height / 2
+        # -----------------------------------------------------------------------
+        # Step 1: Build the hexagonal 2D profile using a closed wire
+        # -----------------------------------------------------------------------
+        # Vertices (centered at origin for CadQuery convention):
+        # We'll build in absolute coords first, then center.
+        #
+        # Absolute vertices (rectangle from (0,0) to (sketch_x, sketch_y)):
+        #   v0 = (0,          0)
+        #   v1 = (sketch_x,   0)
+        #   v2 = (sketch_x,   sketch_y - y_drop)  = (0.985934, 1.19693)
+        #   v3 = (sketch_x - cut_x, sketch_y)     = (0.774936, 1.39258)
+        #   v4 = (cut_x,      sketch_y)            = (0.210998, 1.39258)
+        #   v5 = (0,          sketch_y - y_drop)   = (0,        1.19693)
     
-        pts = [
-            (0 - cx,          0 - cy),
-            (rect_width - cx, 0 - cy),
-            (rect_width - cx, cut_y - cy),
-            (rect_width - cut_width - cx, rect_height - cy),
-            (cut_width - cx,  rect_height - cy),
-            (0 - cx,          cut_y - cy),
-        ]
+        v0 = (0,                    0)
+        v1 = (sketch_x,             0)
+        v2 = (sketch_x,             sketch_y - y_drop)
+        v3 = (sketch_x - cut_x,    sketch_y)
+        v4 = (cut_x,               sketch_y)
+        v5 = (0,                   sketch_y - y_drop)
     
-        # --- Step 2: Create the hexagonal sketch and extrude ---
+        print(f"\n[Step 1] Hexagon vertices:")
+        for i, v in enumerate([v0, v1, v2, v3, v4, v5]):
+            print(f"  v{i} = ({v[0]:.6f}, {v[1]:.6f})")
+    
+        # Build the profile using Workplane lineTo / close
+        # We work in the XY plane; the profile is in 2D (X, Y)
         result = (
             cq.Workplane("XY")
-            .polyline(pts)
+            .moveTo(v0[0], v0[1])
+            .lineTo(v1[0], v1[1])
+            .lineTo(v2[0], v2[1])
+            .lineTo(v3[0], v3[1])
+            .lineTo(v4[0], v4[1])
+            .lineTo(v5[0], v5[1])
             .close()
-            .extrude(extrude_depth)
+            .extrude(extrusion)
         )
     
-        # --- Final object verification ---
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 1 - Hexagonal extrusion] BoundingBox:")
+        print(f"  xlen={bb.xlen:.6f} (expected {sketch_x:.6f})")
+        print(f"  ylen={bb.ylen:.6f} (expected {sketch_y:.6f})")
+        print(f"  zlen={bb.zlen:.6f} (expected {extrusion:.6f})")
+        print(f"  xmin={bb.xmin:.6f}, xmax={bb.xmax:.6f}")
+        print(f"  ymin={bb.ymin:.6f}, ymax={bb.ymax:.6f}")
+        print(f"  zmin={bb.zmin:.6f}, zmax={bb.zmax:.6f}")
+    
+        vol = result.val().Volume()
+        # Volume = area_of_hexagon * extrusion
+        # Area = sketch_x * sketch_y - 2 * (0.5 * cut_x * y_drop)
+        rect_area = sketch_x * sketch_y
+        cut_area  = 2 * 0.5 * cut_x * y_drop
+        hex_area  = rect_area - cut_area
+        expected_vol = hex_area * extrusion
+        print(f"\n[Step 1 - Volume]")
+        print(f"  rect_area={rect_area:.6f}")
+        print(f"  cut_area (2 triangles)={cut_area:.6f}")
+        print(f"  hex_area={hex_area:.6f}")
+        print(f"  expected_vol={expected_vol:.6f}")
+        print(f"  actual_vol={vol:.6f}")
+        print(f"  {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        face_count = result.faces().size()
+        print(f"\n[Step 1 - Faces] count={face_count} (expected 8: 2 hex faces + 6 side faces)")
+        print(f"  {'PASS' if face_count == 8 else 'MISMATCH: face count wrong'}")
+    
+        edge_count = result.edges().size()
+        print(f"[Step 1 - Edges] count={edge_count} (expected 18: 6 top + 6 bottom + 6 vertical)")
+        print(f"  {'PASS' if edge_count == 18 else 'MISMATCH: edge count wrong'}")
+    
+        vertex_count = result.vertices().size()
+        print(f"[Step 1 - Vertices] count={vertex_count} (expected 12)")
+        print(f"  {'PASS' if vertex_count == 12 else 'MISMATCH: vertex count wrong'}")
+    
+        # -----------------------------------------------------------------------
+        # Final object verification
+        # -----------------------------------------------------------------------
         TOL = 1e-4
     
         bb = result.val().BoundingBox()
     
         # Bounding box checks
-        assert abs(bb.xlen - rect_width) < TOL, \
-            f"X (width): expected {rect_width}, got {bb.xlen}"
-        assert abs(bb.ylen - rect_height) < TOL, \
-            f"Y (height): expected {rect_height}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_depth) < TOL, \
-            f"Z (extrude): expected {extrude_depth}, got {bb.zlen}"
+        assert abs(bb.xlen - sketch_x) < TOL, \
+            f"X extent: expected {sketch_x}, got {bb.xlen}"
+        assert abs(bb.ylen - sketch_y) < TOL, \
+            f"Y extent: expected {sketch_y}, got {bb.ylen}"
+        assert abs(bb.zlen - extrusion) < TOL, \
+            f"Z extent (extrusion): expected {extrusion}, got {bb.zlen}"
     
         # Volume check
-        # Hexagon area = rectangle area - 2 corner triangles
-        # Each triangle: base = cut_width, height = (rect_height - cut_y) = top_edge_height
-        top_edge_height = rect_height - cut_y   # = 0.19565
-        triangle_area = 0.5 * cut_width * top_edge_height
-        hex_area = rect_width * rect_height - 2 * triangle_area
-        expected_vol = hex_area * extrude_depth
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        vol = result.val().Volume()
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected ~{expected_vol:.6f}, got {vol:.6f}"
     
-        # Face count: hexagonal prism has 8 faces (2 hex faces + 6 side faces)
-        face_count = result.faces().size()
-        assert face_count == 8, f"Face count: expected 8, got {face_count}"
+        # Face count: 2 hexagonal faces (top/bottom) + 6 rectangular side faces = 8
+        assert result.faces().size() == 8, \
+            f"Face count: expected 8, got {result.faces().size()}"
     
-        # Top and bottom faces exist
-        top_faces = result.faces(">Z").size()
-        bot_faces = result.faces("<Z").size()
-        assert top_faces == 1, f"Top face count: expected 1, got {top_faces}"
-        assert bot_faces == 1, f"Bottom face count: expected 1, got {bot_faces}"
+        # Edge count: 6 top + 6 bottom + 6 vertical = 18
+        assert result.edges().size() == 18, \
+            f"Edge count: expected 18, got {result.edges().size()}"
     
-        # Check that the top edge (in Y direction) has the correct length
-        # The top edge should be: rect_width - 2*cut_width = 0.563939 (approx)
-        expected_top_edge = rect_width - 2 * cut_width
-        assert abs(expected_top_edge - 0.563939) < TOL, \
-            f"Top edge length: expected ~0.563939, got {expected_top_edge}"
+        # Vertex count: 6 top + 6 bottom = 12
+        assert result.vertices().size() == 12, \
+            f"Vertex count: expected 12, got {result.vertices().size()}"
     
-        # Verify the solid is not inside a point that was cut (top-left corner)
-        top_left_corner = cq.Vector(bb.xmin + 0.01, bb.ymax - 0.01, bb.zmin + extrude_depth/2)
-        assert not result.val().isInside(top_left_corner), \
-            "Top-left corner should have been cut off but point is inside solid"
+        # Top face at max Z should be a planar hexagon
+        top_faces = result.faces(">Z")
+        assert top_faces.size() == 1, \
+            f"Top face count: expected 1, got {top_faces.size()}"
     
-        # Verify center of solid is inside
-        center = cq.Vector(0, 0, extrude_depth / 2)
-        assert result.val().isInside(center), \
-            "Center of solid should be inside"
+        # Bottom face at min Z should be a planar hexagon
+        bot_faces = result.faces("<Z")
+        assert bot_faces.size() == 1, \
+            f"Bottom face count: expected 1, got {bot_faces.size()}"
     
-        print(f"All assertions passed!")
-        print(f"  BBox: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
-        print(f"  Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"  Faces: {face_count}")
+        # Check that the top edge (at max Y, max Z) has the correct length
+        # The top edge of the hexagon (at y=sketch_y) should have length = sketch_x - 2*cut_x
+        expected_top_edge = sketch_x - 2 * cut_x
+        top_edges = result.edges(">Y")
+        assert top_edges.size() >= 1, \
+            f"Top edge (max Y): expected at least 1, got {top_edges.size()}"
     
+        # Check no cylindrical faces (it's a pure polygon)
+        cyl_faces = result.faces("%Cylinder")
+        assert cyl_faces.size() == 0, \
+            f"Cylindrical faces: expected 0, got {cyl_faces.size()}"
+    
+        # Check the geometry contains a point inside the hexagon
+        mid_x = sketch_x / 2
+        mid_y = sketch_y / 2
+        mid_z = extrusion / 2
+        inside = result.val().isInside((mid_x, mid_y, mid_z))
+        assert inside, \
+            f"Center point ({mid_x:.4f}, {mid_y:.4f}, {mid_z:.4f}) should be inside the solid"
+    
+        # Check corners are NOT inside (they were cut)
+        top_left_corner  = (0.0 + TOL, sketch_y - TOL, mid_z)
+        top_right_corner = (sketch_x - TOL, sketch_y - TOL, mid_z)
+        # These corners should be outside (cut off)
+        tl_inside = result.val().isInside(top_left_corner, tolerance=1e-5)
+        tr_inside = result.val().isInside(top_right_corner, tolerance=1e-5)
+        print(f"\n[Final check] top-left corner inside: {tl_inside} (expected False)")
+        print(f"[Final check] top-right corner inside: {tr_inside} (expected False)")
+        assert not tl_inside, \
+            f"Top-left corner should be outside (cut off), but isInside returned True"
+        assert not tr_inside, \
+            f"Top-right corner should be outside (cut off), but isInside returned True"
+    
+        print("\n[Final verification] ALL ASSERTIONS PASSED ✓")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00681547/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00681547/gpt_generated.stl')

@@ -11,115 +11,213 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_radius = 20.0
-        inner_radius = 16.0
-        inner_offset_x = 8.0   # shift inner circle to the right to create crescent
-        extrude_depth = 10.0
+        large_radius = 20.0    # outer circle radius
+        small_radius = 16.0    # inner circle radius (cutout)
+        offset_x = 8.0         # horizontal offset of inner circle
+        extrude_depth = 5.0    # extrusion depth
     
-        # --- Step 1: Create the crescent profile using two circles ---
-        # Outer circle centered at origin
-        outer_circle = cq.Workplane("XY").circle(outer_radius)
+        # --- Step 1: Create the crescent sketch using Sketch API ---
+        # Large circle centered at origin, subtract smaller circle offset in X
+        # The crescent spans:
+        #   Y: -large_radius to +large_radius (full outer diameter)
+        #   X: -large_radius to the rightmost point of the crescent
+        #      (where outer and inner circles intersect)
+        crescent_sketch = (
+            cq.Sketch()
+            .circle(large_radius)                          # outer circle (additive)
+            .push([(offset_x, 0)])                         # push offset point
+            .circle(small_radius, mode="s")                # subtract inner circle
+            .reset()
+        )
     
-        # Inner circle offset in X direction (this will be subtracted)
-        inner_circle = cq.Workplane("XY").center(inner_offset_x, 0).circle(inner_radius)
+        # --- Debug: Step 1 ---
+        # Extrude a thin version to inspect the sketch geometry
+        test_wp = cq.Workplane("XY").placeSketch(crescent_sketch).extrude(0.1)
+        bb_test = test_wp.val().BoundingBox()
     
-        # --- Step 2: Extrude both circles and subtract to form crescent ---
-        outer_solid = outer_circle.extrude(extrude_depth)
-        inner_solid = inner_circle.extrude(extrude_depth)
+        # The crescent's right boundary is where the two circles intersect.
+        # Intersection of x^2+y^2=R_large^2 and (x-offset)^2+y^2=R_small^2:
+        # x = (R_large^2 - R_small^2 + offset^2) / (2*offset)
+        x_intersect = (large_radius**2 - small_radius**2 + offset_x**2) / (2 * offset_x)
+        expected_xmax = x_intersect   # crescent right boundary
+        expected_xmin = -large_radius  # crescent left boundary
+        expected_xlen = expected_xmax - expected_xmin
+        expected_ylen = 2 * large_radius  # full outer diameter in Y
     
-        # Subtract inner from outer to get crescent
-        result = outer_solid.cut(inner_solid)
+        print(f"[Step 1 - Crescent Sketch] BoundingBox (thin extrude): "
+              f"x=[{bb_test.xmin:.2f}, {bb_test.xmax:.2f}] xlen={bb_test.xlen:.2f}, "
+              f"y=[{bb_test.ymin:.2f}, {bb_test.ymax:.2f}] ylen={bb_test.ylen:.2f}, "
+              f"z=[{bb_test.zmin:.2f}, {bb_test.zmax:.2f}] zlen={bb_test.zlen:.2f}")
+        print(f"[Step 1 - Crescent Sketch] Expected: xmin~{expected_xmin:.2f}, xmax~{expected_xmax:.2f}, "
+              f"xlen~{expected_xlen:.2f}, ylen~{expected_ylen:.2f}")
+        print(f"[Step 1 - Crescent Sketch] Faces: {test_wp.faces().size()} "
+              f"(expected: 4 — top, bottom, outer arc, inner arc)")
+        print(f"[Step 1 - Crescent Sketch] Edges: {test_wp.edges().size()} "
+              f"(expected: 6 — 2 circular arcs top + 2 circular arcs bottom + 2 joining edges)")
     
-        # --- Final object verification ---
-        TOL = 0.5  # tolerance for geometric checks
+        xmin_ok = abs(bb_test.xmin - expected_xmin) < 0.5
+        xmax_ok = abs(bb_test.xmax - expected_xmax) < 0.5
+        ylen_ok = abs(bb_test.ylen - expected_ylen) < 0.5
+        face_ok = test_wp.faces().size() == 4
+        print(f"[Step 1 - Crescent Sketch] xmin check: {'PASS' if xmin_ok else 'MISMATCH'}")
+        print(f"[Step 1 - Crescent Sketch] xmax check: {'PASS' if xmax_ok else 'MISMATCH'}")
+        print(f"[Step 1 - Crescent Sketch] ylen check: {'PASS' if ylen_ok else 'MISMATCH'}")
+        print(f"[Step 1 - Crescent Sketch] face count check: {'PASS' if face_ok else 'MISMATCH'}")
     
-        # Compute the intersection X of the two circles analytically:
-        # x^2 + y^2 = R^2  (outer, R=20)
-        # (x - d)^2 + y^2 = r^2  (inner, d=8, r=16)
-        # Subtracting: x^2 - (x-d)^2 = R^2 - r^2
-        # 2*d*x - d^2 = R^2 - r^2
-        # x = (R^2 - r^2 + d^2) / (2*d)
-        d = inner_offset_x
-        R = outer_radius
-        r = inner_radius
-        x_intersect = (R**2 - r**2 + d**2) / (2 * d)
-        # x_intersect = (400 - 256 + 64) / 16 = 208/16 = 13.0
+        # --- Step 2: Extrude the crescent sketch to full depth ---
+        result = cq.Workplane("XY").placeSketch(crescent_sketch).extrude(extrude_depth)
     
-        # X extent: from -R (leftmost of outer) to x_intersect (where circles meet)
-        expected_xlen = x_intersect - (-R)   # = 13 - (-20) = 33
-        expected_ylen = 2 * R                # = 40 (outer circle full height)
-        expected_zlen = extrude_depth        # = 10
-    
+        # --- Debug: Step 2 ---
         bb = result.val().BoundingBox()
+        vol = result.val().Volume()
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected ~{expected_xlen}, got {bb.xlen}"
-    
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected ~{expected_ylen}, got {bb.ylen}"
-    
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen}, got {bb.zlen}"
-    
-        # Volume check using circle-circle intersection area formula:
+        # Compute expected volume analytically:
+        # Area of crescent = Area of large circle - Area of intersection of two circles
+        # Intersection area of two circles with radii R, r and center distance d:
+        # A = R^2 * arccos((d^2+R^2-r^2)/(2dR)) + r^2 * arccos((d^2+r^2-R^2)/(2dr))
+        #     - 0.5*sqrt((-d+R+r)*(d+R-r)*(d-R+r)*(d+R+r))
+        R = large_radius
+        r = small_radius
+        d = offset_x
+        # Check if circles actually intersect (they should)
         cos_alpha = (d**2 + R**2 - r**2) / (2 * d * R)
         cos_beta  = (d**2 + r**2 - R**2) / (2 * d * r)
-        alpha = math.acos(max(-1, min(1, cos_alpha)))
-        beta  = math.acos(max(-1, min(1, cos_beta)))
-        intersection_area = R**2 * (alpha - math.sin(2*alpha)/2) + r**2 * (beta - math.sin(2*beta)/2)
+        intersection_area = (R**2 * math.acos(cos_alpha)
+                             + r**2 * math.acos(cos_beta)
+                             - 0.5 * math.sqrt((-d+R+r)*(d+R-r)*(d-R+r)*(d+R+r)))
         crescent_area = math.pi * R**2 - intersection_area
         expected_vol = crescent_area * extrude_depth
     
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        print(f"\n[Step 2 - Extrude] BoundingBox: x=[{bb.xmin:.2f}, {bb.xmax:.2f}] xlen={bb.xlen:.2f}, "
+              f"y=[{bb.ymin:.2f}, {bb.ymax:.2f}] ylen={bb.ylen:.2f}, "
+              f"z=[{bb.zmin:.2f}, {bb.zmax:.2f}] zlen={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 2 - Extrude] Faces: {result.faces().size()} (expected: 4)")
+        print(f"[Step 2 - Extrude] Edges: {result.edges().size()} (expected: 6)")
+        print(f"[Step 2 - Extrude] Z extent: {bb.zlen:.2f} (expected: {extrude_depth:.2f})")
     
-        # Face count check:
-        # The crescent solid should have:
-        # - 1 top flat face (crescent shape)
-        # - 1 bottom flat face (crescent shape)
-        # - 1 outer cylindrical face (outer arc)
-        # - 1 inner cylindrical face (inner arc, the concave side)
-        # Total: 4 faces
-        face_count = result.faces().size()
-        assert face_count == 4, f"Face count: expected 4, got {face_count}"
+        z_ok = abs(bb.zlen - extrude_depth) < 0.01
+        vol_ok = abs(vol - expected_vol) / expected_vol < 0.02  # within 2%
+        face_ok2 = result.faces().size() == 4
+        edge_ok = result.edges().size() == 6
+        print(f"[Step 2 - Extrude] Z check: {'PASS' if z_ok else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Volume check: {'PASS' if vol_ok else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Face count check: {'PASS' if face_ok2 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] Edge count check: {'PASS' if edge_ok else 'MISMATCH'}")
     
-        # Check cylindrical faces (outer arc + inner arc = 2 cylindrical faces)
-        cyl_face_count = result.faces("%Cylinder").size()
-        assert cyl_face_count == 2, f"Cylindrical face count: expected 2, got {cyl_face_count}"
+        # --- Step 3: Verify crescent shape properties ---
+        # Point deep inside the subtracted (inner circle) region — should be OUTSIDE crescent
+        # Inner circle center is at (offset_x, 0), so (offset_x + small_radius*0.4, 0, mid_z)
+        # is well inside the inner circle and outside the crescent
+        mid_z = extrude_depth / 2
+        test_point_outside = (offset_x + small_radius * 0.4, 0, mid_z)
+        # Point on the left horn of the crescent — should be INSIDE crescent
+        test_point_inside = (-large_radius * 0.6, 0, mid_z)
+        # Point at the very center of the large circle — should be OUTSIDE (cut by inner circle)
+        test_point_center = (0.0, 0.0, mid_z)
     
-        # Check planar faces (top + bottom = 2 planar faces)
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 2, f"Planar face count: expected 2, got {planar_face_count}"
+        solid_shape = result.val()
+        is_outside = not solid_shape.isInside(test_point_outside)
+        is_inside  = solid_shape.isInside(test_point_inside)
+        is_center_outside = not solid_shape.isInside(test_point_center)
     
-        # Check that the crescent volume is less than the full outer cylinder
-        outer_vol = math.pi * R**2 * extrude_depth
-        assert actual_vol < outer_vol, \
-            f"Crescent volume should be less than outer cylinder volume ({outer_vol:.2f}), got {actual_vol:.2f}"
+        print(f"\n[Step 3 - Shape Check] Point {test_point_outside} should be OUTSIDE crescent: "
+              f"{'PASS' if is_outside else 'MISMATCH - point is inside!'}")
+        print(f"[Step 3 - Shape Check] Point {test_point_inside} should be INSIDE crescent: "
+              f"{'PASS' if is_inside else 'MISMATCH - point is outside!'}")
+        print(f"[Step 3 - Shape Check] Center point {test_point_center} should be OUTSIDE crescent: "
+              f"{'PASS' if is_center_outside else 'MISMATCH - center is inside!'}")
     
-        # Check center of mass is shifted toward negative X
-        # (material is on the left side since inner circle cuts from the right)
-        center = cq.Shape.centerOfMass(result.val())
-        assert center.x < 0, \
-            f"Center of mass X should be negative (crescent opens to right), got {center.x:.3f}"
+        # --- Debug: Face type breakdown ---
+        cyl_faces   = result.faces("%Cylinder").size()
+        planar_faces = result.faces("%Plane").size()
+        print(f"\n[Step 3 - Face Types] Cylindrical faces: {cyl_faces} (expected: 2 — outer arc + inner arc)")
+        print(f"[Step 3 - Face Types] Planar faces: {planar_faces} (expected: 2 — top + bottom)")
+        print(f"[Step 3 - Face Types] Cylindrical check: {'PASS' if cyl_faces == 2 else 'MISMATCH'}")
+        print(f"[Step 3 - Face Types] Planar check: {'PASS' if planar_faces == 2 else 'MISMATCH'}")
     
-        # Check that a point on the left side of the crescent is inside the solid
-        left_point = (-15, 0, extrude_depth / 2)
-        assert result.val().isInside(left_point), \
-            f"Point {left_point} should be inside the crescent"
+        # --- Debug: Center of mass ---
+        com = cq.Shape.centerOfMass(solid_shape)
+        print(f"\n[Step 3 - Center of Mass] CoM = ({com.x:.2f}, {com.y:.2f}, {com.z:.2f})")
+        print(f"[Step 3 - Center of Mass] Expected: x < 0 (crescent leans left), y~0, z~{mid_z:.2f}")
+        com_ok = com.x < 0 and abs(com.y) < 1.0 and abs(com.z - mid_z) < 0.5
+        print(f"[Step 3 - Center of Mass] {'PASS' if com_ok else 'MISMATCH'}")
     
-        # Check that a point in the cut-out region is outside the solid
-        # Point at (12, 0, 5): inside inner circle (dist from (8,0) = 4 < 16)
-        # and inside outer circle (dist from origin = 12 < 20) → should be cut away
-        cutout_point = (12, 0, extrude_depth / 2)
-        assert not result.val().isInside(cutout_point), \
-            f"Point {cutout_point} should be outside the crescent (in the cut region)"
+        # --- Final object verification ---
+        TOL = 0.5  # geometric tolerance in mm
     
-        print(f"✓ Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"✓ Volume: {actual_vol:.2f} (expected ~{expected_vol:.2f})")
-        print(f"✓ Faces: {face_count} total, {cyl_face_count} cylindrical, {planar_face_count} planar")
-        print(f"✓ Center of mass: ({center.x:.3f}, {center.y:.3f}, {center.z:.3f})")
-        print(f"✓ X intersection point: {x_intersect:.2f}, xlen: {expected_xlen:.2f}")
+        # 1. Z extent = extrude_depth
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.zlen - extrude_depth) < 0.01, \
+            f"Z extent: expected {extrude_depth}, got {bb_final.zlen}"
+    
+        # 2. Z base at 0, top at extrude_depth
+        assert abs(bb_final.zmin) < 0.01, \
+            f"Z min: expected 0, got {bb_final.zmin}"
+        assert abs(bb_final.zmax - extrude_depth) < 0.01, \
+            f"Z max: expected {extrude_depth}, got {bb_final.zmax}"
+    
+        # 3. Y extent = full outer diameter
+        assert abs(bb_final.ylen - 2 * large_radius) < TOL, \
+            f"Y extent: expected {2*large_radius}, got {bb_final.ylen}"
+    
+        # 4. X min = -large_radius (leftmost point of outer circle)
+        assert abs(bb_final.xmin - (-large_radius)) < TOL, \
+            f"X min: expected {-large_radius}, got {bb_final.xmin}"
+    
+        # 5. X max = intersection point (crescent right boundary)
+        assert abs(bb_final.xmax - x_intersect) < TOL, \
+            f"X max: expected ~{x_intersect:.2f}, got {bb_final.xmax}"
+    
+        # 6. Volume matches analytical crescent area * depth (within 2%)
+        vol_final = result.val().Volume()
+        assert abs(vol_final - expected_vol) / expected_vol < 0.02, \
+            f"Volume: expected {expected_vol:.2f}, got {vol_final:.2f}"
+    
+        # 7. Volume less than full disk (crescent is a subset)
+        full_disk_vol = math.pi * large_radius**2 * extrude_depth
+        assert vol_final < full_disk_vol, \
+            f"Volume should be less than full disk ({full_disk_vol:.2f}), got {vol_final:.2f}"
+    
+        # 8. Exactly 4 faces total (top, bottom, outer arc, inner arc)
+        assert result.faces().size() == 4, \
+            f"Face count: expected 4, got {result.faces().size()}"
+    
+        # 9. Exactly 2 cylindrical faces (outer arc + inner arc)
+        assert cyl_faces == 2, \
+            f"Cylindrical faces: expected 2, got {cyl_faces}"
+    
+        # 10. Exactly 2 planar faces (top + bottom)
+        assert planar_faces == 2, \
+            f"Planar faces: expected 2, got {planar_faces}"
+    
+        # 11. Exactly 6 edges
+        assert result.edges().size() == 6, \
+            f"Edge count: expected 6, got {result.edges().size()}"
+    
+        # 12. Point in cutout region is outside the solid
+        assert not solid_shape.isInside(test_point_outside), \
+            f"Point {test_point_outside} should be outside the crescent (in cutout region)"
+    
+        # 13. Point on left horn is inside the solid
+        assert solid_shape.isInside(test_point_inside), \
+            f"Point {test_point_inside} should be inside the crescent"
+    
+        # 14. Center of mass: x < 0 (crescent leans left), y ≈ 0, z ≈ mid_z
+        com_final = cq.Shape.centerOfMass(solid_shape)
+        assert com_final.x < 0, \
+            f"CoM x: expected < 0 (crescent leans left), got {com_final.x:.2f}"
+        assert abs(com_final.y) < 1.0, \
+            f"CoM y: expected ~0 (symmetric about X axis), got {com_final.y:.2f}"
+        assert abs(com_final.z - mid_z) < 0.5, \
+            f"CoM z: expected ~{mid_z}, got {com_final.z:.2f}"
+    
+        print("\n[Final Verification] All assertions PASSED!")
+        print(f"[Final Verification] Crescent moon: R_outer={large_radius}, R_inner={small_radius}, "
+              f"offset={offset_x}, depth={extrude_depth}")
+        print(f"[Final Verification] Volume={vol_final:.2f} mm³ (analytical={expected_vol:.2f} mm³)")
+        print(f"[Final Verification] BBox={bb_final.xlen:.2f}x{bb_final.ylen:.2f}x{bb_final.zlen:.2f} mm")
+        print(f"[Final Verification] Center of mass: ({com_final.x:.2f}, {com_final.y:.2f}, {com_final.z:.2f})")
     
         return result
     
@@ -127,4 +225,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00673733/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00673733/gpt_generated.stl')

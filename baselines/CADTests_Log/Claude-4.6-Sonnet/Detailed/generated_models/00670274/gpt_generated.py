@@ -4,94 +4,135 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
-    import numpy as np
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         length  = 0.333015   # X dimension
         width   = 0.908225   # Y dimension
         height  = 0.006055   # Z dimension
-        cut_sz  = 0.090822   # square cutout side length
+        cut_sz  = 0.090822   # cutout square side
     
-        # --- Step 1: Main rectangular box centered at origin ---
+        # Half-extents of main rectangle
+        hx = length / 2   # 0.1665075
+        hy = width  / 2   # 0.4541125
+    
+        # Cutout centers: positioned so outer edges align with rectangle corners
+        # Each cutout center is inset from the corner by half the cutout size
+        cx_off = hx - cut_sz / 2   # 0.1665075 - 0.045411 = 0.121096
+        cy_off = hy - cut_sz / 2   # 0.4541125 - 0.045411 = 0.408701
+    
+        # --- Step 1: Base rectangle ---
         result = cq.Workplane("XY").box(length, width, height)
     
-        # --- Step 2: Compute corner cutout centers ---
-        # Each cutout is flush with the corner, so its center is at:
-        # x = ±(length/2 - cut_sz/2), y = ±(width/2 - cut_sz/2)
-        cx = length / 2 - cut_sz / 2
-        cy = width  / 2 - cut_sz / 2
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol_base = length * width * height
+        print(f"[Step 1 - Base box] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Base box] Expected:    x={length:.6f}, y={width:.6f}, z={height:.6f}")
+        print(f"[Step 1 - Base box] Volume: {result.val().Volume():.8f} (expected: {vol_base:.8f})")
+        print(f"[Step 1 - Base box] Faces: {result.faces().size()} (expected: 6)")
+        print(f"[Step 1 - Base box] {'PASS' if abs(bb.xlen - length) < 1e-5 and abs(bb.ylen - width) < 1e-5 and abs(bb.zlen - height) < 1e-5 else 'MISMATCH: dimensions wrong'}")
     
-        corner_positions = [
-            ( cx,  cy),
-            (-cx,  cy),
-            ( cx, -cy),
-            (-cx, -cy),
+        # --- Step 2: Corner cutouts using explicit box subtraction ---
+        # Build each corner cutout as a separate box and subtract it
+        # Corner centers (cx, cy) with cutout centered there
+        corner_centers = [
+            ( cx_off,  cy_off),   # top-right
+            (-cx_off,  cy_off),   # top-left
+            (-cx_off, -cy_off),   # bottom-left
+            ( cx_off, -cy_off),   # bottom-right
         ]
     
-        # --- Step 3: Cut square corners using properly centered cutters ---
-        # Use box() with centered=True so the cutter spans the full height of the main box
-        for (px, py) in corner_positions:
+        for (cx, cy) in corner_centers:
+            # Create a cutter box centered at (cx, cy, 0) with full height
             cutter = (
                 cq.Workplane("XY")
-                .box(cut_sz, cut_sz, height, centered=True)
-                .translate((px, py, 0))
+                .box(cut_sz, cut_sz, height)
+                .translate((cx, cy, 0))
             )
             result = result.cut(cutter)
     
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol_cut_total = 4 * cut_sz * cut_sz * height
+        vol_expected = vol_base - vol_cut_total
+        actual_vol = result.val().Volume()
+        print(f"\n[Step 2 - Cutouts] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Cutouts] Expected BB: x={length:.6f}, y={width:.6f}, z={height:.6f}")
+        print(f"[Step 2 - Cutouts] Volume: {actual_vol:.8f}")
+        print(f"[Step 2 - Cutouts] Expected volume: {vol_expected:.8f} (base - 4 cutouts)")
+        print(f"[Step 2 - Cutouts] Volume diff: {abs(actual_vol - vol_expected):.2e}")
+        print(f"[Step 2 - Cutouts] Faces: {result.faces().size()}")
+        print(f"[Step 2 - Cutouts] BB x match: {'PASS' if abs(bb2.xlen - length) < 1e-5 else 'MISMATCH'}")
+        print(f"[Step 2 - Cutouts] BB y match: {'PASS' if abs(bb2.ylen - width)  < 1e-5 else 'MISMATCH'}")
+        print(f"[Step 2 - Cutouts] BB z match: {'PASS' if abs(bb2.zlen - height) < 1e-5 else 'MISMATCH'}")
+        vol_match = abs(actual_vol - vol_expected) / vol_expected < 0.01
+        print(f"[Step 2 - Cutouts] Volume match: {'PASS' if vol_match else 'MISMATCH'}")
+    
+        # --- Debug: Point containment tests ---
+        solid = result.val()
+        # Center of body should be inside
+        test_inside_body = solid.isInside((0.0, 0.0, 0.0))
+        # Center of each corner cutout should NOT be inside
+        test_cut_results = []
+        for (cx, cy) in corner_centers:
+            inside = solid.isInside((cx, cy, 0.0))
+            test_cut_results.append(inside)
+    
+        print(f"\n[Step 2 - Point tests]")
+        print(f"  Center of body (0,0,0) inside solid: {test_inside_body} (expected: True)")
+        for i, ((cx, cy), inside) in enumerate(zip(corner_centers, test_cut_results)):
+            print(f"  Corner cutout {i} ({cx:.4f},{cy:.4f},0) inside solid: {inside} (expected: False)")
+        print(f"  Body center: {'PASS' if test_inside_body else 'MISMATCH'}")
+        print(f"  All cutouts outside: {'PASS' if not any(test_cut_results) else 'MISMATCH'}")
+    
         # --- Final object verification ---
-        TOL = 1e-5
+        TOL = 1e-4
     
-        # Bounding box should still match the original box
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width)  < TOL, f"Y length: expected {width}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z length: expected {height}, got {bb.zlen}"
+        bb_f = result.val().BoundingBox()
     
-        # Volume check: main box minus 4 corner cutouts
-        main_vol     = length * width * height
-        cutout_vol   = 4 * cut_sz * cut_sz * height
-        expected_vol = main_vol - cutout_vol
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 1e-4, \
-            f"Volume: expected ~{expected_vol:.8f}, got {actual_vol:.8f}"
+        # Bounding box should still match the original rectangle
+        assert abs(bb_f.xlen - length) < TOL, \
+            f"X length: expected {length}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - width) < TOL, \
+            f"Y width: expected {width}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - height) < TOL, \
+            f"Z height: expected {height}, got {bb_f.zlen}"
     
-        # Should have exactly 1 solid
+        # Volume: base minus 4 corner cutouts
+        vol_exp = vol_base - vol_cut_total
+        actual_vol_f = result.val().Volume()
+        assert abs(actual_vol_f - vol_exp) / vol_exp < 0.01, \
+            f"Volume: expected ~{vol_exp:.8f}, got {actual_vol_f:.8f}"
+    
+        # The solid should contain the body center
+        assert result.val().isInside((0.0, 0.0, 0.0)), \
+            "Body center (0,0,0) should be inside the solid"
+    
+        # The solid should NOT contain the center of any corner cutout
+        for (cx, cy) in corner_centers:
+            assert not result.val().isInside((cx, cy, 0.0)), \
+                f"Corner cutout center ({cx:.4f},{cy:.4f},0) should NOT be inside the solid"
+    
+        # There should be exactly 1 solid
         assert result.solids().size() == 1, \
-            f"Solid count: expected 1, got {result.solids().size()}"
+            f"Expected 1 solid, got {result.solids().size()}"
     
-        # Face count should be more than 6 (original box faces)
-        face_count = result.faces().size()
-        assert face_count > 6, f"Face count should be > 6, got {face_count}"
+        # Bounding box center should be near origin (symmetric)
+        cx_bb = (bb_f.xmin + bb_f.xmax) / 2
+        cy_bb = (bb_f.ymin + bb_f.ymax) / 2
+        cz_bb = (bb_f.zmin + bb_f.zmax) / 2
+        assert abs(cx_bb) < TOL, f"Bounding box not centered in X: center={cx_bb}"
+        assert abs(cy_bb) < TOL, f"Bounding box not centered in Y: center={cy_bb}"
+        assert abs(cz_bb) < TOL, f"Bounding box not centered in Z: center={cz_bb}"
     
-        # Check that corner points are NOT inside the solid (cutouts removed material)
-        # A point well inside a corner cutout region should be outside the solid
-        corner_pt = (length/2 - 0.001, width/2 - 0.001, 0.0)
-        assert not result.val().isInside(corner_pt), \
-            f"Corner point {corner_pt} should be outside (cutout), but is inside"
-    
-        # Check that center of the solid IS inside
-        center_pt = (0.0, 0.0, 0.0)
-        assert result.val().isInside(center_pt), \
-            f"Center point {center_pt} should be inside the solid"
-    
-        # Check that a mid-edge point (not at corner) IS inside
-        mid_pt = (0.0, width/2 - 0.001, 0.0)
-        assert result.val().isInside(mid_pt), \
-            f"Mid-edge point {mid_pt} should be inside the solid"
-    
-        print(f"All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
-        print(f"  Volume: {actual_vol:.8f} (expected {expected_vol:.8f})")
-        print(f"  Face count: {face_count}")
-    
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00670274/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00670274/gpt_generated.stl')

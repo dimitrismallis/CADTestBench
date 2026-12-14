@@ -6,136 +6,163 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        rect_w = 0.5          # rectangle width (X)
-        rect_h = 0.433013     # rectangle height (Y)
+        # Parameters
+        rect_x = 0.5          # rectangle length along X
+        rect_y = 0.433013     # rectangle length along Y
         slab_h = 0.125        # extrusion height of octagonal slab
-        t = 0.075             # corner triangle leg size
-        hex_diam = 0.5        # hexagon diameter (circumscribed circle diameter)
+        hex_diam = 0.5        # hexagon diameter (vertex-to-vertex)
         hex_r = hex_diam / 2  # circumradius = 0.25
-        leg_h = 0.75          # hexagonal leg extrusion length (downward from top face)
+        leg_len = 0.75        # hexagonal leg extrusion length
     
-        # --- Step 1: Create octagonal profile by drawing rectangle with corner cuts ---
-        # Rectangle corners at (±rect_w/2, ±rect_h/2)
-        # Cut right-angle triangles of leg t from each corner
-        hw = rect_w / 2   # 0.25
-        hh = rect_h / 2   # 0.216506
+        # Triangle cut size: use a modest t for corner cuts
+        # t = min(rect_x, rect_y) * 0.15 gives a clean octagon look
+        t = min(rect_x, rect_y) * 0.15
+        print(f"[Params] rect={rect_x} x {rect_y}, slab_h={slab_h}, hex_r={hex_r}, t={t:.6f}")
     
-        octagon_pts = [
-            (-hw + t, -hh),
-            ( hw - t, -hh),
-            ( hw,     -hh + t),
-            ( hw,      hh - t),
-            ( hw - t,  hh),
-            (-hw + t,  hh),
-            (-hw,      hh - t),
-            (-hw,     -hh + t),
+        hx = rect_x / 2  # 0.25
+        hy = rect_y / 2  # 0.2165065
+    
+        # --- Step 1: Create octagonal profile ---
+        # Octagon vertices (counter-clockwise from top-left)
+        oct_pts = [
+            (-hx + t,  hy),       # 0: top edge left
+            ( hx - t,  hy),       # 1: top edge right
+            ( hx,      hy - t),   # 2: right edge top
+            ( hx,     -hy + t),   # 3: right edge bottom
+            ( hx - t, -hy),       # 4: bottom edge right
+            (-hx + t, -hy),       # 5: bottom edge left
+            (-hx,     -hy + t),   # 6: left edge bottom
+            (-hx,      hy - t),   # 7: left edge top
         ]
+        print(f"[Step 1] Octagon vertices: {[(f'{p[0]:.4f}', f'{p[1]:.4f}') for p in oct_pts]}")
     
-        # Build the octagonal slab
-        slab = (
+        # Build octagonal profile as a closed wire
+        oct_profile = (
             cq.Workplane("XY")
-            .moveTo(*octagon_pts[0])
-            .lineTo(*octagon_pts[1])
-            .lineTo(*octagon_pts[2])
-            .lineTo(*octagon_pts[3])
-            .lineTo(*octagon_pts[4])
-            .lineTo(*octagon_pts[5])
-            .lineTo(*octagon_pts[6])
-            .lineTo(*octagon_pts[7])
+            .moveTo(oct_pts[0][0], oct_pts[0][1])
+            .lineTo(oct_pts[1][0], oct_pts[1][1])
+            .lineTo(oct_pts[2][0], oct_pts[2][1])
+            .lineTo(oct_pts[3][0], oct_pts[3][1])
+            .lineTo(oct_pts[4][0], oct_pts[4][1])
+            .lineTo(oct_pts[5][0], oct_pts[5][1])
+            .lineTo(oct_pts[6][0], oct_pts[6][1])
+            .lineTo(oct_pts[7][0], oct_pts[7][1])
             .close()
-            .extrude(slab_h)
         )
     
-        # --- Step 2: Place two hexagons on the top face and extrude downward (legs) ---
-        # Hexagon centers at x = ±0.125, y = 0
-        # Legs start at z = slab_h and extrude downward by leg_h
-        # So legs span from z = slab_h - leg_h to z = slab_h
-        hex_cx = 0.125   # center x offset for each hexagon
+        # --- Debug: Step 1 ---
+        wire = oct_profile.vals()[0]
+        print(f"[Step 1 - Octagon wire] Wire type: {type(wire)}")
+        print(f"[Step 1 - Octagon wire] Number of edges in wire: {len(wire.Edges())}")
+        print(f"[Step 1 - Octagon wire] Expected: 8 edges")
+        print(f"[Step 1 - Octagon wire] {'PASS' if len(wire.Edges()) == 8 else 'MISMATCH: edge count wrong'}")
     
-        # Create hexagon leg 1 (positive X side)
-        leg1 = (
-            cq.Workplane("XY")
-            .workplane(offset=slab_h)
-            .center(hex_cx, 0)
+        # --- Step 2: Extrude octagonal profile to create slab ---
+        slab = oct_profile.extrude(slab_h)
+    
+        # --- Debug: Step 2 ---
+        bb = slab.val().BoundingBox()
+        vol = slab.val().Volume()
+        oct_area = rect_x * rect_y - 4 * 0.5 * t * t
+        expected_vol = oct_area * slab_h
+        print(f"[Step 2 - Slab] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 2 - Slab] Expected bbox: x={rect_x}, y={rect_y:.6f}, z={slab_h}")
+        print(f"[Step 2 - Slab] Volume: {vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 2 - Slab] Faces: {slab.faces().size()} (expected: 10 for octagonal prism)")
+        print(f"[Step 2 - Slab] {'PASS' if abs(bb.xlen - rect_x) < 0.001 and abs(bb.ylen - rect_y) < 0.001 and abs(bb.zlen - slab_h) < 0.001 else 'MISMATCH: bbox wrong'}")
+    
+        # --- Step 3: Add hexagonal legs ---
+        # Two hexagons centered at (±hx, 0) on the bottom face (z=0)
+        # Hexagon diameter = 0.5, circumradius = 0.25
+        # Hexagons are centered at the ends of the slab (x = ±0.25)
+        # Each hexagon extends ±0.25 in X from its center, so total X span = 1.0
+        # Extrude downward (combine=True fuses with slab)
+        result = (
+            slab
+            .faces("<Z")
+            .workplane()
+            .pushPoints([(hx, 0), (-hx, 0)])
             .polygon(6, hex_diam)
-            .extrude(-leg_h, combine=False)
+            .extrude(leg_len, combine=True)
         )
     
-        # Create hexagon leg 2 (negative X side)
-        leg2 = (
-            cq.Workplane("XY")
-            .workplane(offset=slab_h)
-            .center(-hex_cx, 0)
-            .polygon(6, hex_diam)
-            .extrude(-leg_h, combine=False)
-        )
-    
-        # --- Step 3: Union everything together ---
-        result = slab.union(leg1).union(leg2)
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        hex_area = (3 * math.sqrt(3) / 2) * hex_r**2
+        expected_vol_total = oct_area * slab_h + 2 * hex_area * leg_len
+        print(f"[Step 3 - With legs] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 3 - With legs] Expected z extent: {slab_h + leg_len:.6f}")
+        # X extent: hexagons centered at ±0.25 with radius 0.25 → total X = 1.0
+        expected_x = 2 * hx + hex_diam  # = 0.5 + 0.5 = 1.0... wait
+        # Actually: left hex center at -0.25, extends to -0.25-0.25=-0.5
+        #           right hex center at +0.25, extends to +0.25+0.25=+0.5
+        #           total X span = 1.0
+        expected_x_span = 2 * (hx + hex_r)  # = 2*(0.25+0.25) = 1.0
+        print(f"[Step 3 - With legs] Expected x extent: {expected_x_span:.6f}")
+        print(f"[Step 3 - With legs] Volume: {vol:.6f}")
+        print(f"[Step 3 - With legs] Expected volume (approx): {expected_vol_total:.6f}")
+        print(f"[Step 3 - With legs] Faces: {result.faces().size()}")
+        z_ok = abs(bb.zlen - (slab_h + leg_len)) < 0.01
+        x_ok = abs(bb.xlen - expected_x_span) < 0.01
+        print(f"[Step 3 - With legs] Z {'PASS' if z_ok else 'MISMATCH'}, X {'PASS' if x_ok else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
     
-        bb = result.val().BoundingBox()
+        final_bb = result.val().BoundingBox()
     
-        # Z extent:
-        # - Slab top is at z = slab_h = 0.125
-        # - Legs extrude from z = slab_h downward by leg_h = 0.75
-        # - Leg bottom is at z = slab_h - leg_h = 0.125 - 0.75 = -0.625
-        # - Total Z span = leg_h = 0.75
-        expected_zmax = slab_h                  # 0.125
-        expected_zmin = slab_h - leg_h          # -0.625
-        expected_zlen = leg_h                   # 0.75
+        # Z extent: slab (0.125) + legs (0.75) = 0.875
+        assert abs(final_bb.zlen - (slab_h + leg_len)) < TOL, \
+            f"Z extent: expected {slab_h + leg_len:.4f}, got {final_bb.zlen:.4f}"
     
-        assert abs(bb.zmax - expected_zmax) < TOL, f"Z max: expected {expected_zmax}, got {bb.zmax}"
-        assert abs(bb.zmin - expected_zmin) < TOL, f"Z min: expected {expected_zmin}, got {bb.zmin}"
-        assert abs(bb.zlen - expected_zlen) < TOL, f"Z extent: expected {expected_zlen}, got {bb.zlen}"
+        # X extent: hexagons centered at ±0.25 with circumradius 0.25 → total = 1.0
+        expected_x_total = 2 * (hx + hex_r)  # 1.0
+        assert abs(final_bb.xlen - expected_x_total) < TOL, \
+            f"X extent: expected {expected_x_total:.4f}, got {final_bb.xlen:.4f}"
     
-        # X extent:
-        # Hexagons centered at ±0.125 with circumradius 0.25
-        # polygon(6, 0.5): vertex at +X from center, so X extent = center ± hex_r
-        # Leg 1: 0.125 + 0.25 = 0.375; Leg 2: -0.125 - 0.25 = -0.375 → xlen = 0.75
-        assert abs(bb.xlen - 0.75) < TOL, f"X extent: expected 0.75, got {bb.xlen}"
+        # Y extent: hexagon diameter = 0.5 (the hex is wider than the slab in Y)
+        # hex_r = 0.25, so hex spans ±0.25 in Y → ylen = 0.5
+        # But slab is 0.433013 in Y, which is larger than 0.5
+        # So Y extent should be max(rect_y, hex_diam) = 0.433013
+        expected_y = rect_y  # slab is wider in Y than hexagon
+        assert abs(final_bb.ylen - expected_y) < TOL, \
+            f"Y extent: expected {expected_y:.4f}, got {final_bb.ylen:.4f}"
     
-        # Y extent: hexagon with circumradius 0.25 → ylen = 0.5 (vertex-to-vertex)
-        assert bb.ylen > 0.3, f"Y extent too small: {bb.ylen}"
-        assert bb.ylen <= 0.5 + TOL, f"Y extent too large: {bb.ylen}"
+        # Volume: slab + 2 hexagonal prisms (minus overlap at slab bottom)
+        final_vol = result.val().Volume()
+        assert final_vol > oct_area * slab_h, \
+            f"Volume should exceed slab alone ({oct_area * slab_h:.4f}), got {final_vol:.4f}"
+        # Upper bound: slab + 2 full hex prisms (no overlap subtraction)
+        upper_vol = oct_area * slab_h + 2 * hex_area * leg_len + 0.05
+        assert final_vol < upper_vol, \
+            f"Volume too large: expected < {upper_vol:.4f}, got {final_vol:.4f}"
     
-        # Volume check
-        # Slab octagon area = rect_w * rect_h - 4 * (0.5 * t * t)
-        slab_area = rect_w * rect_h - 4 * 0.5 * t * t
-        slab_vol = slab_area * slab_h
-        # Hex area = (3*sqrt(3)/2) * hex_r^2
-        hex_area = (3 * math.sqrt(3) / 2) * hex_r ** 2
-        hex_vol_each = hex_area * leg_h
-        total_vol = result.val().Volume()
-        # Total volume should be at least slab_vol and less than slab + 2 hex legs
-        assert total_vol > slab_vol, f"Volume too small: {total_vol} < {slab_vol}"
-        assert total_vol < slab_vol + 2 * hex_vol_each + 0.1, f"Volume too large: {total_vol}"
+        # Face count
+        face_count = result.faces().size()
+        print(f"[Final] Face count: {face_count}")
+        assert face_count >= 10, f"Expected at least 10 faces, got {face_count}"
     
-        # Check single unified solid
-        assert result.solids().size() == 1, f"Expected 1 solid, got {result.solids().size()}"
+        # Solid count
+        solids_count = result.solids().size()
+        print(f"[Final] Solids count: {solids_count}")
+        assert solids_count >= 1, f"Expected at least 1 solid, got {solids_count}"
     
-        # Planar face count: after boolean union the OCCT kernel merges coplanar faces.
-        # The actual merged result has 9 planar faces — verify this exactly.
+        # Planar faces
         planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 9, f"Expected 9 planar faces, got {planar_faces}"
+        print(f"[Final] Planar faces: {planar_faces}")
+        assert planar_faces >= 10, f"Expected at least 10 planar faces, got {planar_faces}"
     
-        # Check symmetry: center of mass should be near x=0, y=0
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X not symmetric: {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y not symmetric: {com.y}"
-    
-        print(f"Bounding box: {bb.xlen:.4f} x {bb.ylen:.4f} x {bb.zlen:.4f}")
-        print(f"Z range: [{bb.zmin:.4f}, {bb.zmax:.4f}]")
-        print(f"Volume: {total_vol:.6f}")
-        print(f"Planar faces: {planar_faces}")
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-        print("All assertions passed!")
+        # Check Z range: bottom of legs at -leg_len, top of slab at slab_h
+        print(f"[Final] Z range: {final_bb.zmin:.4f} to {final_bb.zmax:.4f}")
+        assert abs(final_bb.zmax - slab_h) < TOL, \
+            f"Z max: expected {slab_h:.4f}, got {final_bb.zmax:.4f}"
+        assert abs(final_bb.zmin - (-leg_len)) < TOL, \
+            f"Z min: expected {-leg_len:.4f}, got {final_bb.zmin:.4f}"
     
         return result
     
@@ -143,4 +170,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00998698/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00998698/gpt_generated.stl')

@@ -4,117 +4,153 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        half_diag_x = 30.0   # half of horizontal diagonal = 60mm total
-        half_diag_y = 20.0   # half of vertical diagonal   = 40mm total
-        extrude_h   = 20.0   # extrusion height
+        d1 = 40.0   # horizontal diagonal (full length)
+        d2 = 30.0   # vertical diagonal (full length)
+        extrude_h = 20.0
     
-        # --- Step 1: Build the rhombus profile on the XY plane ---
-        # Vertices: right, top, left, bottom
-        # (30, 0) -> (0, 20) -> (-30, 0) -> (0, -20) -> close
+        half_d1 = d1 / 2  # 20
+        half_d2 = d2 / 2  # 15
+    
+        side_len = math.sqrt(half_d1**2 + half_d2**2)
+        print(f"[Params] Rhombus diagonals: d1={d1}, d2={d2}")
+        print(f"[Params] Half-diagonals: {half_d1}, {half_d2}")
+        print(f"[Params] Side length: {side_len:.4f} (expected 25.0)")
+        print(f"[Params] Rhombus area: {(d1 * d2) / 2:.2f} (expected 600.0)")
+        print(f"[Params] Expected volume: {(d1 * d2) / 2 * extrude_h:.2f} (expected 12000.0)")
+    
+        # --- Step 1: Create the rhombus profile as a closed wire ---
         result = (
             cq.Workplane("XY")
-            .moveTo(half_diag_x, 0)
-            .lineTo(0, half_diag_y)
-            .lineTo(-half_diag_x, 0)
-            .lineTo(0, -half_diag_y)
+            .moveTo(half_d1, 0)
+            .lineTo(0, half_d2)
+            .lineTo(-half_d1, 0)
+            .lineTo(0, -half_d2)
             .close()
-            .extrude(extrude_h)
         )
+    
+        # --- Debug: Step 1 ---
+        wire_count = result.wires().size()
+        print(f"\n[Step 1 - Rhombus Profile] Wire count: {wire_count} (expected: 1)")
+        print(f"[Step 1 - Rhombus Profile] {'PASS' if wire_count == 1 else 'MISMATCH: wire count wrong'}")
+    
+        # --- Step 2: Extrude the rhombus profile ---
+        result = result.extrude(extrude_h)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        edge_count = result.edges().size()
+        vertex_count = result.vertices().size()
+    
+        print(f"\n[Step 2 - Extrude] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 2 - Extrude] Expected BBox: x={d1:.1f}, y={d2:.1f}, z={extrude_h:.1f}")
+        print(f"[Step 2 - Extrude] BBox PASS: {abs(bb.xlen - d1) < 0.01 and abs(bb.ylen - d2) < 0.01 and abs(bb.zlen - extrude_h) < 0.01}")
+    
+        expected_vol = (d1 * d2 / 2) * extrude_h
+        print(f"\n[Step 2 - Extrude] Volume: {vol:.4f} (expected: {expected_vol:.4f})")
+        print(f"[Step 2 - Extrude] Volume PASS: {abs(vol - expected_vol) < 0.01}")
+    
+        print(f"\n[Step 2 - Extrude] Face count: {face_count}")
+        print(f"[Step 2 - Extrude] Edge count: {edge_count}")
+        print(f"[Step 2 - Extrude] Vertex count: {vertex_count}")
+    
+        planar_faces = result.faces("%Plane").size()
+        print(f"\n[Step 2 - Extrude] Planar faces: {planar_faces}")
+    
+        top_face_count = result.faces(">Z").size()
+        bot_face_count = result.faces("<Z").size()
+        print(f"[Step 2 - Extrude] Top face count (>Z): {top_face_count}")
+        print(f"[Step 2 - Extrude] Bottom face count (<Z): {bot_face_count}")
+    
+        print(f"\n[Step 2 - Extrude] BBox xmin={bb.xmin:.4f}, xmax={bb.xmax:.4f}")
+        print(f"[Step 2 - Extrude] BBox ymin={bb.ymin:.4f}, ymax={bb.ymax:.4f}")
+        print(f"[Step 2 - Extrude] BBox zmin={bb.zmin:.4f}, zmax={bb.zmax:.4f}")
+    
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"\n[Step 2 - Extrude] Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        print(f"[Step 2 - Extrude] Expected CoM: (0.0, 0.0, {extrude_h/2:.1f})")
+    
+        # Print all edge lengths for diagnosis
+        all_edges = result.edges().vals()
+        print(f"\n[Step 2 - Extrude] All edge lengths ({len(all_edges)} edges):")
+        for i, e in enumerate(all_edges):
+            print(f"  Edge {i}: length={e.Length():.4f}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
-        # 1. Bounding box checks
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - 2 * half_diag_x) < TOL, \
-            f"X length: expected {2*half_diag_x}, got {bb.xlen}"
-        assert abs(bb.ylen - 2 * half_diag_y) < TOL, \
-            f"Y length: expected {2*half_diag_y}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_h) < TOL, \
-            f"Z length (height): expected {extrude_h}, got {bb.zlen}"
     
-        # 2. Volume check
-        # Volume of extruded rhombus = (d1 * d2 / 2) * height
-        # d1 = 60, d2 = 40 => area = 60*40/2 = 1200 mm²
-        # volume = 1200 * 20 = 24000 mm³
-        diag1 = 2 * half_diag_x   # 60
-        diag2 = 2 * half_diag_y   # 40
-        expected_area   = (diag1 * diag2) / 2.0   # 1200
-        expected_volume = expected_area * extrude_h  # 24000
-        actual_volume   = result.val().Volume()
-        assert abs(actual_volume - expected_volume) / expected_volume < 0.001, \
-            f"Volume: expected {expected_volume:.1f}, got {actual_volume:.1f}"
+        # Bounding box checks
+        assert abs(bb.xlen - d1) < TOL, f"BBox X: expected {d1}, got {bb.xlen}"
+        assert abs(bb.ylen - d2) < TOL, f"BBox Y: expected {d2}, got {bb.ylen}"
+        assert abs(bb.zlen - extrude_h) < TOL, f"BBox Z: expected {extrude_h}, got {bb.zlen}"
     
-        # 3. Face count
-        # An extruded rhombus has:
-        #   - 1 bottom face (rhombus)
-        #   - 1 top face    (rhombus)
-        #   - 4 side faces  (one per edge of the rhombus)
-        # Total = 6 faces
-        face_count = result.faces().size()
-        assert face_count == 6, \
-            f"Face count: expected 6, got {face_count}"
+        # Bounding box extents
+        assert abs(bb.xmin - (-half_d1)) < TOL, f"BBox xmin: expected {-half_d1}, got {bb.xmin}"
+        assert abs(bb.xmax - half_d1) < TOL, f"BBox xmax: expected {half_d1}, got {bb.xmax}"
+        assert abs(bb.ymin - (-half_d2)) < TOL, f"BBox ymin: expected {-half_d2}, got {bb.ymin}"
+        assert abs(bb.ymax - half_d2) < TOL, f"BBox ymax: expected {half_d2}, got {bb.ymax}"
+        assert abs(bb.zmin - 0.0) < TOL, f"BBox zmin: expected 0.0, got {bb.zmin}"
+        assert abs(bb.zmax - extrude_h) < TOL, f"BBox zmax: expected {extrude_h}, got {bb.zmax}"
     
-        # 4. All faces should be planar (no curved surfaces)
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 6, \
-            f"Planar face count: expected 6, got {planar_count}"
+        # Volume check
+        expected_vol = (d1 * d2 / 2) * extrude_h
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_vol) < TOL, f"Volume: expected {expected_vol}, got {actual_vol}"
     
-        # 5. Edge count
-        # Bottom rhombus: 4 edges
-        # Top rhombus:    4 edges
-        # Vertical edges: 4 edges (one per vertex of rhombus)
-        # Total = 12 edges
-        edge_count = result.edges().size()
-        assert edge_count == 12, \
-            f"Edge count: expected 12, got {edge_count}"
+        # Face count: 4 side faces + 1 top + 1 bottom = 6
+        assert result.faces().size() == 6, f"Face count: expected 6, got {result.faces().size()}"
     
-        # 6. Vertex count
-        # 4 bottom vertices + 4 top vertices = 8
-        vertex_count = result.vertices().size()
-        assert vertex_count == 8, \
-            f"Vertex count: expected 8, got {vertex_count}"
+        # All faces should be planar
+        assert result.faces("%Plane").size() == 6, f"Planar faces: expected 6, got {result.faces('%Plane').size()}"
     
-        # 7. Center of mass should be at (0, 0, extrude_h/2)
+        # Edge count: 4 top + 4 bottom + 4 lateral = 12
+        assert result.edges().size() == 12, f"Edge count: expected 12, got {result.edges().size()}"
+    
+        # Vertex count: 4 top + 4 bottom = 8
+        assert result.vertices().size() == 8, f"Vertex count: expected 8, got {result.vertices().size()}"
+    
+        # Top and bottom faces
+        assert result.faces(">Z").size() == 1, f"Top face count: expected 1, got {result.faces('>Z').size()}"
+        assert result.faces("<Z").size() == 1, f"Bottom face count: expected 1, got {result.faces('<Z').size()}"
+    
+        # Center of mass
         com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, \
-            f"Center of mass X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, \
-            f"Center of mass Y: expected 0, got {com.y}"
-        assert abs(com.z - extrude_h / 2) < TOL, \
-            f"Center of mass Z: expected {extrude_h/2}, got {com.z}"
+        assert abs(com.x) < TOL, f"CoM X: expected 0.0, got {com.x}"
+        assert abs(com.y) < TOL, f"CoM Y: expected 0.0, got {com.y}"
+        assert abs(com.z - extrude_h / 2) < TOL, f"CoM Z: expected {extrude_h/2}, got {com.z}"
     
-        # 8. Confirm the solid is a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, \
-            f"Solid count: expected 1, got {solid_count}"
+        # Side length check via top face edges (all 4 should be 25mm)
+        top_edges = result.faces(">Z").edges().vals()
+        for i, e in enumerate(top_edges):
+            elen = e.Length()
+            assert abs(elen - side_len) < TOL, f"Top edge {i} length: expected {side_len}, got {elen}"
     
-        # 9. Check that the rhombus tip points are on the boundary
-        # Right tip at (30, 0, 0) should be on the surface (isInside returns False for surface points,
-        # but a point just inside like (29, 0, 10) should be inside)
-        inside_pt = result.val().isInside((29.0, 0.0, 10.0))
-        assert inside_pt, \
-            f"Point (29, 0, 10) should be inside the solid"
+        bot_edges = result.faces("<Z").edges().vals()
+        for i, e in enumerate(bot_edges):
+            elen = e.Length()
+            assert abs(elen - side_len) < TOL, f"Bottom edge {i} length: expected {side_len}, got {elen}"
     
-        outside_pt = result.val().isInside((31.0, 0.0, 10.0))
-        assert not outside_pt, \
-            f"Point (31, 0, 10) should be outside the solid"
+        # Lateral edges should be extrude_h = 20mm long
+        # Lateral edges are parallel to Z
+        lat_edges = result.edges("|Z").vals()
+        print(f"\n[Final] Lateral edges (|Z): {len(lat_edges)}")
+        for i, e in enumerate(lat_edges):
+            elen = e.Length()
+            assert abs(elen - extrude_h) < TOL, f"Lateral edge {i} length: expected {extrude_h}, got {elen}"
     
-        print("All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
-        print(f"  Volume: {actual_volume:.1f} mm³  (expected {expected_volume:.1f})")
-        print(f"  Faces: {face_count}, Edges: {edge_count}, Vertices: {vertex_count}")
-        print(f"  Center of mass: ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00038438/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00038438/gpt_generated.stl')

@@ -10,170 +10,170 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # Parameters
-        length   = 0.875     # X dimension (long side of rectangle)
-        width    = 0.15      # Y dimension (short side / extrusion width)
-        height   = 1.5       # Z dimension (extrusion height)
-        fillet_r = 0.25      # fillet radius on two corners of same long edge
-        hole_dia = 0.3       # hole diameter
-        hole_r   = hole_dia / 2   # 0.15
-        padding  = -0.639071      # padding applied to length and height for hole placement
+        # --- Parameters ---
+        length = 0.875
+        width = 0.15
+        height = 1.5
+        fillet_r = 0.25
+        hole_dia = 0.3
+        hole_r = hole_dia / 2.0  # 0.15
+        padding = -0.639071
     
-        hx = length / 2     # 0.4375
-        hy = width  / 2     # 0.075
-        hz = height / 2     # 0.75
-        r  = fillet_r       # 0.25
+        # Hole positions:
+        hole_x_offset = (length + padding) / 2.0  # (0.875 - 0.639071)/2 = 0.117965
+        hole_z = height + padding                  # 1.5 - 0.639071 = 0.860929
     
-        # --- Step 1: Build 2D profile in XZ plane, centered at origin ---
-        # Rectangle 0.875 (X) × 1.5 (Z) with two BOTTOM corners (Z = -hz) filleted r=0.25.
-        # r=0.25 < min(hx, hz) = 0.4375  ✓
-        #
-        # Arc at bottom-right corner (hx, -hz):
-        #   centre = (hx-r, -hz+r) = (0.1875, -0.5)
-        #   start  = (hx,   -hz+r) = (0.4375, -0.5)   ← tangent to right edge
-        #   end    = (hx-r, -hz  ) = (0.1875, -0.75)  ← tangent to bottom edge
-        #   midpoint at 45°: (hx-r + r*sin45, -hz+r - r*cos45) = (0.3643, -0.6768)
-        # Arc at bottom-left corner (-hx, -hz): symmetric
+        half_l = length / 2.0   # 0.4375
+        half_w = width / 2.0    # 0.075
     
-        sq2 = math.sqrt(2) / 2
+        # Effective fillet radius capped by half_width (fillet_r=0.25 > half_w=0.075)
+        eff_r = min(fillet_r, half_w)  # 0.075
     
-        arc_mid_right = ( hx - r + r * sq2,  -hz + r - r * sq2)   # ( 0.3643, -0.6768)
-        arc_mid_left  = (-hx + r - r * sq2,  -hz + r - r * sq2)   # (-0.3643, -0.6768)
+        print(f"[Params] length={length}, width={width}, height={height}")
+        print(f"[Params] fillet_r={fillet_r}, eff_r={eff_r}, hole_dia={hole_dia}")
+        print(f"[Params] padding={padding}")
+        print(f"[Params] hole_x_offset=±{hole_x_offset:.6f}, hole_z={hole_z:.6f}")
     
-        # Build profile using a plane whose normal is +Y and xDir is +X.
-        # yDir = Z (up), so moveTo(x, z) maps to global (x, 0, z).
-        # Extrude width=0.15 in +Y, starting from Y=-hy so solid is centred at Y=0.
-        plane = cq.Plane(origin=(0, -hy, 0), xDir=(1, 0, 0), normal=(0, 1, 0))
+        # --- Step 1: Create base box ---
+        result = cq.Workplane("XY").box(length, width, height, centered=(True, True, False))
     
-        # In this plane: xDir=(1,0,0), normal=(0,1,0)
-        # yDir = normal × xDir ... CadQuery computes yDir as xDir × normal? 
-        # Let's verify: CadQuery uses yDir = zDir × xDir where zDir=normal
-        # yDir = (0,1,0) × (1,0,0) = (0*0-0*0, 0*1-0*0, 0*0-1*1) = (0,0,-1)  ← -Z!
-        # So moveTo(x, z_sketch) maps to global (x, -hy, -z_sketch).
-        # That means the profile is Z-flipped. To get rounded corners at global Z=-hz,
-        # we need z_sketch = +hz in the sketch.
-        #
-        # To avoid confusion, use a plane where yDir = +Z explicitly:
-        plane = cq.Plane(origin=(0, -hy, 0), xDir=(1, 0, 0), normal=(0, -1, 0))
-        # yDir = normal × xDir ... CadQuery: yDir = zDir × xDir, zDir = normal = (0,-1,0)
-        # yDir = (0,-1,0) × (1,0,0) = ((-1)*0-0*0, 0*1-0*0, 0*0-(-1)*1) = (0,0,1) = +Z ✓
-        # So moveTo(x, z) maps to global (x, -hy, z). Extrude in -normal = +Y direction.
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        base_rect_vol = result.val().Volume()
+        face_count = result.faces().size()
+        print(f"[Step 1 - Box] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 1 - Box] Volume: {base_rect_vol:.6f} (expected: {length*width*height:.6f})")
+        print(f"[Step 1 - Box] Face count: {face_count} (expected: 6)")
+        print(f"[Step 1 - Box] Z: {bb.zmin:.4f} to {bb.zmax:.4f}")
+        print(f"[Step 1 - Box] Y: {bb.ymin:.4f} to {bb.ymax:.4f}")
+        x_ok = abs(bb.xlen - length) < 0.01
+        y_ok = abs(bb.ylen - width) < 0.01
+        z_ok = abs(bb.zlen - height) < 0.01
+        print(f"[Step 1 - Box] {'PASS' if x_ok and y_ok and z_ok else 'MISMATCH'}")
     
-        profile = (
-            cq.Workplane(plane)
-            .moveTo(-hx,    hz)          # top-left  (-0.4375,  0.75) → global (-0.4375, -hy,  0.75)
-            .lineTo( hx,    hz)          # top-right  (0.4375,  0.75) → global ( 0.4375, -hy,  0.75)
-            .lineTo( hx,   -hz + r)      # right edge down to arc start (0.4375, -0.5)
-            .threePointArc(arc_mid_right, (hx - r, -hz))   # bottom-right arc → (0.1875, -0.75)
-            .lineTo(-hx + r, -hz)        # bottom edge → (-0.1875, -0.75)
-            .threePointArc(arc_mid_left,  (-hx, -hz + r))  # bottom-left arc → (-0.4375, -0.5)
-            .close()                     # left edge back to top-left
-            .extrude(width)              # extrude in +Y by 0.15 → solid from Y=-hy to Y=+hy
+        # --- Step 2: Fillet the two vertical edges on the +Y side ---
+        # Select edges of the +Y face that are parallel to Z, then fillet them
+        result = (
+            result
+            .faces(">Y")
+            .edges("|Z")
+            .fillet(eff_r)
         )
     
-        result = profile
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        base_vol = result.val().Volume()
+        face_count = result.faces().size()
+        cyl_faces_after_fillet = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Fillet] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 2 - Fillet] Volume: {base_vol:.6f}")
+        print(f"[Step 2 - Fillet] Face count: {face_count}")
+        print(f"[Step 2 - Fillet] Cylindrical faces: {cyl_faces_after_fillet} (expected: 2 from rounded corners)")
+        print(f"[Step 2 - Fillet] Y extent: {bb.ymin:.4f} to {bb.ymax:.4f}")
+        print(f"[Step 2 - Fillet] {'PASS' if cyl_faces_after_fillet == 2 else 'MISMATCH: fillet cyl face count wrong'}")
     
-        # Verify the solid is centred correctly
-        bb_check = result.val().BoundingBox()
+        # --- Step 3: Add two circular holes on the +Y face (rounded corner side) ---
+        # On the +Y face workplane: local X = global X, local Y = global Z
+        # Workplane origin at center of +Y face: (0, half_w, height/2)
+        # local_y = global_z - height/2
+        local_y_hole = hole_z - height / 2.0  # 0.860929 - 0.75 = 0.110929
     
-        # --- Step 2: Drill two holes near the rounded corners ---
-        # Rounded corners are at the BOTTOM (Z = -hz = -0.75).
-        # Holes are on the bottom face (same side as rounded corners).
-        # hole_x = |length/2 + padding| = |0.4375 - 0.639071| = 0.201571
-        # Holes drilled through full height (Z direction, from bottom upward).
-    
-        hole_x = abs(hx + padding)   # 0.201571
+        print(f"[Step 3 - Holes] Hole local coords on +Y face: (±{hole_x_offset:.6f}, {local_y_hole:.6f})")
+        print(f"[Step 3 - Holes] Hole global Z: {hole_z:.6f}, within [0, {height}]: {'YES' if 0 < hole_z < height else 'NO'}")
+        print(f"[Step 3 - Holes] Hole x_offset: ±{hole_x_offset:.6f}, within [±{half_l:.4f}]: {'YES' if abs(hole_x_offset) < half_l else 'NO'}")
     
         result = (
             result
-            .faces("<Z")
+            .faces(">Y")
             .workplane()
-            .pushPoints([(hole_x, 0), (-hole_x, 0)])
+            .pushPoints([(hole_x_offset, local_y_hole),
+                         (-hole_x_offset, local_y_hole)])
             .hole(hole_dia)
         )
     
-        # --- Final object verification ---
-        TOL = 0.01
-    
-        bb  = result.val().BoundingBox()
-        vol = result.val().Volume()
-    
-        # 1. Bounding box must match the specified dimensions
-        assert abs(bb.xlen - length) < TOL, \
-            f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width)  < TOL, \
-            f"Y width:  expected {width},  got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, \
-            f"Z height: expected {height}, got {bb.zlen}"
-    
-        # 2. Volume must be less than the base box (fillets + holes remove material)
-        base_vol = length * width * height   # 0.196875
-        assert vol > 0,        f"Volume must be positive, got {vol}"
-        assert vol < base_vol, f"Volume {vol:.6f} must be < base box {base_vol:.6f}"
-    
-        # 3. Approximate volume check
-        fillet_removed = 2 * (r**2 - math.pi * r**2 / 4) * width
-        hole_vol_calc  = 2 * math.pi * hole_r**2 * height
-        expected_vol   = base_vol - fillet_removed - hole_vol_calc
-        assert abs(vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume: expected ~{expected_vol:.6f}, got {vol:.6f}"
-    
-        # 4. Cylindrical faces: 2 from fillets + 2 from holes = 4
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        final_vol = result.val().Volume()
+        face_count = result.faces().size()
         cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 4, \
-            f"Expected at least 4 cylindrical faces (2 fillets + 2 holes), got {cyl_faces}"
+        vol_removed = base_vol - final_vol
+        full_cyl_vol = 2 * math.pi * (hole_r ** 2) * width
+        print(f"[Step 3 - Holes] BoundingBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 3 - Holes] Volume: {final_vol:.6f}")
+        print(f"[Step 3 - Holes] Volume removed by holes: {vol_removed:.6f}")
+        print(f"[Step 3 - Holes] Face count: {face_count}")
+        print(f"[Step 3 - Holes] Cylindrical faces total: {cyl_faces}")
+        print(f"[Step 3 - Holes] Cylindrical faces from fillet: {cyl_faces_after_fillet}")
+        print(f"[Step 3 - Holes] Cylindrical faces added by holes: {cyl_faces - cyl_faces_after_fillet}")
+        print(f"[Step 3 - Holes] Full cylinder vol: {full_cyl_vol:.6f}, vol removed: {vol_removed:.6f}")
+        print(f"[Step 3 - Holes] Vol removed > 0: {'PASS' if vol_removed > 0 else 'MISMATCH'}")
+        holes_added_cyl = cyl_faces - cyl_faces_after_fillet
+        print(f"[Step 3 - Holes] Holes added >= 2 cyl faces: {'PASS' if holes_added_cyl >= 2 else 'MISMATCH'}")
     
-        # 5. Hole existence: points at hole axes (mid-height, Y=0) must NOT be inside the solid
+        # --- Final object verification ---
+        TOL = 0.05
+    
+        bb = result.val().BoundingBox()
+        assert abs(bb.xlen - length) < TOL, \
+            f"X extent: expected ~{length}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - width) < TOL, \
+            f"Y extent: expected ~{width}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - height) < TOL, \
+            f"Z extent: expected ~{height}, got {bb.zlen:.4f}"
+    
+        # Fillet produced exactly 2 cylindrical faces before holes
+        assert cyl_faces_after_fillet == 2, \
+            f"Fillet cylindrical faces: expected 2, got {cyl_faces_after_fillet}"
+    
+        # Cylindrical faces after holes: at least 2 corners + at least 2 from holes
+        # Exact count may vary due to intersection topology
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count >= 4, \
+            f"Cylindrical faces: expected >= 4 (2 corners + 2 holes), got {cyl_count}"
+    
+        # Holes added at least 2 cylindrical faces
+        holes_cyl_added = cyl_count - cyl_faces_after_fillet
+        assert holes_cyl_added >= 2, \
+            f"Holes should add >= 2 cylindrical faces, added {holes_cyl_added}"
+    
+        # Volume checks
+        actual_vol = result.val().Volume()
+        vol_removed_final = base_vol - actual_vol
+        print(f"[Final] base_vol={base_vol:.6f}, vol_removed={vol_removed_final:.6f}, actual_vol={actual_vol:.6f}")
+    
+        assert vol_removed_final > 0, \
+            f"Volume removed by holes should be positive, got {vol_removed_final:.6f}"
+        assert actual_vol < base_vol, \
+            f"Final vol ({actual_vol:.6f}) should be < base vol after fillet ({base_vol:.6f})"
+        assert actual_vol > base_vol * 0.5, \
+            f"Final vol ({actual_vol:.6f}) should be > 50% of base vol ({base_vol:.6f})"
+    
+        # Check holes exist: points at hole centers (mid-Y) should be outside the solid
         solid = result.val()
-        assert not solid.isInside(( hole_x, 0, 0), tolerance=0.01), \
-            f"Point ({hole_x:.4f}, 0, 0) should be void (inside hole)"
-        assert not solid.isInside((-hole_x, 0, 0), tolerance=0.01), \
-            f"Point ({-hole_x:.4f}, 0, 0) should be void (inside hole)"
+        y_mid = (bb.ymin + bb.ymax) / 2.0
+        pt1_in_hole = (hole_x_offset, y_mid, hole_z)
+        pt2_in_hole = (-hole_x_offset, y_mid, hole_z)
+        assert not solid.isInside(pt1_in_hole), \
+            f"Point {pt1_in_hole} should be in hole (not inside solid)"
+        assert not solid.isInside(pt2_in_hole), \
+            f"Point {pt2_in_hole} should be in hole (not inside solid)"
     
-        # 6. Solid interior: centre of the box must be inside the solid
-        assert solid.isInside((0, 0, 0), tolerance=0.01), \
-            "Centre (0,0,0) must be inside the solid"
+        # Check that a point well inside the solid IS inside
+        pt_solid = (0.0, 0.0, height / 2.0)
+        assert solid.isInside(pt_solid), \
+            f"Point {pt_solid} should be inside the solid"
     
-        # 7. Rounded corners removed: the exact corner points (±hx, 0, -hz) must be outside
-        # the solid because the fillet arc removes that region.
-        # The fillet arc at bottom-right has centre (hx-r, -hz+r)=(0.1875,-0.5).
-        # The original corner (hx, -hz)=(0.4375,-0.75) is at distance
-        # sqrt(0.25²+0.25²)=0.354 > r=0.25 from the arc centre, so it IS in the removed region.
-        # Check a point clearly inside the removed corner region:
-        # Use the exact corner location (on the boundary of the original rectangle but outside fillet)
-        corner_right = ( hx,  0, -hz)   # (0.4375, 0, -0.75) — original sharp corner
-        corner_left  = (-hx,  0, -hz)   # (-0.4375, 0, -0.75)
-        assert not solid.isInside(corner_right, tolerance=0.005), \
-            f"Original bottom-right corner {corner_right} should be outside solid (removed by fillet)"
-        assert not solid.isInside(corner_left, tolerance=0.005), \
-            f"Original bottom-left corner {corner_left} should be outside solid (removed by fillet)"
+        # Check that the bottom corners are NOT rounded (only +Y corners are filleted)
+        neg_y_cyl = result.faces("<Y").edges("%Circle").size()
+        print(f"[Final] Circular edges on -Y face: {neg_y_cyl} (expected: 0 - no rounding on -Y side)")
+        assert neg_y_cyl == 0, \
+            f"Bottom (-Y) face should have no circular edges, got {neg_y_cyl}"
     
-        # 8. Top corners (not filleted) should be inside the solid
-        top_corner_right = (hx - 0.01, 0,  hz - 0.01)
-        top_corner_left  = (-hx + 0.01, 0, hz - 0.01)
-        assert solid.isInside(top_corner_right, tolerance=0.005), \
-            f"Top-right corner region {top_corner_right} should be inside solid (not filleted)"
-        assert solid.isInside(top_corner_left, tolerance=0.005), \
-            f"Top-left corner region {top_corner_left} should be inside solid (not filleted)"
-    
-        # 9. Two holes confirmed by line intersection (line along Z through each hole centre)
-        hits1 = solid.facesIntersectedByLine(( hole_x, 0, -hz - 0.1), (0, 0, 1))
-        hits2 = solid.facesIntersectedByLine((-hole_x, 0, -hz - 0.1), (0, 0, 1))
-        assert len(hits1) >= 2, \
-            f"Line through hole 1 should intersect ≥2 faces, got {len(hits1)}"
-        assert len(hits2) >= 2, \
-            f"Line through hole 2 should intersect ≥2 faces, got {len(hits2)}"
-    
-        print(f"Bounding box : {bb.xlen:.4f} × {bb.ylen:.4f} × {bb.zlen:.4f}")
-        print(f"Volume       : {vol:.6f}  (base box {base_vol:.6f}, expected ~{expected_vol:.6f})")
-        print(f"Cyl. faces   : {cyl_faces}")
-        print(f"Hole centres : (±{hole_x:.4f}, 0) on bottom face, drilled through Z")
-        print("All assertions passed!")
-    
+        print("[Final] All assertions PASSED")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00986712/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00986712/gpt_generated.stl')

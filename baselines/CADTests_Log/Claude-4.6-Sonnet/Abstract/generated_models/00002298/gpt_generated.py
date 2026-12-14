@@ -6,123 +6,153 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base_length = 80.0   # X dimension
-        base_width  = 40.0   # Y dimension
-        base_height = 5.0    # Z dimension (slight extrusion)
+        base_length = 100.0   # X
+        base_width  = 60.0    # Y
+        base_height = 5.0     # Z (slight extrusion)
     
-        cut_length  = 20.0   # X dimension of cut-out
-        cut_width   = 40.0   # Y dimension (full width, through all)
-        cut_height  = 2.0    # Z dimension of cut-out
+        cut_length  = 30.0    # X - cut-out length (at midpoint of base length)
+        cut_width   = 60.0    # Y - cut-out spans full width
+        cut_height  = 2.0     # Z - cut-out height
     
-        # Base box is centered at origin: X in [-40,40], Y in [-20,20], Z in [-2.5, 2.5]
-        # Midpoint of height in absolute terms (from bottom) = base_height/2 = 2.5
-        # "Slightly above midpoint" → cut-out bottom at Z_abs = 3.0 from bottom
-        # In centered coords: Z_abs - base_height/2 = 3.0 - 2.5 = 0.5
-        # Cut-out occupies Z: [0.5, 2.5] in centered coords (height = 2.0)
-        # Cut-out center Z in centered coords = 0.5 + 1.0 = 1.5
+        # Mid-height of base = 0 (centered). "Slightly above" = +0.5 from mid
+        # Base spans Z: -2.5 to +2.5
+        # Cut-out bottom at Z = +0.5, top at Z = +2.5 (cut_height = 2.0)
+        cut_z_bottom = 0.5
+        cut_z_center = cut_z_bottom + cut_height / 2.0  # = 1.5
     
-        cut_center_z_centered = 1.5  # center of cut in centered coords
-    
-        # --- Step 1: Create the base rectangle extruded slightly ---
+        # --- Step 1: Base rectangle extruded ---
         base = cq.Workplane("XY").box(base_length, base_width, base_height)
     
-        # Debug: check base volume
-        base_vol_actual = base.val().Volume()
-        base_vol_expected = base_length * base_width * base_height
-        print(f"Base volume: actual={base_vol_actual:.2f}, expected={base_vol_expected:.2f}")
+        # --- Debug: Step 1 ---
+        bb = base.val().BoundingBox()
+        vol = base.val().Volume()
+        expected_vol = base_length * base_width * base_height
+        print(f"[Step 1 - Base box] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base box] Expected:    x={base_length:.2f}, y={base_width:.2f}, z={base_height:.2f}")
+        print(f"[Step 1 - Base box] Volume: {vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Base box] Faces: {base.faces().size()} (expected: 6 for a box)")
+        print(f"[Step 1 - Base box] Z range: {bb.zmin:.2f} to {bb.zmax:.2f} (expected: -2.50 to 2.50)")
+        print(f"[Step 1 - Base box] {'PASS' if abs(bb.xlen - base_length) < 0.01 and abs(bb.ylen - base_width) < 0.01 and abs(bb.zlen - base_height) < 0.01 else 'MISMATCH: base dimensions wrong'}")
     
-        # --- Step 2: Create the rectangular cut-out using a workplane approach ---
-        # Use the top face workplane and cut downward
-        # Cut-out: 20 wide (X), full width (Y=40), 2 deep (Z)
-        # Positioned at X=0 (midpoint of length), slightly above midpoint of height
-        # "Slightly above midpoint" means the cut starts at Z=0.5 (centered) = 3.0 from bottom
-        # We cut from Z=2.5 (top) downward by cut_height=2.0, reaching Z=0.5
-        # This places the cut from Z=0.5 to Z=2.5 in centered coords ✓
-    
-        result = (
-            base
-            .faces(">Z").workplane()          # workplane at top face (Z=2.5)
-            .center(0, 0)                      # center at X=0, Y=0 (midpoint of length)
-            .rect(cut_length, cut_width)       # 20 x 40 rectangle
-            .cutBlind(-cut_height)             # cut downward by 2mm
+        # --- Step 2: Create rectangular cut-out ---
+        # The cut-out is centered at X=0 (midpoint of length), Y=0, Z=cut_z_center
+        # We use a box on a workplane offset to cut_z_center, then subtract
+        cut_box = cq.Workplane("XY", origin=(0, 0, cut_z_center)).box(
+            cut_length, cut_width, cut_height, centered=True
         )
+    
+        # --- Debug: Step 2 (cut box before subtraction) ---
+        bb_cut = cut_box.val().BoundingBox()
+        print(f"\n[Step 2 - Cut box] BoundingBox: x={bb_cut.xlen:.2f}, y={bb_cut.ylen:.2f}, z={bb_cut.zlen:.2f}")
+        print(f"[Step 2 - Cut box] Z range: {bb_cut.zmin:.2f} to {bb_cut.zmax:.2f} (expected: {cut_z_bottom:.2f} to {cut_z_bottom + cut_height:.2f})")
+        print(f"[Step 2 - Cut box] Center X: {bb_cut.xmin + bb_cut.xlen/2:.2f} (expected: 0.00 = midpoint of length)")
+        print(f"[Step 2 - Cut box] {'PASS' if abs(bb_cut.xlen - cut_length) < 0.01 and abs(bb_cut.ylen - cut_width) < 0.01 and abs(bb_cut.zlen - cut_height) < 0.01 else 'MISMATCH: cut box dimensions wrong'}")
+    
+        # --- Step 3: Subtract cut-out from base ---
+        result = base.cut(cut_box)
+    
+        # --- Debug: Step 3 ---
+        bb_r = result.val().BoundingBox()
+        vol_r = result.val().Volume()
+        # Volume = base - cut (cut is fully inside base in X and Y, partially in Z)
+        # Cut-out top = 2.5 = base top, so cut goes from 0.5 to 2.5 (fully inside base Z range)
+        expected_vol_result = expected_vol - (cut_length * cut_width * cut_height)
+        print(f"\n[Step 3 - After cut] BoundingBox: x={bb_r.xlen:.2f}, y={bb_r.ylen:.2f}, z={bb_r.zlen:.2f}")
+        print(f"[Step 3 - After cut] Expected BB: x={base_length:.2f}, y={base_width:.2f}, z={base_height:.2f}")
+        print(f"[Step 3 - After cut] Volume: {vol_r:.2f} (expected: {expected_vol_result:.2f})")
+        print(f"[Step 3 - After cut] Faces: {result.faces().size()}")
+        print(f"[Step 3 - After cut] Planar faces: {result.faces('%Plane').size()}")
+        # The cut-out creates additional planar faces: original 6 + 4 new walls + 1 bottom of cut = 11
+        # But top face is split into 2 (left and right of cut), so: 6 - 1 + 2 + 4 + 1 = 12
+        print(f"[Step 3 - After cut] {'PASS' if abs(bb_r.xlen - base_length) < 0.01 and abs(bb_r.ylen - base_width) < 0.01 and abs(bb_r.zlen - base_height) < 0.01 else 'MISMATCH: result bounding box wrong'}")
+        print(f"[Step 3 - After cut] Volume check: {'PASS' if abs(vol_r - expected_vol_result) < 0.1 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Verify cut-out position ---
+        # Check that a point inside the cut-out region is NOT inside the solid
+        # Point at center of cut-out: (0, 0, 1.5)
+        shape = result.val()
+        pt_in_cut = cq.Vector(0, 0, 1.5)
+        pt_in_base = cq.Vector(40, 0, 0)   # far from cut, inside base
+        pt_below_cut = cq.Vector(0, 0, 0)  # below cut (inside base, below cut-out)
+        print(f"\n[Step 3 - Position checks]")
+        print(f"  Point (0,0,1.5) in cut-out region - isInside: {shape.isInside(pt_in_cut)} (expected: False - it's cut out)")
+        print(f"  Point (40,0,0) far from cut - isInside: {shape.isInside(pt_in_base)} (expected: True - solid base)")
+        print(f"  Point (0,0,0) below cut - isInside: {shape.isInside(pt_below_cut)} (expected: True - solid below cut)")
     
         # --- Final object verification ---
         TOL = 0.01
+        bb_f = result.val().BoundingBox()
     
-        # 1. Bounding box: overall dimensions should still be 80 x 40 x 5
-        bb = result.val().BoundingBox()
-        print(f"Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        assert abs(bb.xlen - base_length) < TOL, f"X length: expected {base_length}, got {bb.xlen}"
-        assert abs(bb.ylen - base_width)  < TOL, f"Y width: expected {base_width}, got {bb.ylen}"
-        assert abs(bb.zlen - base_height) < TOL, f"Z height: expected {base_height}, got {bb.zlen}"
+        # 1. Overall bounding box matches base dimensions
+        assert abs(bb_f.xlen - base_length) < TOL, \
+            f"X length: expected {base_length}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - base_width) < TOL, \
+            f"Y width: expected {base_width}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - base_height) < TOL, \
+            f"Z height: expected {base_height}, got {bb_f.zlen}"
     
-        # 2. Volume: base volume minus cut-out volume
-        base_vol  = base_length * base_width * base_height   # 16000
-        cut_vol   = cut_length * cut_width * cut_height       # 1600
-        expected_vol = base_vol - cut_vol                     # 14400
+        # 2. Base is centered at origin in X and Y
+        assert abs(bb_f.xmin + base_length / 2) < TOL, \
+            f"X min: expected {-base_length/2}, got {bb_f.xmin}"
+        assert abs(bb_f.ymin + base_width / 2) < TOL, \
+            f"Y min: expected {-base_width/2}, got {bb_f.ymin}"
+    
+        # 3. Volume = base volume - cut-out volume
+        expected_vol_final = base_length * base_width * base_height - cut_length * cut_width * cut_height
         actual_vol = result.val().Volume()
-        print(f"Volume: actual={actual_vol:.2f}, expected={expected_vol:.2f}")
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        assert abs(actual_vol - expected_vol_final) < 0.5, \
+            f"Volume: expected {expected_vol_final:.2f}, got {actual_vol:.2f}"
     
-        # 3. Symmetry: cut-out is centered at X=0 (midpoint of length)
+        # 4. Cut-out is at midpoint of length (X=0) — check symmetry
+        # The center of mass in X should be 0 (symmetric cut)
         com = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0 (symmetric), got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y should be ~0 (symmetric), got {com.y}"
+        assert abs(com.x) < TOL, \
+            f"Center of mass X: expected 0 (symmetric), got {com.x:.4f}"
+        assert abs(com.y) < TOL, \
+            f"Center of mass Y: expected 0 (symmetric), got {com.y:.4f}"
     
-        # 4. The cut-out is slightly above midpoint of height
-        # In centered coords, midpoint of height = 0.0
-        # Cut-out occupies Z: [0.5, 2.5], so material removed from upper portion
-        # COM Z should be slightly below 0 (shifted downward)
-        assert com.z < 0.0, f"Center of mass Z should be below 0 (cut above midpoint), got {com.z}"
+        # 5. Cut-out is above mid-height: point at (0, 0, 1.5) should be outside (cut away)
+        assert not result.val().isInside(cq.Vector(0, 0, 1.5)), \
+            "Point (0,0,1.5) should be inside the cut-out (not solid)"
     
-        # 5. Point inside the cut-out region should be OUTSIDE the solid
-        # Cut region: X in [-10,10], Y in [-20,20], Z in [0.5, 2.5] (centered coords)
-        cut_interior = (0.0, 0.0, 1.5)
-        assert not result.val().isInside(cut_interior), \
-            f"Point {cut_interior} should be outside (in cut-out), but is inside"
+        # 6. Point below cut-out at (0, 0, 0) should be inside solid
+        assert result.val().isInside(cq.Vector(0, 0, 0)), \
+            "Point (0,0,0) should be inside the solid (below cut-out)"
     
-        # 6. Point below the cut (in solid region) should be INSIDE
-        solid_point = (0.0, 0.0, -1.0)
-        assert result.val().isInside(solid_point), \
-            f"Point {solid_point} should be inside the solid, but is outside"
+        # 7. Point far from cut at (40, 0, 0) should be inside solid
+        assert result.val().isInside(cq.Vector(40, 0, 0)), \
+            "Point (40,0,0) should be inside the solid (away from cut-out)"
     
-        # 7. Point outside the base should be OUTSIDE
-        outside_point = (50.0, 0.0, 0.0)
-        assert not result.val().isInside(outside_point), \
-            f"Point {outside_point} should be outside the solid"
+        # 8. Cut-out is at midpoint of length: points at (±40, 0, 1.5) should be solid (outside cut X range)
+        assert result.val().isInside(cq.Vector(40, 0, 1.5)), \
+            "Point (40,0,1.5) should be inside solid (outside cut-out X range)"
+        assert result.val().isInside(cq.Vector(-40, 0, 1.5)), \
+            "Point (-40,0,1.5) should be inside solid (outside cut-out X range)"
     
-        # 8. Point in base but outside cut-out X range should be INSIDE
-        side_point = (35.0, 0.0, 1.5)  # X=35 is outside cut (cut only covers X in [-10,10])
-        assert result.val().isInside(side_point), \
-            f"Point {side_point} should be inside (outside cut X range), but is outside"
+        # 9. Cut-out bottom is slightly above mid-height: point at (0, 0, 0.3) should be solid
+        assert result.val().isInside(cq.Vector(0, 0, 0.3)), \
+            "Point (0,0,0.3) should be inside solid (below cut-out bottom at z=0.5)"
     
-        # 9. No cylindrical faces (all cuts are rectangular)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, f"Expected 0 cylindrical faces, got {cyl_faces}"
-    
-        # 10. Check face count: base box has 6 faces; cut adds faces
-        # The cut-out on top creates: removes part of top face, adds 3 new faces (bottom + 2 sides in X)
-        # Y sides of cut coincide with Y sides of base → no new Y faces
-        # Expected faces: 6 (base) - 1 (top removed) + 1 (top remaining, now 2 parts = 2 faces)
-        #                 + 1 (cut bottom) + 2 (cut X walls) = 10 faces
-        # Actually: top face split into 2 parts + cut bottom + 2 X-walls = 6-1+2+1+2 = 10
+        # 10. Face count: should be more than 6 (cut-out adds faces)
         face_count = result.faces().size()
-        print(f"Face count: {face_count}")
-        assert face_count == 10, f"Expected 10 faces, got {face_count}"
+        assert face_count > 6, \
+            f"Face count: expected > 6 (cut-out adds faces), got {face_count}"
     
-        print("All assertions passed!")
+        print(f"\n[Final verification] All assertions PASSED")
+        print(f"  Base: {base_length} x {base_width} x {base_height} mm")
+        print(f"  Cut-out: {cut_length} x {cut_width} x {cut_height} mm at X=0 (mid-length), Z={cut_z_bottom} to {cut_z_bottom+cut_height} (above mid-height)")
+        print(f"  Volume: {actual_vol:.2f} mm³")
+        print(f"  Faces: {face_count}")
+        print(f"  Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+    
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00002298/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00002298/gpt_generated.stl')

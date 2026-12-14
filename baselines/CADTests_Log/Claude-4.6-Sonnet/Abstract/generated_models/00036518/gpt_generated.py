@@ -4,217 +4,222 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
-        r = 10.0          # radius
-        d = 2 * r         # diameter = 20
-        h = 2 * d         # height = 40 (height = 2 * diameter)
+        # Parameters
+        r = 10.0
+        d = 2 * r        # diameter = 20
+        h = 2 * d        # height = 40
     
         # --- Step 1: Create the base cylinder ---
-        # Centered at origin, axis along Z
         cylinder = cq.Workplane("XY").cylinder(h, r)
     
-        # --- Step 2: Define the angled cutting plane ---
-        # We want to remove exactly 1/3 of the cylinder volume.
-        # Volume of cylinder = π * r² * h
-        # For a tilted plane cutting through the cylinder:
-        # If the plane passes through (x=+r, z=z1) and (x=-r, z=z2),
-        # the volume BELOW the plane = π * r² * (z1 + z2) / 2
-        # (This is exact for a linear tilt across the diameter)
-        #
-        # Cylinder spans z = -h/2 to z = +h/2 (centered at origin)
-        # We want to remove the UPPER portion (above the cutting plane).
-        # Volume above plane = π * r² * h - π * r² * (z1 + z2) / 2
-        #                    = π * r² * (h - (z1+z2)/2)
-        # Set this = (1/3) * π * r² * h:
-        #   h - (z1+z2)/2 = h/3
-        #   (z1+z2)/2 = 2h/3
-        #   z1 + z2 = 4h/3
-        #
-        # Choose: plane touches x=+r at z = z1, x=-r at z = z2
-        # Let z1 = h/2 (top of cylinder at x=+r side) and z2 = 4h/3 - h/2 = 5h/6
-        # But z2 = 5h/6 > h/2, so the plane exits above the cylinder on the -x side.
-        # That means the cut removes a wedge from the top.
-        #
-        # Better: let z1 = h/6 and z2 = 7h/6 — but z2 > h/2 again.
-        # 
-        # Let's reconsider: place z1 at x=+r and z2 at x=-r, both measured from bottom.
-        # Cylinder bottom is at z = -h/2, top at z = +h/2.
-        # z1 + z2 = 4h/3 means average = 2h/3.
-        # Since cylinder height is h, and center is at 0, let's use:
-        # z1 = h/2 - 0 = h/2 (plane at top on +x side)
-        # z2 = 4h/3 - h/2 = 8h/6 - 3h/6 = 5h/6 > h/2 → outside cylinder
-        #
-        # This means the plane exits above the cylinder on the -x side,
-        # which is fine — the cutting box just needs to be large enough.
-        # The intersection with the cylinder removes the correct 1/3.
-        #
-        # Let me use a simpler parameterization:
-        # The cutting plane passes through the cylinder axis at height z_mid from bottom,
-        # tilted so one side is at z_low and other at z_high.
-        # z_mid (at x=0) = (z1+z2)/2 = 2h/3 from bottom = 2h/3 - h/2 = h/6 in centered coords.
-        #
-        # The plane equation: z = z_mid_centered + (x/r) * tilt_half
-        # where tilt_half = (z2 - z1)/2
-        #
-        # We need z1 + z2 = 4h/3, and we want the plane to intersect the cylinder nicely.
-        # Choose z1 = h/3 (from bottom) = h/3 - h/2 = -h/6 in centered coords (at x=+r)
-        # Then z2 = 4h/3 - h/3 = h (from bottom) = h - h/2 = h/2 in centered coords (at x=-r)
-        # Check: z2 = h/2 = top of cylinder. ✓ The plane goes from z=-h/6 at x=+r to z=+h/2 at x=-r.
-        #
-        # z_mid_centered = (z1_c + z2_c)/2 = (-h/6 + h/2)/2 = (2h/6)/2 = h/6
-        # tilt_half = (z2_c - z1_c)/2 = (h/2 - (-h/6))/2 = (2h/3)/2 = h/3
-        # Plane: z = h/6 - (x/r)*(h/3)  [note: at x=+r, z = h/6 - h/3 = -h/6 ✓]
-        #                                 [at x=-r, z = h/6 + h/3 = h/2 ✓]
+        # --- Debug: Step 1 ---
+        bb = cylinder.val().BoundingBox()
+        vol_cyl = cylinder.val().Volume()
+        expected_vol = math.pi * r**2 * h
+        print(f"[Step 1 - Cylinder] BoundingBox: x={bb.xlen:.3f}, y={bb.ylen:.3f}, z={bb.zlen:.3f}")
+        print(f"[Step 1 - Cylinder] Volume: {vol_cyl:.3f}, Expected: {expected_vol:.3f}")
+        print(f"[Step 1 - Cylinder] Faces: {cylinder.faces().size()} (expected: 3)")
+        print(f"[Step 1 - Cylinder] {'PASS' if abs(bb.xlen-2*r)<0.01 and abs(bb.zlen-h)<0.01 else 'MISMATCH'}")
     
-        z_mid = h / 6       # plane center height (in centered coords)
-        tilt_half = h / 3   # half the tilt range
+        # --- Step 2: Find the cut plane offset K to remove exactly 1/3 ---
+        #
+        # Cylinder centered at origin, z in [-h/2, +h/2], radius r.
+        # Cut plane: h*x - 2*r*z = K  (normal direction: (h, 0, -2r))
+        # Removed region: h*x - 2*r*z > K
+        # At each z-slice, removed area = segment right of x_chord = (K + 2*r*z) / h
     
-        # The cutting plane normal: z = z_mid - (x/r)*tilt_half
-        # Rearranged: (1/r)*tilt_half * x + z = z_mid
-        # Normal vector (unnormalized): (tilt_half/r, 0, 1) = (h/(3r), 0, 1)
-        # With h=40, r=10: (4/3, 0, 1)
+        def segment_area_right_of(x_chord, radius):
+            """Area of circular segment to the RIGHT of chord at x=x_chord."""
+            if x_chord >= radius:
+                return 0.0
+            if x_chord <= -radius:
+                return math.pi * radius**2
+            return radius**2 * math.acos(x_chord / radius) - x_chord * math.sqrt(radius**2 - x_chord**2)
+    
+        def volume_removed_K(K, r, h, n=20000):
+            """Volume removed by plane h*x - 2*r*z = K."""
+            total = 0.0
+            dz = h / n
+            for i in range(n):
+                z = -h/2.0 + (i + 0.5) * dz
+                x_chord = (K + 2.0 * r * z) / h
+                total += segment_area_right_of(x_chord, r) * dz
+            return total
+    
+        target_vol = expected_vol / 3.0
+    
+        # Find proper K bounds: need K_high where volume < target
+        # At K=0: volume = half. Increase K until volume < target.
+        K_test = 0.0
+        while volume_removed_K(K_test, r, h) > target_vol:
+            K_test += 10.0
+        K_high = K_test
+        K_low  = K_test - 10.0
+    
+        v_low  = volume_removed_K(K_low,  r, h)
+        v_high = volume_removed_K(K_high, r, h)
+        print(f"\n[Step 2 - Cut plane] Target removal volume: {target_vol:.3f}")
+        print(f"[Step 2 - Cut plane] K bracket: [{K_low:.2f}, {K_high:.2f}]")
+        print(f"[Step 2 - Cut plane] Volume at K_low={K_low:.1f}: {v_low:.3f}")
+        print(f"[Step 2 - Cut plane] Volume at K_high={K_high:.1f}: {v_high:.3f}")
+        print(f"[Step 2 - Cut plane] Bracket valid: {'PASS' if v_low > target_vol > v_high else 'MISMATCH'}")
+    
+        # Binary search
+        for _ in range(100):
+            K_mid = (K_low + K_high) / 2.0
+            v = volume_removed_K(K_mid, r, h)
+            if v > target_vol:
+                K_low = K_mid
+            else:
+                K_high = K_mid
+    
+        K = (K_low + K_high) / 2.0
+        v_check = volume_removed_K(K, r, h)
+        print(f"[Step 2 - Cut plane] Solved K = {K:.6f}")
+        print(f"[Step 2 - Cut plane] Volume removed: {v_check:.3f} (target: {target_vol:.3f})")
+        print(f"[Step 2 - Cut plane] Error: {abs(v_check - target_vol):.4f}")
+        print(f"[Step 2 - Cut plane] {'PASS' if abs(v_check - target_vol) < 1.0 else 'MISMATCH'}")
+    
+        # Plane: h*x - 2*r*z = K
+        # Unnormalized normal: n_raw = (h, 0, -2r)
+        # norm_len^2 = h^2 + (2r)^2
+        norm_len_sq = h**2 + (2*r)**2   # = 1600 + 400 = 2000
+        norm_len    = math.sqrt(norm_len_sq)
+        nx = h / norm_len
+        nz = -2*r / norm_len
+    
+        # Signed distance from origin to plane along normal:
+        # plane: n_raw . (x,y,z) = K  =>  distance = K / norm_len
+        dist = K / norm_len
+        print(f"[Step 2 - Cut plane] Signed distance from origin to plane: {dist:.4f}")
+        print(f"[Step 2 - Cut plane] Normal direction: ({nx:.4f}, 0, {nz:.4f})")
     
         # --- Step 3: Build the cutting solid ---
-        # Create a large box and rotate it to match the cutting plane,
-        # then position it to cut away the upper-front portion.
         #
-        # The cutting plane: z = h/6 - (x/r)*(h/3)
-        # We'll build a box in the XY plane and rotate it.
-        # 
-        # Angle of tilt: tan(θ) = tilt_half / r = (h/3) / r = 40/3 / 10 = 4/3
-        # θ = arctan(4/3) ≈ 53.13°
-        # The plane tilts in the XZ plane (rotation about Y axis).
-    
-        tilt_angle_rad = math.atan2(tilt_half, r)  # arctan((h/3)/r)
-        tilt_angle_deg = math.degrees(tilt_angle_rad)
-    
-        # Build a large cutting box (much larger than cylinder)
-        # Start with a flat box in XY, then rotate about Y by tilt_angle,
-        # then translate to the correct position.
+        # We build a large box whose -X face sits at x=0 (occupies x >= 0).
+        # Then:
+        #   1. Rotate about Y axis by angle alpha = atan2(2r, h) so the box's
+        #      +X direction aligns with the plane normal (nx, 0, nz).
+        #   2. Translate by dist * (nx, 0, nz) to move the face onto the cut plane.
         #
-        # The cutting plane passes through point (0, 0, z_mid) with normal (tilt_half/r, 0, 1).
-        # We want to cut ABOVE this plane (remove the upper-left wedge).
-        #
-        # Strategy: create a box that sits above the cutting plane.
-        # The box will be large (3*h x 3*h x 3*h) to ensure it covers the cylinder.
-        # We rotate the box so its bottom face aligns with the cutting plane,
-        # then position it above.
+        # Rotation about Y by alpha: new +X = (cos(alpha), 0, -sin(alpha))
+        # We want new +X = (nx, 0, nz) = (h/norm, 0, -2r/norm)
+        # cos(alpha) = h/norm, -sin(alpha) = -2r/norm => sin(alpha) = 2r/norm
+        # alpha = atan2(2r, h)
+        alpha_rad = math.atan2(2*r, h)
+        alpha_deg = math.degrees(alpha_rad)
+        print(f"[Step 3 - Cutter] Rotation about Y: {alpha_deg:.4f} deg")
     
-        box_size = 3 * h  # large enough to cover cylinder
+        big = 6.0 * r  # generous size to fully cover cylinder
     
-        # Create cutting box: centered at origin initially
-        # We'll use a different approach: create the cutting plane as a Face,
-        # then use it to split the cylinder.
-        #
-        # Simpler approach: use a rotated box as cutter.
-        # The cutter box bottom face lies on the cutting plane.
-        # 
-        # The cutting plane passes through (0, 0, z_mid).
-        # Normal direction: n = normalize(tilt_half/r, 0, 1) = normalize(4/3, 0, 1)
-        # 
-        # Create a box in local coords where XY is the cutting plane:
-        # Box extends from z=0 to z=box_size in local Z (above the plane).
-        # Then transform to world coords.
+        # Box: x from 0 to big (face at x=0), y and z centered
+        # After rotation about Y by alpha_deg, the face at x=0 stays at origin.
+        # The box extends in direction (nx, 0, nz).
+        # Then translate by dist along (nx, 0, nz).
+        tx = dist * nx
+        tz = dist * nz
+        print(f"[Step 3 - Cutter] Translation: ({tx:.4f}, 0, {tz:.4f})")
     
-        # Normal to cutting plane (pointing "above" = direction we remove):
-        nx = tilt_half / r   # = h/(3r) = 4/3
-        nz = 1.0
-        n_len = math.sqrt(nx**2 + nz**2)
-        nx_norm = nx / n_len
-        nz_norm = nz / n_len
-    
-        # Rotation angle about Y axis to align local Z with world normal:
-        # Local Z = (0,0,1), world normal = (nx_norm, 0, nz_norm)
-        # Rotation about Y: angle = arctan2(nx_norm, nz_norm) but we need to be careful
-        # Actually: rotate about -Y by angle = arctan2(nx, nz) to tilt +Z toward +X
-        # After rotation about Y by angle α: (0,0,1) → (sin α, 0, cos α)
-        # We want (sin α, 0, cos α) = (nx_norm, 0, nz_norm)
-        # So α = arctan2(nx_norm, nz_norm) = arctan2(4/3, 1) / norm... 
-        # Actually α = arctan(nx/nz) = arctan(4/3) ≈ 53.13°
-    
-        alpha_deg = math.degrees(math.atan2(nx, nz))  # ≈ 53.13°
-    
-        # Build the cutting box using CadQuery transformations
-        # The box is large, centered in XY, extending from 0 to box_size in local Z
-        # We place it so its bottom (z=0 face) is on the cutting plane
-    
-        # Step: create box with bottom at z=0 (centered=False in Z)
         cutter = (
             cq.Workplane("XY")
-            .box(box_size, box_size, box_size, centered=(True, True, False))
-            .rotate((0, 0, 0), (0, 1, 0), -alpha_deg)   # rotate about Y axis
-            .translate((0, 0, z_mid))                     # move to cutting plane center
+            .box(big, 2*big, 2*big, centered=(False, True, True))
+            .rotate((0, 0, 0), (0, 1, 0), alpha_deg)
+            .translate((tx, 0.0, tz))
         )
+    
+        # --- Debug: Step 3 ---
+        bb_cut = cutter.val().BoundingBox()
+        print(f"[Step 3 - Cutter] BoundingBox: "
+              f"x=[{bb_cut.xmin:.2f},{bb_cut.xmax:.2f}], "
+              f"z=[{bb_cut.zmin:.2f},{bb_cut.zmax:.2f}]")
+    
+        # Verify: a point clearly in the removed region (h*x - 2*r*z > K at z=0: x > K/h)
+        x_removed = K/h + 2.0
+        test_in  = cutter.val().isInside((x_removed, 0.0, 0.0))
+        # A point clearly in the kept region: x < K/h - 2.0 at z=0
+        x_kept   = K/h - 2.0
+        test_out = cutter.val().isInside((x_kept, 0.0, 0.0))
+        print(f"[Step 3 - Cutter] Removed point ({x_removed:.2f},0,0) inside cutter: {test_in} (expected True)")
+        print(f"[Step 3 - Cutter] Kept point ({x_kept:.2f},0,0) inside cutter: {test_out} (expected False)")
+        print(f"[Step 3 - Cutter] {'PASS' if test_in and not test_out else 'MISMATCH: cutter placement wrong'}")
     
         # --- Step 4: Subtract the cutter from the cylinder ---
         result = cylinder.cut(cutter)
     
+        # --- Debug: Step 4 ---
+        bb_res  = result.val().BoundingBox()
+        vol_res = result.val().Volume()
+        expected_remaining = expected_vol - target_vol
+        print(f"\n[Step 4 - After cut] BoundingBox: x={bb_res.xlen:.3f}, y={bb_res.ylen:.3f}, z={bb_res.zlen:.3f}")
+        print(f"[Step 4 - After cut] Volume: {vol_res:.3f}")
+        print(f"[Step 4 - After cut] Expected remaining: {expected_remaining:.3f}")
+        print(f"[Step 4 - After cut] Volume error: {abs(vol_res - expected_remaining):.3f}")
+        print(f"[Step 4 - After cut] Faces: {result.faces().size()}")
+        print(f"[Step 4 - After cut] Planar faces: {result.faces('%Plane').size()}")
+        print(f"[Step 4 - After cut] Cylindrical faces: {result.faces('%Cylinder').size()}")
+        vol_frac = vol_res / expected_vol
+        print(f"[Step 4 - After cut] Volume fraction: {vol_frac:.4f} (expected: {2/3:.4f})")
+        print(f"[Step 4 - After cut] Volume {'PASS' if abs(vol_res - expected_remaining)/expected_vol < 0.02 else 'MISMATCH'}")
+    
         # --- Final object verification ---
-        TOL = 0.01
-        REL_TOL = 0.02  # 2% relative tolerance for volume
+        TOL     = 0.5
+        VOL_TOL = 0.02
     
-        # Check bounding box
-        bb = result.val().BoundingBox()
+        bb_final  = result.val().BoundingBox()
+        vol_final = result.val().Volume()
     
-        # X and Y extents should still be the full diameter (2r = 20)
-        assert abs(bb.xlen - d) < TOL, f"X extent: expected {d}, got {bb.xlen}"
-        assert abs(bb.ylen - d) < TOL, f"Y extent: expected {d}, got {bb.ylen}"
+        # 1. Y extent = full diameter
+        assert abs(bb_final.ylen - 2*r) < TOL, \
+            f"Y extent: expected {2*r:.2f}, got {bb_final.ylen:.2f}"
     
-        # Z extent: the cylinder goes from -h/2 to +h/2 = -20 to +20
-        # After cut, the bottom is still at -h/2 = -20
-        # The top is cut: at x=0, the plane is at z_mid = h/6 ≈ 6.67
-        # At x=-r=-10, the plane is at z=h/2=20 (top of cylinder)
-        # So the max Z of the remaining solid is h/2 = 20
-        assert abs(bb.zmin - (-h/2)) < TOL, f"Z min: expected {-h/2}, got {bb.zmin}"
-        assert abs(bb.zmax - (h/2)) < TOL, f"Z max: expected {h/2}, got {bb.zmax}"
+        # 2. Z extent = full height
+        assert abs(bb_final.zlen - h) < TOL, \
+            f"Z extent: expected {h:.2f}, got {bb_final.zlen:.2f}"
     
-        # Volume check: should be 2/3 of original cylinder volume
-        full_vol = math.pi * r**2 * h
-        expected_vol = (2.0 / 3.0) * full_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < REL_TOL, \
-            f"Volume: expected ~{expected_vol:.2f} (2/3 of {full_vol:.2f}), got {actual_vol:.2f}"
+        # 3. Volume = 2/3 of cylinder
+        expected_final_vol = (2.0 / 3.0) * expected_vol
+        assert abs(vol_final - expected_final_vol) / expected_final_vol < VOL_TOL, \
+            f"Volume: expected ~{expected_final_vol:.2f} (2/3 of cylinder), got {vol_final:.2f}"
     
-        # Should have exactly 1 solid
-        assert result.solids().size() == 1, f"Expected 1 solid, got {result.solids().size()}"
+        # 4. Face count >= 4
+        face_count = result.faces().size()
+        assert face_count >= 4, \
+            f"Face count: expected >= 4 after angled cut, got {face_count}"
     
-        # Should have a cylindrical face (the curved side of the cylinder)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, f"Expected at least 1 cylindrical face, got {cyl_faces}"
-    
-        # Should have planar faces: bottom circle + the angled cut face
+        # 5. At least one planar face
         planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 2, f"Expected at least 2 planar faces, got {planar_faces}"
+        assert planar_faces >= 1, \
+            f"Planar faces: expected >= 1, got {planar_faces}"
     
-        # The bottom face should be at z = -h/2
-        bottom_face_z = result.faces("<Z").val().Center().z
-        assert abs(bottom_face_z - (-h/2)) < TOL, \
-            f"Bottom face Z center: expected {-h/2}, got {bottom_face_z}"
+        # 6. At least one cylindrical face
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces >= 1, \
+            f"Cylindrical faces: expected >= 1, got {cyl_faces}"
     
-        # Center of mass should be below z=0 (since upper portion was removed)
-        com = cq.Shape.centerOfMass(result.val())
-        assert com.z < 0, f"Center of mass Z should be negative (below mid), got {com.z}"
+        # 7. Point in kept region should be inside
+        kept_point = (K/h - 2.0, 0.0, 0.0)
+        assert result.val().isInside(kept_point), \
+            f"Point {kept_point} should be inside the kept region"
     
-        # The point at (0, 0, z_mid + 0.1) should be OUTSIDE (it was cut away)
-        assert not result.val().isInside((0, 0, z_mid + 0.1)), \
-            f"Point above cutting plane should be outside the solid"
+        # 8. Point in removed region should NOT be inside
+        removed_point = (K/h + 2.0, 0.0, 0.0)
+        assert not result.val().isInside(removed_point), \
+            f"Point {removed_point} should be outside (in removed region)"
     
-        # The point at (0, 0, z_mid - 1) should be INSIDE
-        assert result.val().isInside((0, 0, z_mid - 1)), \
-            f"Point below cutting plane should be inside the solid"
+        # 9. Single connected solid
+        solids_count = result.solids().size()
+        assert solids_count == 1, \
+            f"Expected 1 solid, got {solids_count}"
     
-        print(f"✓ Cylinder: r={r}, d={d}, h={h}")
-        print(f"✓ Full volume: {full_vol:.2f}, Expected 2/3: {expected_vol:.2f}, Actual: {actual_vol:.2f}")
-        print(f"✓ Tilt angle: {alpha_deg:.2f}°")
-        print(f"✓ Bounding box: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
-        print(f"✓ Center of mass: ({com.x:.2f}, {com.y:.2f}, {com.z:.2f})")
-        print(f"✓ Planar faces: {planar_faces}, Cylindrical faces: {cyl_faces}")
+        print(f"\n[Final verification] All assertions PASSED")
+        print(f"[Final verification] r={r}, d={d}, h={h} (h=2*d: {'YES' if h==2*d else 'NO'})")
+        print(f"[Final verification] Volume remaining: {vol_final:.3f} ({vol_final/expected_vol*100:.1f}%)")
+        print(f"[Final verification] Volume removed:   {expected_vol-vol_final:.3f} ({(expected_vol-vol_final)/expected_vol*100:.1f}%)")
+        print(f"[Final verification] K={K:.4f}, dist={dist:.4f}, alpha={alpha_deg:.4f} deg")
     
         return result
     
@@ -222,4 +227,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00036518/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00036518/gpt_generated.stl')

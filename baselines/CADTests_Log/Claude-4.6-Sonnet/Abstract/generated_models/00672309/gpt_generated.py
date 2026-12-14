@@ -4,126 +4,161 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import numpy as np
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         outer_radius = 20.0
-        inner_radius = 10.0   # ~half of outer
         height = 15.0
-        channel_size = 6.0    # square side length
+        inner_radius = 10.0   # ~half of outer radius
+        channel_size = 6.0    # square channel side length
     
-        # --- Step 1: Create cylinder by extruding a circle ---
+        # --- Step 1: Create base cylinder ---
+        # Draw a circle on XY plane and extrude upward
         result = cq.Workplane("XY").circle(outer_radius).extrude(height)
     
-        # --- Step 2: Cut central hole using cutThruAll for reliability ---
-        result = (
-            result
-            .faces(">Z").workplane()
-            .circle(inner_radius)
-            .cutThruAll()
-        )
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        expected_vol = math.pi * outer_radius**2 * height
+        actual_vol = result.val().Volume()
+        print(f"[Step 1 - Base Cylinder] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Base Cylinder] Expected bbox: x={2*outer_radius:.2f}, y={2*outer_radius:.2f}, z={height:.2f}")
+        print(f"[Step 1 - Base Cylinder] Volume: {actual_vol:.2f}, Expected: {expected_vol:.2f}")
+        print(f"[Step 1 - Base Cylinder] Face count: {result.faces().size()} (expected: 3 for cylinder: top, bottom, side)")
+        print(f"[Step 1 - Base Cylinder] {'PASS' if abs(bb.xlen - 2*outer_radius) < 0.1 and abs(bb.zlen - height) < 0.1 else 'MISMATCH: bbox wrong'}")
+        print(f"[Step 1 - Base Cylinder] Volume {'PASS' if abs(actual_vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
     
-        # --- Step 3: Create channel - small square connected to outer edge, cut through height ---
-        # Square of side channel_size, centered at (outer_radius, 0) so it straddles the outer wall
-        # Half of the square (3mm) is inside the cylinder, creating a slot/channel
+        # --- Step 2: Cut center hole (inner circle, radius ~half of outer) ---
+        result = result.faces(">Z").workplane().circle(inner_radius).cutThruAll()
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        hole_vol = math.pi * inner_radius**2 * height
+        expected_vol_after_hole = math.pi * outer_radius**2 * height - hole_vol
+        actual_vol = result.val().Volume()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Center Hole] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Center Hole] Volume: {actual_vol:.2f}, Expected: {expected_vol_after_hole:.2f}")
+        print(f"[Step 2 - Center Hole] Cylindrical faces: {cyl_faces} (expected: 2 — outer and inner)")
+        print(f"[Step 2 - Center Hole] Planar faces: {result.faces('%Plane').size()} (expected: 2 — top and bottom annular rings)")
+        print(f"[Step 2 - Center Hole] Volume {'PASS' if abs(actual_vol - expected_vol_after_hole) / expected_vol_after_hole < 0.01 else 'MISMATCH'}")
+    
+        # --- Step 3: Cut channel along height ---
+        # A small square (channel_size x channel_size) centered at the outer edge (x=outer_radius, y=0)
+        # This cuts into the cylinder wall from the outside, creating a channel along the full height.
+        # The square spans x=(outer_radius - channel_size/2) to x=(outer_radius + channel_size/2)
+        # and y=(-channel_size/2) to y=(channel_size/2).
+        # Only the part overlapping the cylinder is actually cut.
         result = (
-            result
-            .faces(">Z").workplane()
-            .center(outer_radius, 0.0)
+            result.faces(">Z").workplane()
+            .center(outer_radius, 0)
             .rect(channel_size, channel_size)
             .cutThruAll()
         )
     
-        # --- Final object verification ---
-        TOL = 0.1
-    
-        # Bounding box checks
+        # --- Debug: Step 3 ---
         bb = result.val().BoundingBox()
-    
-        # The channel cut is centered at x=outer_radius, spanning y=-channel_size/2..+channel_size/2.
-        # This removes the outermost part of the cylinder in that y-range.
-        # The new xmax is the cylinder arc at y=±(channel_size/2):
-        #   xmax = sqrt(outer_radius² - (channel_size/2)²)
-        expected_xmax = math.sqrt(outer_radius**2 - (channel_size / 2)**2)  # ~19.774
-        assert abs(bb.xmin - (-outer_radius)) < TOL, \
-            f"xmin expected {-outer_radius}, got {bb.xmin}"
-        assert abs(bb.xmax - expected_xmax) < TOL, \
-            f"xmax expected {expected_xmax:.4f}, got {bb.xmax}"
-    
-        # Y extent: cylinder goes from -outer_radius to +outer_radius (channel is symmetric in Y)
-        assert abs(bb.ymin - (-outer_radius)) < TOL, \
-            f"ymin expected {-outer_radius}, got {bb.ymin}"
-        assert abs(bb.ymax - outer_radius) < TOL, \
-            f"ymax expected {outer_radius}, got {bb.ymax}"
-    
-        # Z extent: 0 to height
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"zmin expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - height) < TOL, \
-            f"zmax expected {height}, got {bb.zmax}"
-    
-        # Volume check:
-        cyl_vol = math.pi * outer_radius**2 * height        # ~18849.6
-        hole_vol = math.pi * inner_radius**2 * height       # ~4712.4
         actual_vol = result.val().Volume()
     
-        # Volume must be less than full cylinder (cuts remove material)
-        assert actual_vol < cyl_vol - TOL, \
-            f"Volume should be less than full cylinder {cyl_vol:.2f}, got {actual_vol:.2f}"
-        # Volume must be less than cylinder minus hole (channel also removes material)
-        assert actual_vol < (cyl_vol - hole_vol) - TOL, \
-            f"Volume should be less than cylinder-hole {cyl_vol - hole_vol:.2f}, got {actual_vol:.2f}"
-        # Volume must be positive
-        assert actual_vol > 0, \
-            f"Volume should be positive, got {actual_vol}"
+        # After the channel cut, the solid's xmax is determined by the cylinder's circular boundary
+        # at y = ±channel_size/2. At those y-values, the cylinder edge is at:
+        # x = sqrt(outer_radius^2 - (channel_size/2)^2)
+        x_at_channel_wall = math.sqrt(outer_radius**2 - (channel_size / 2)**2)
+        expected_xlen = outer_radius + x_at_channel_wall  # xmin=-outer_radius, xmax=x_at_channel_wall
+        expected_ylen = 2 * outer_radius  # unchanged
+        expected_zlen = height
     
-        # Check cylindrical faces exist (outer cylinder wall + inner hole wall = at least 2)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 2, \
-            f"Expected at least 2 cylindrical faces (outer + inner hole), got {cyl_faces}"
+        print(f"[Step 3 - Channel] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 3 - Channel] Expected bbox: x≈{expected_xlen:.2f}, y={expected_ylen:.2f}, z={expected_zlen:.2f}")
+        print(f"[Step 3 - Channel] Volume: {actual_vol:.2f}")
+        print(f"[Step 3 - Channel] Volume should be less than step2 volume ({expected_vol_after_hole:.2f})")
+        print(f"[Step 3 - Channel] Face count: {result.faces().size()}")
+        print(f"[Step 3 - Channel] Cylindrical faces: {result.faces('%Cylinder').size()}")
+        print(f"[Step 3 - Channel] Planar faces: {result.faces('%Plane').size()}")
+        print(f"[Step 3 - Channel] xlen {'PASS' if abs(bb.xlen - expected_xlen) < 0.5 else 'MISMATCH'}")
+        print(f"[Step 3 - Channel] Volume reduced {'PASS' if actual_vol < expected_vol_after_hole else 'MISMATCH'}")
     
-        # Check planar faces exist (top, bottom, channel walls, etc.)
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 4, \
-            f"Expected at least 4 planar faces, got {planar_faces}"
+        # Point containment checks
+        solid_shape = result.val()
     
-        # Check the hole: center point should NOT be inside the solid
-        center_point = (0.0, 0.0, height / 2)
-        assert not result.val().isInside(center_point), \
-            f"Center point {center_point} should be in the hole (not in solid)"
+        # Point at outer edge along channel axis (x=outer_radius, y=0) — should NOT be inside solid (channel cut)
+        channel_center_point = (outer_radius, 0, height / 2)
+        point_in_channel = solid_shape.isInside(channel_center_point)
+        print(f"[Step 3 - Channel] Point at outer edge {channel_center_point} inside solid: {point_in_channel} (expected: False — channel cut)")
     
-        # Check a point on the cylinder body IS inside the solid
-        # x=15, y=0 is inside cylinder, outside hole, but check if it's in the channel
-        # Channel spans x=17..23, y=-3..3 — so x=15 is outside channel
-        body_point = (15.0, 0.0, height / 2)
-        assert result.val().isInside(body_point), \
-            f"Body point {body_point} should be inside the solid"
+        # Point in the solid wall (away from channel) — should be inside solid
+        wall_point = (0, outer_radius * 0.75, height / 2)
+        point_in_wall = solid_shape.isInside(wall_point)
+        print(f"[Step 3 - Channel] Point in wall {wall_point} inside solid: {point_in_wall} (expected: True)")
     
-        # Check channel cut: point inside channel region should NOT be in solid
-        # Channel square centered at x=20, spans x=17..23, y=-3..3
-        # x=19, y=0 is inside the channel cut (inside cylinder boundary)
-        channel_point = (outer_radius - 1.0, 0.0, height / 2)  # x=19, y=0
-        assert not result.val().isInside(channel_point), \
-            f"Channel point {channel_point} should be in the channel (not in solid)"
+        # Center of cylinder (in hole) — should NOT be inside solid
+        center_point = (0, 0, height / 2)
+        point_in_center = solid_shape.isInside(center_point)
+        print(f"[Step 3 - Channel] Point at center {center_point} inside solid: {point_in_center} (expected: False — hole)")
     
-        # Check a point between hole and channel is solid
-        # At x=15, y=5 — inside cylinder, outside hole, outside channel
-        solid_check = (15.0, 5.0, height / 2)
-        assert result.val().isInside(solid_check), \
-            f"Point {solid_check} should be inside the solid body"
+        # --- Final object verification ---
+        TOL = 0.5  # slightly relaxed for curved geometry bounding box
+        bb = result.val().BoundingBox()
     
-        print(f"All assertions passed!")
-        print(f"Bounding box: x=[{bb.xmin:.2f}, {bb.xmax:.2f}], "
-              f"y=[{bb.ymin:.2f}, {bb.ymax:.2f}], z=[{bb.zmin:.2f}, {bb.zmax:.2f}]")
-        print(f"Volume: {actual_vol:.2f} mm³  (cyl={cyl_vol:.2f}, hole={hole_vol:.2f})")
-        print(f"Cylindrical faces: {cyl_faces}, Planar faces: {planar_faces}")
+        # After channel cut, xmax of solid = sqrt(R^2 - (channel_size/2)^2) because the
+        # channel removes the rightmost part of the cylinder. xmin = -outer_radius.
+        x_at_channel_wall = math.sqrt(outer_radius**2 - (channel_size / 2)**2)
+        expected_xlen = outer_radius + x_at_channel_wall
+        assert abs(bb.xlen - expected_xlen) < TOL, \
+            f"BBox xlen: expected {expected_xlen:.2f}, got {bb.xlen:.2f}"
     
+        # Y bounding box: symmetric, channel is along X axis so Y is still ±outer_radius
+        assert abs(bb.ylen - 2 * outer_radius) < TOL, \
+            f"BBox ylen: expected {2*outer_radius:.2f}, got {bb.ylen:.2f}"
+    
+        # Z bounding box: should be the cylinder height
+        assert abs(bb.zlen - height) < TOL, \
+            f"BBox zlen: expected {height:.2f}, got {bb.zlen:.2f}"
+    
+        # Volume: should be less than the annular cylinder (hole + channel removed)
+        annular_vol = math.pi * (outer_radius**2 - inner_radius**2) * height
+        assert result.val().Volume() < annular_vol, \
+            f"Volume should be less than annular cylinder {annular_vol:.2f}, got {result.val().Volume():.2f}"
+        assert result.val().Volume() > 0, \
+            f"Volume must be positive, got {result.val().Volume():.2f}"
+    
+        # Cylindrical faces: at least 2 (outer cylinder surface + inner hole surface)
+        cyl_face_count = result.faces("%Cylinder").size()
+        assert cyl_face_count >= 2, \
+            f"Expected at least 2 cylindrical faces, got {cyl_face_count}"
+    
+        # Planar faces: top and bottom (each may be split by channel) + channel walls
+        planar_face_count = result.faces("%Plane").size()
+        assert planar_face_count >= 4, \
+            f"Expected at least 4 planar faces (top, bottom, channel walls), got {planar_face_count}"
+    
+        # Point containment checks
+        solid_shape = result.val()
+    
+        # Center of cylinder (in hole) — should NOT be inside solid
+        assert not solid_shape.isInside((0, 0, height / 2)), \
+            "Center point should be inside the hole (not in solid)"
+    
+        # Point in the solid wall — should be inside solid
+        assert solid_shape.isInside((0, outer_radius * 0.75, height / 2)), \
+            "Point in cylinder wall should be inside solid"
+    
+        # Point at outer edge along channel axis — should NOT be inside solid (channel cut)
+        assert not solid_shape.isInside((outer_radius, 0, height / 2)), \
+            "Point at outer edge along channel should be cut (not in solid)"
+    
+        # Point deep inside the channel cut region — should NOT be inside solid
+        assert not solid_shape.isInside((outer_radius - 1.0, 0, height / 2)), \
+            "Point inside channel region should be cut (not in solid)"
+    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00672309/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00672309/gpt_generated.stl')

@@ -9,121 +9,100 @@ def create_cad()-> cq.Workplane:
     import numpy as np
     import cadquery as cq
     
-    def create_cad() -> cq.Workplane:
-        # --- Parameters (units as given) ---
-        length = 0.75
-        width = 0.340821
-        height = 0.031444
     
+    def create_cad() -> cq.Workplane:
+        # --- Parameters (units as given, treated as mm by CadQuery) ---
+        L = 0.75
+        W = 0.340821
+        H = 0.031444
         right_margin = 0.16366
         left_margin = 0.117823
+        off = 0.047166
     
-        offset = 0.047166  # inward offset for the hole
+        # --- Step 1: Outer trapezoid sketch on XY plane (Y centered, X from 0..L) ---
+        p0 = (0.0, -W / 2)  # bottom-left
+        p1 = (L, -W / 2)    # bottom-right
+        p2 = (L - right_margin, W / 2)  # top-right
+        p3 = (left_margin, W / 2)       # top-left
     
-        # --- Outer trapezoid geometry (in XY) ---
-        # Define trapezoid with bottom edge spanning full length at y=-width/2
-        # and top edge shortened by left/right margins at y=+width/2.
-        yb = -width / 2.0
-        yt =  width / 2.0
-    
-        p1 = (0.0, yb)                          # bottom-left
-        p2 = (length, yb)                       # bottom-right
-        p3 = (length - right_margin, yt)        # top-right
-        p4 = (left_margin, yt)                  # top-left
-    
-        # --- Inner trapezoid (offset inward by 'offset') ---
-        # For horizontal edges: move in by offset in Y and shrink in X by offset on both ends.
-        # For slanted edges: move the intersection points inward by offset along the edge normals.
-        # A robust/simple approach here: compute inner points by intersecting lines offset inward.
-        #
-        # We'll offset each of the 4 boundary lines inward by distance=offset and intersect them.
-    
-        def offset_line_inward(pA, pB, inward_ref, d):
-            """
-            Return (n, c) for the offset line in form n·(x,y)=c, where n is unit normal.
-            The line through pA->pB is offset by distance d toward inward_ref point.
-            """
-            ax, ay = pA
-            bx, by = pB
-            dx, dy = (bx - ax), (by - ay)
-    
-            # Two candidate unit normals
-            # n1 = ( -dy, dx ) normalized, n2 = -n1
-            L = math.hypot(dx, dy)
-            n1 = (-dy / L, dx / L)
-            n2 = (dy / L, -dx / L)
-    
-            # Choose normal that points toward inward_ref (i.e., inward_ref is on positive side)
-            # For line n·x = c, points with n·x > c are on the normal side.
-            c0_1 = n1[0] * ax + n1[1] * ay
-            c0_2 = n2[0] * ax + n2[1] * ay
-    
-            s1 = (n1[0] * inward_ref[0] + n1[1] * inward_ref[1]) - c0_1
-            s2 = (n2[0] * inward_ref[0] + n2[1] * inward_ref[1]) - c0_2
-    
-            if s1 >= 0:
-                n = n1
-                c0 = c0_1
-            else:
-                n = n2
-                c0 = c0_2
-    
-            # Offset inward: move line along +n by distance d => c = c0 + d
-            return n, c0 + d
-    
-        def intersect_lines(nc1, nc2):
-            (n1, c1) = nc1
-            (n2, c2) = nc2
-            a11, a12 = n1
-            a21, a22 = n2
-            det = a11 * a22 - a12 * a21
-            if abs(det) < 1e-12:
-                raise ValueError("Lines are parallel; cannot intersect.")
-            x = (c1 * a22 - a12 * c2) / det
-            y = (a11 * c2 - c1 * a21) / det
-            return (x, y)
-    
-        # Inward reference point: centroid-ish of outer trapezoid
-        inward_ref = ((p1[0] + p2[0] + p3[0] + p4[0]) / 4.0, (p1[1] + p2[1] + p3[1] + p4[1]) / 4.0)
-    
-        # Define boundary edges in CCW order: p1->p2->p3->p4->p1
-        e12 = (p1, p2)
-        e23 = (p2, p3)
-        e34 = (p3, p4)
-        e41 = (p4, p1)
-    
-        # Offset each edge inward
-        L12 = offset_line_inward(*e12, inward_ref=inward_ref, d=offset)
-        L23 = offset_line_inward(*e23, inward_ref=inward_ref, d=offset)
-        L34 = offset_line_inward(*e34, inward_ref=inward_ref, d=offset)
-        L41 = offset_line_inward(*e41, inward_ref=inward_ref, d=offset)
-    
-        # Intersections give inner polygon vertices (same order)
-        q1 = intersect_lines(L41, L12)  # near p1
-        q2 = intersect_lines(L12, L23)  # near p2
-        q3 = intersect_lines(L23, L34)  # near p3
-        q4 = intersect_lines(L34, L41)  # near p4
-    
-        # --- Build solid and cut hole ---
         outer = (
             cq.Workplane("XY")
-            .polyline([p1, p2, p3, p4])
+            .moveTo(*p0)
+            .lineTo(*p1)
+            .lineTo(*p2)
+            .lineTo(*p3)
             .close()
-            .extrude(height)
+            .extrude(H)
         )
     
-        result = (
-            outer
-            .faces(">Z").workplane()
-            .polyline([q1, q2, q3, q4])
+        # --- Step 2: Inner trapezoid cutter solid (offset inward by off) on same plane ---
+        i0 = (0.0 + off, -W / 2 + off)  # inner bottom-left
+        i1 = (L - off, -W / 2 + off)    # inner bottom-right
+        i2 = (L - right_margin - off, W / 2 - off)  # inner top-right
+        i3 = (left_margin + off, W / 2 - off)       # inner top-left
+    
+        cutter = (
+            cq.Workplane("XY")
+            .moveTo(*i0)
+            .lineTo(*i1)
+            .lineTo(*i2)
+            .lineTo(*i3)
             .close()
-            .cutThruAll()
+            .extrude(H)
         )
+    
+        # --- Step 3: Subtract cutter to create through-hole ---
+        result = outer.cut(cutter)
+    
+        # --- Final object verification ---
+        TOL = 1e-4
+    
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Overall size should match the outer prism extents
+        assert abs(bb.xlen - L) < TOL, f"Overall X length: expected {L}, got {bb.xlen}"
+        assert abs(bb.ylen - W) < TOL, f"Overall Y width: expected {W}, got {bb.ylen}"
+        assert abs(bb.zlen - H) < TOL, f"Overall Z height: expected {H}, got {bb.zlen}"
+    
+        # Verify Y extents are centered around 0 (this is the intended centering in the sketch)
+        assert abs(bb.ymin - (-W / 2)) < TOL, f"BoundingBox ymin: expected {-W/2}, got {bb.ymin}"
+        assert abs(bb.ymax - (W / 2)) < TOL, f"BoundingBox ymax: expected {W/2}, got {bb.ymax}"
+    
+        # Ensure single solid
+        assert result.solids().size() == 1, f"Solid count: expected 1, got {result.solids().size()}"
+    
+        # Face type sanity: planar faces should exist; cylindrical faces should be zero (no round holes)
+        assert result.faces("%Plane").size() >= 1, f"Planar face count: expected >=1, got {result.faces('%Plane').size()}"
+        assert result.faces("%Cylinder").size() == 0, f"Cylindrical face count: expected 0, got {result.faces('%Cylinder').size()}"
+    
+        # Volume check: volume = (outer trapezoid area - inner trapezoid area) * H
+        outer_top = L - left_margin - right_margin
+        outer_area = (L + outer_top) * 0.5 * W
+    
+        inner_bottom = L - 2 * off
+        inner_top = (L - left_margin - right_margin) - 2 * off
+        inner_height_y = W - 2 * off
+        inner_area = (inner_bottom + inner_top) * 0.5 * inner_height_y
+    
+        expected_vol = (outer_area - inner_area) * H
+        actual_vol = solid.Volume()
+        rel_err = abs(actual_vol - expected_vol) / expected_vol
+        assert rel_err < 2e-3, f"Volume: expected {expected_vol}, got {actual_vol} (rel err {rel_err})"
+    
+        # There should be exactly 2 horizontal faces (top and bottom), each planar and parallel to XY (|Z)
+        assert result.faces("|Z").size() == 2, f"Horizontal (|Z) faces: expected 2 (top+bottom), got {result.faces('|Z').size()}"
+    
+        # Top face should have 2 wires (outer boundary + hole boundary)
+        top = result.faces(">Z").val()
+        top_wire_count = cq.Workplane(obj=top).wires().size()
+        assert top_wire_count == 2, f"Top face wire count: expected 2 (outer + inner hole), got {top_wire_count}"
     
         return result
+    
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00985482/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_detailed_2/generation_20260227_130550/generated_models/00985482/gpt_generated.stl')

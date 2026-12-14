@@ -16,102 +16,129 @@ def create_cad()-> cq.Workplane:
         leg_side   = 0.060403
         leg_height = 0.75
     
-        # --- Step 1: Create table top centered at origin ---
-        # Table top spans Z: -top_height/2 to +top_height/2
+        # Table top is centered at origin: z from -top_height/2 to +top_height/2
+        top_z_bottom = -top_height / 2.0
+    
+        # Leg center positions in X,Y (inset from corners by half leg side)
+        leg_x_offset = top_length / 2.0 - leg_side / 2.0
+        leg_y_offset = top_width  / 2.0 - leg_side / 2.0
+    
+        # Leg center Z: top of leg at top_z_bottom, so center at top_z_bottom - leg_height/2
+        leg_z_center = top_z_bottom - leg_height / 2.0
+    
+        # --- Step 1: Create table top ---
         table_top = cq.Workplane("XY").box(top_length, top_width, top_height)
     
-        # --- Step 2: Compute leg corner positions ---
-        # Legs are placed at corners, inset by half leg width from table edge
-        # Leg center X: ±(top_length/2 - leg_side/2)
-        # Leg center Y: ±(top_width/2  - leg_side/2)
-        lx = top_length / 2 - leg_side / 2   # 0.571309
-        ly = top_width  / 2 - leg_side / 2   # 0.249159
+        # --- Debug: Step 1 ---
+        bb = table_top.val().BoundingBox()
+        vol = table_top.val().Volume()
+        expected_vol = top_length * top_width * top_height
+        print(f"[Step 1 - Table Top] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Table Top] Expected:    x={top_length:.6f}, y={top_width:.6f}, z={top_height:.6f}")
+        print(f"[Step 1 - Table Top] Volume: {vol:.8f}, Expected: {expected_vol:.8f}")
+        print(f"[Step 1 - Table Top] Faces: {table_top.faces().size()} (expected 6)")
+        print(f"[Step 1 - Table Top] {'PASS' if abs(bb.xlen - top_length) < 1e-4 and abs(bb.ylen - top_width) < 1e-4 and abs(bb.zlen - top_height) < 1e-4 else 'MISMATCH: dimensions wrong'}")
     
-        # Leg top face is flush with table top bottom face
-        # Table top bottom Z = -top_height/2
-        # Leg is centered at Z = -top_height/2 - leg_height/2
-        leg_z_center = -top_height / 2 - leg_height / 2
-    
-        # --- Step 3: Create four legs and union with table top ---
-        corners = [
-            ( lx,  ly),
-            ( lx, -ly),
-            (-lx,  ly),
-            (-lx, -ly),
+        # --- Step 2: Create four legs ---
+        leg_positions = [
+            ( leg_x_offset,  leg_y_offset, leg_z_center),
+            (-leg_x_offset,  leg_y_offset, leg_z_center),
+            ( leg_x_offset, -leg_y_offset, leg_z_center),
+            (-leg_x_offset, -leg_y_offset, leg_z_center),
         ]
     
+        legs = []
+        for i, (lx, ly, lz) in enumerate(leg_positions):
+            leg = cq.Workplane("XY").box(leg_side, leg_side, leg_height).translate((lx, ly, lz))
+            legs.append(leg)
+            bb_l = leg.val().BoundingBox()
+            print(f"[Step 2 - Leg {i+1}] Center approx: ({lx:.5f}, {ly:.5f}, {lz:.5f})")
+            print(f"[Step 2 - Leg {i+1}] BBox: x={bb_l.xlen:.5f}, y={bb_l.ylen:.5f}, z={bb_l.zlen:.5f}")
+            print(f"[Step 2 - Leg {i+1}] zmin={bb_l.zmin:.5f}, zmax={bb_l.zmax:.5f}")
+            print(f"[Step 2 - Leg {i+1}] Expected zmax={top_z_bottom:.6f}")
+            print(f"[Step 2 - Leg {i+1}] {'PASS' if abs(bb_l.zmax - top_z_bottom) < 1e-4 else 'MISMATCH: leg top not at table bottom'}")
+    
+        # --- Step 3: Union all parts ---
         result = table_top
-        for (cx, cy) in corners:
-            leg = (
-                cq.Workplane("XY")
-                .box(leg_side, leg_side, leg_height,
-                     centered=(True, True, True))
-                .translate((cx, cy, leg_z_center))
-            )
+        for leg in legs:
             result = result.union(leg)
     
-        # --- Final object verification ---
-        TOL = 1e-3
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        top_vol = top_length * top_width * top_height
+        leg_vol = leg_side * leg_side * leg_height
+        expected_total_vol = top_vol + 4 * leg_vol
+        print(f"[Step 3 - Union] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 3 - Union] Expected xlen={top_length:.6f}, ylen={top_width:.6f}")
+        expected_zlen = top_height + leg_height
+        print(f"[Step 3 - Union] Expected zlen={expected_zlen:.6f}")
+        print(f"[Step 3 - Union] Volume: {vol:.8f}, Expected: {expected_total_vol:.8f}")
+        print(f"[Step 3 - Union] Faces: {result.faces().size()}")
+        print(f"[Step 3 - Union] Solids: {result.solids().size()}")
+        print(f"[Step 3 - Union] BBox PASS: {'PASS' if abs(bb.xlen - top_length) < 1e-4 and abs(bb.ylen - top_width) < 1e-4 else 'MISMATCH'}")
+        print(f"[Step 3 - Union] ZLen PASS: {'PASS' if abs(bb.zlen - expected_zlen) < 1e-4 else 'MISMATCH'}")
+        print(f"[Step 3 - Union] Volume PASS: {'PASS' if abs(vol - expected_total_vol) / expected_total_vol < 0.01 else 'MISMATCH'}")
     
+        # --- Final object verification ---
+        TOL = 1e-4
         bb = result.val().BoundingBox()
     
         # Overall bounding box
-        expected_xlen = top_length   # 1.20302
-        expected_ylen = top_width    # 0.55872
-        expected_zlen = top_height + leg_height  # 0.020134 + 0.75 = 0.770134
-    
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen}, got {bb.ylen}"
+        assert abs(bb.xlen - top_length) < TOL, \
+            f"X length: expected {top_length}, got {bb.xlen}"
+        assert abs(bb.ylen - top_width) < TOL, \
+            f"Y width: expected {top_width}, got {bb.ylen}"
+        expected_zlen = top_height + leg_height
         assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen}, got {bb.zlen}"
+            f"Z height: expected {expected_zlen}, got {bb.zlen}"
     
-        # Z extents: top of table top at +top_height/2, bottom of legs at -top_height/2 - leg_height
-        expected_zmax = top_height / 2
-        expected_zmin = -top_height / 2 - leg_height
-        assert abs(bb.zmax - expected_zmax) < TOL, \
-            f"Z max: expected {expected_zmax}, got {bb.zmax}"
+        # Z extents: bottom of legs to top of table top
+        expected_zmin = -(top_height / 2.0 + leg_height)
+        expected_zmax = top_height / 2.0
         assert abs(bb.zmin - expected_zmin) < TOL, \
-            f"Z min: expected {expected_zmin}, got {bb.zmin}"
+            f"Z min: expected {expected_zmin:.6f}, got {bb.zmin:.6f}"
+        assert abs(bb.zmax - expected_zmax) < TOL, \
+            f"Z max: expected {expected_zmax:.6f}, got {bb.zmax:.6f}"
     
-        # Volume check
-        top_vol  = top_length * top_width * top_height
-        leg_vol  = leg_side * leg_side * leg_height
-        total_vol = top_vol + 4 * leg_vol
-        computed_vol = result.val().Volume()
-        assert abs(computed_vol - total_vol) / total_vol < 0.01, \
-            f"Volume: expected ~{total_vol:.6f}, got {computed_vol:.6f}"
+        # Volume check (legs don't overlap with top since they're below)
+        top_vol = top_length * top_width * top_height
+        leg_vol = leg_side * leg_side * leg_height
+        expected_total_vol = top_vol + 4 * leg_vol
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_total_vol) / expected_total_vol < 0.01, \
+            f"Volume: expected ~{expected_total_vol:.6f}, got {actual_vol:.6f}"
     
-        # The table should have exactly 1 solid (all unioned)
+        # Should be a single solid after union
         assert result.solids().size() == 1, \
             f"Expected 1 solid, got {result.solids().size()}"
     
-        # Top face: the table top's upper face should be at zmax
-        top_faces = result.faces(">Z")
-        assert top_faces.size() >= 1, "Expected at least one top face"
-        top_face_z = top_faces.val().Center().z
-        assert abs(top_face_z - expected_zmax) < TOL, \
-            f"Top face Z center: expected {expected_zmax}, got {top_face_z}"
+        # Leg top faces should align with table bottom
+        for i, (lx, ly, lz) in enumerate(leg_positions):
+            leg_bb = legs[i].val().BoundingBox()
+            assert abs(leg_bb.zmax - top_z_bottom) < TOL, \
+                f"Leg {i+1} top z: expected {top_z_bottom:.6f}, got {leg_bb.zmax:.6f}"
     
-        # Bottom faces: legs' bottom faces at zmin
-        bottom_faces = result.faces("<Z")
-        assert bottom_faces.size() >= 1, "Expected at least one bottom face"
+        # Check that a point inside the table top is inside the solid
+        center_top = (0.0, 0.0, 0.0)
+        assert result.val().isInside(center_top), \
+            "Center of table top should be inside the solid"
     
-        # Center of mass should be near X=0, Y=0 (symmetric table)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y should be ~0, got {com.y}"
+        # Check that a point inside a leg is inside the solid
+        leg_interior = (leg_x_offset, leg_y_offset, leg_z_center)
+        assert result.val().isInside(leg_interior), \
+            f"Point inside leg 1 should be inside the solid: {leg_interior}"
     
-        print("All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.5f} x {bb.ylen:.5f} x {bb.zlen:.5f}")
-        print(f"  Volume: {computed_vol:.6f} (expected {total_vol:.6f})")
-        print(f"  Center of mass: ({com.x:.5f}, {com.y:.5f}, {com.z:.5f})")
+        # Check that a point outside is NOT inside the solid
+        outside_point = (0.0, 0.0, top_height / 2.0 + 0.1)
+        assert not result.val().isInside(outside_point), \
+            "Point above table top should NOT be inside the solid"
     
+        print("[Final Verification] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00001817/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00001817/gpt_generated.stl')

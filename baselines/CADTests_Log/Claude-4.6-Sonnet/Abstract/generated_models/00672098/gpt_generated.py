@@ -4,128 +4,157 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import numpy as np
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        outer_width   = 60.0   # total width of the U
-        outer_height  = 40.0   # total height of the U
-        wall_thick    = 10.0   # thickness of left/right arms and bottom bar
-        extrude_depth =  5.0   # small extrusion depth (Z)
+        outer_width   = 40.0   # total width of U
+        outer_height  = 30.0   # total height of U
+        wall_thick    = 10.0   # left/right arm thickness
+        base_thick    = 10.0   # bottom bar thickness
+        extrude_depth =  5.0   # extrusion depth (small amount)
     
-        # Derived dimensions
-        inner_width  = outer_width  - 2 * wall_thick   # 40 mm  (notch width)
-        inner_height = outer_height - wall_thick        # 30 mm  (notch depth from top)
+        # Derived
+        half_w       = outer_width  / 2.0   # 20
+        half_h       = outer_height / 2.0   # 15
+        inner_half_w = half_w - wall_thick  # 10  (inner notch half-width)
+        inner_top_y  = half_h               # 15  (notch opens at top)
+        inner_bot_y  = -half_h + base_thick # -5  (notch bottom = base thickness from bottom)
     
-        hw = outer_width  / 2   # 30  (half outer width)
-        hh = outer_height / 2   # 20  (half outer height)
-        iw = inner_width  / 2   # 20  (half inner width)
-        ih = inner_height        # 30  (notch depth)
-    
-        # --- Step 1: Define the 8-vertex U-profile (CCW, centered at origin) ---
-        #
-        #   7----2
-        #   |    |
-        #   6  3 |   <- top of arms
-        #   |  | |
-        #   5  4 |   <- inner bottom (hh - ih = -10)
-        #   |    |
-        #   0----1   <- bottom
-        #
-        pts = [
-            (-hw, -hh),        # 0: bottom-left
-            ( hw, -hh),        # 1: bottom-right
-            ( hw,  hh),        # 2: top-right outer
-            ( iw,  hh),        # 3: top-right inner (step left)
-            ( iw,  hh - ih),   # 4: inner bottom-right  (= -10)
-            (-iw,  hh - ih),   # 5: inner bottom-left   (= -10)
-            (-iw,  hh),        # 6: top-left inner (step right)
-            (-hw,  hh),        # 7: top-left outer
-        ]
-    
-        # --- Step 2: Build the closed wire and extrude ---
-        result = (
+        # --- Step 1: Draw the U-shaped 2D profile ---
+        # 8 vertices traced counter-clockwise:
+        #   (-20,-15) → (20,-15) → (20,15) → (10,15) → (10,-5) → (-10,-5) → (-10,15) → (-20,15) → close
+        # This gives 8 line segments → 8 side faces after extrusion + 2 flat faces = 10 total
+        u_profile = (
             cq.Workplane("XY")
-            .moveTo(*pts[0])
-            .lineTo(*pts[1])
-            .lineTo(*pts[2])
-            .lineTo(*pts[3])
-            .lineTo(*pts[4])
-            .lineTo(*pts[5])
-            .lineTo(*pts[6])
-            .lineTo(*pts[7])
+            .moveTo(-half_w, -half_h)            # bottom-left corner
+            .lineTo( half_w, -half_h)            # bottom-right corner
+            .lineTo( half_w,  half_h)            # top-right corner
+            .lineTo( inner_half_w,  half_h)      # inner top-right
+            .lineTo( inner_half_w,  inner_bot_y) # inner bottom-right
+            .lineTo(-inner_half_w,  inner_bot_y) # inner bottom-left
+            .lineTo(-inner_half_w,  half_h)      # inner top-left
+            .lineTo(-half_w,  half_h)            # top-left corner
             .close()
-            .extrude(extrude_depth)
         )
     
-        # -----------------------------------------------------------------------
+        # --- Debug: Step 1 ---
+        wire = u_profile.val()
+        print(f"[Step 1 - U Profile Wire] Type: {type(wire)}")
+        bb = wire.BoundingBox()
+        print(f"[Step 1 - U Profile Wire] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - U Profile Wire] Expected: xlen=40, ylen=30, zlen~0")
+        print(f"[Step 1 - U Profile Wire] {'PASS' if abs(bb.xlen - 40) < 0.1 and abs(bb.ylen - 30) < 0.1 else 'MISMATCH: wire dimensions wrong'}")
+    
+        # --- Step 2: Extrude the U-shaped profile ---
+        result = u_profile.extrude(extrude_depth)
+    
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected: xlen=40, ylen=30, zlen={extrude_depth}")
+        print(f"[Step 2 - Extrude] {'PASS' if abs(bb2.xlen - 40) < 0.1 and abs(bb2.ylen - 30) < 0.1 and abs(bb2.zlen - extrude_depth) < 0.1 else 'MISMATCH: extrude dimensions wrong'}")
+    
+        # Volume check: U-shape area = outer_rect - inner_notch
+        outer_area   = outer_width * outer_height                        # 40 * 30 = 1200
+        inner_area   = (2 * inner_half_w) * (inner_top_y - inner_bot_y) # 20 * 20 = 400
+        u_area       = outer_area - inner_area                           # 800
+        expected_vol = u_area * extrude_depth                            # 800 * 5 = 4000
+        actual_vol   = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {actual_vol:.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 2 - Extrude] {'PASS' if abs(actual_vol - expected_vol) < 1.0 else 'MISMATCH: volume wrong'}")
+    
+        # Face count reasoning:
+        #   The U profile has 8 line segments → 8 rectangular side faces
+        #   + 1 bottom face + 1 top face = 10 faces total
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count} (expected: 10)")
+        print(f"[Step 2 - Extrude] {'PASS' if face_count == 10 else 'MISMATCH: face count wrong'}")
+    
+        edge_count = result.edges().size()
+        print(f"[Step 2 - Extrude] Edge count: {edge_count} (expected: 24 = 8 top + 8 bottom + 8 vertical)")
+        print(f"[Step 2 - Extrude] {'PASS' if edge_count == 24 else 'MISMATCH: edge count wrong'}")
+    
+        vertex_count = result.vertices().size()
+        print(f"[Step 2 - Extrude] Vertex count: {vertex_count} (expected: 16 = 8 top + 8 bottom)")
+        print(f"[Step 2 - Extrude] {'PASS' if vertex_count == 16 else 'MISMATCH: vertex count wrong'}")
+    
         # --- Final object verification ---
-        # -----------------------------------------------------------------------
-        TOL = 0.01
-        solid = result.val()
+        TOL = 0.1
     
-        # 1. Bounding box dimensions
-        bb = solid.BoundingBox()
-        assert abs(bb.xlen - outer_width)   < TOL, \
-            f"X extent: expected {outer_width}, got {bb.xlen}"
-        assert abs(bb.ylen - outer_height)  < TOL, \
-            f"Y extent: expected {outer_height}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_depth) < TOL, \
-            f"Z extent: expected {extrude_depth}, got {bb.zlen}"
+        # Bounding box
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - outer_width) < TOL, \
+            f"X extent: expected {outer_width}, got {bb_final.xlen:.4f}"
+        assert abs(bb_final.ylen - outer_height) < TOL, \
+            f"Y extent: expected {outer_height}, got {bb_final.ylen:.4f}"
+        assert abs(bb_final.zlen - extrude_depth) < TOL, \
+            f"Z extent (extrude depth): expected {extrude_depth}, got {bb_final.zlen:.4f}"
     
-        # 2. Volume: (outer rect - inner notch) × depth
-        outer_area   = outer_width * outer_height   # 60 × 40 = 2400
-        inner_area   = inner_width * inner_height   # 40 × 30 = 1200
-        expected_vol = (outer_area - inner_area) * extrude_depth  # 6000
-        actual_vol   = solid.Volume()
-        assert abs(actual_vol - expected_vol) < 1.0, \
-            f"Volume: expected {expected_vol}, got {actual_vol:.4f}"
+        # Volume
+        outer_area   = outer_width * outer_height
+        inner_area   = (2 * inner_half_w) * (inner_top_y - inner_bot_y)
+        u_area       = outer_area - inner_area
+        expected_vol = u_area * extrude_depth
+        actual_vol   = result.val().Volume()
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # 3. Face count: 2 flat (top/bottom) + 8 side faces = 10
-        n_faces = result.faces().size()
-        assert n_faces == 10, \
-            f"Face count: expected 10, got {n_faces}"
+        # Face count: 8 side faces + 1 top + 1 bottom = 10
+        assert result.faces().size() == 10, \
+            f"Face count: expected 10, got {result.faces().size()}"
     
-        # 4. Exactly one top face and one bottom face
-        assert result.faces(">Z").size() == 1, \
-            "Should have exactly 1 top face (max Z)"
-        assert result.faces("<Z").size() == 1, \
-            "Should have exactly 1 bottom face (min Z)"
+        # Edge count: 8 top + 8 bottom + 8 vertical = 24
+        assert result.edges().size() == 24, \
+            f"Edge count: expected 24, got {result.edges().size()}"
     
-        # 5. Vertical edges (parallel to Z): 8 corners → 8 vertical edges
-        n_vert_edges = result.edges("|Z").size()
-        assert n_vert_edges == 8, \
-            f"Vertical edges: expected 8, got {n_vert_edges}"
+        # Vertex count: 8 top + 8 bottom = 16
+        assert result.vertices().size() == 16, \
+            f"Vertex count: expected 16, got {result.vertices().size()}"
     
-        # 6. Total edges: 8 top + 8 bottom + 8 vertical = 24
-        n_edges = result.edges().size()
-        assert n_edges == 24, \
-            f"Edge count: expected 24, got {n_edges}"
+        # Top and bottom faces exist
+        assert result.faces(">Z").size() >= 1, "No top face found"
+        assert result.faces("<Z").size() >= 1, "No bottom face found"
     
-        # 7. Total vertices: 8 top + 8 bottom = 16
-        n_verts = result.vertices().size()
-        assert n_verts == 16, \
-            f"Vertex count: expected 16, got {n_verts}"
+        # All faces are planar (no cylinders in a rectangular U)
+        assert result.faces("%Plane").size() == 10, \
+            f"All faces should be planar: expected 10, got {result.faces('%Plane').size()}"
     
-        # 8. Containment: point inside the bottom bar should be inside the solid
-        bottom_bar_pt = (0.0, -hh + wall_thick / 2, extrude_depth / 2)
-        assert solid.isInside(bottom_bar_pt), \
-            f"Point {bottom_bar_pt} should be inside the bottom bar of the U"
+        # The solid is a single connected body
+        assert result.solids().size() == 1, \
+            f"Expected 1 solid, got {result.solids().size()}"
     
-        # 9. Containment: point inside the notch should be OUTSIDE the solid
-        notch_pt = (0.0, hh - ih / 2, extrude_depth / 2)
-        assert not solid.isInside(notch_pt), \
-            f"Point {notch_pt} should be outside (inside the open notch of the U)"
-    
-        # 10. Symmetry: center of mass X should be 0 (left-right symmetric U)
-        com = cq.Shape.centerOfMass(solid)
+        # Center of mass: x=0 (symmetric left-right), z=extrude_depth/2 (symmetric top-bottom)
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"[Final] Center of mass: x={com.x:.4f}, y={com.y:.4f}, z={com.z:.4f}")
         assert abs(com.x) < TOL, \
-            f"Center of mass X should be 0 (symmetric U), got {com.x:.6f}"
+            f"CoM X should be ~0 (symmetric), got {com.x:.4f}"
+        assert abs(com.z - extrude_depth / 2.0) < TOL, \
+            f"CoM Z should be ~{extrude_depth/2.0}, got {com.z:.4f}"
     
-        # 11. Center of mass Z should be at mid-depth
-        assert abs(com.z - extrude_depth / 2) < TOL, \
-            f"Center of mass Z should be {extrude_depth/2}, got {com.z:.6f}"
+        # Check that the notch opening is actually open (point inside notch gap is outside solid)
+        notch_test_point = cq.Vector(0, 10, extrude_depth / 2.0)
+        is_inside = result.val().isInside(notch_test_point)
+        print(f"[Final] Point in notch {(notch_test_point.x, notch_test_point.y, notch_test_point.z)} isInside: {is_inside} (expected: False)")
+        assert not is_inside, \
+            f"Notch point should be OUTSIDE the solid, but isInside returned True"
+    
+        # Check that a point in the solid body (left arm) is inside
+        arm_test_point = cq.Vector(-15, 0, extrude_depth / 2.0)
+        is_arm_inside = result.val().isInside(arm_test_point)
+        print(f"[Final] Point in left arm {(arm_test_point.x, arm_test_point.y, arm_test_point.z)} isInside: {is_arm_inside} (expected: True)")
+        assert is_arm_inside, \
+            f"Left arm point should be INSIDE the solid, but isInside returned False"
+    
+        # Check that a point in the bottom bar is inside
+        base_test_point = cq.Vector(0, -10, extrude_depth / 2.0)
+        is_base_inside = result.val().isInside(base_test_point)
+        print(f"[Final] Point in base bar {(base_test_point.x, base_test_point.y, base_test_point.z)} isInside: {is_base_inside} (expected: True)")
+        assert is_base_inside, \
+            f"Base bar point should be INSIDE the solid, but isInside returned False"
     
         return result
     
@@ -133,4 +162,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00672098/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00672098/gpt_generated.stl')

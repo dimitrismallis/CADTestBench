@@ -16,219 +16,212 @@ def create_cad()-> cq.Workplane:
         height = 0.031444
         right_margin = 0.16366
         left_margin = 0.117823
-        offset_dist = 0.047166
+        offset = 0.047166
+    
+        half_len = length / 2.0       # 0.375
+        half_wid = width / 2.0        # 0.170411 (approx)
     
         # --- Step 1: Define outer trapezoid vertices ---
-        half_len = length / 2.0
-        half_wid = width / 2.0
+        # Bottom edge: full width at y = -half_wid
+        # Top edge: inset by left_margin on left, right_margin on right at y = +half_wid
+        bl = (-half_len, -half_wid)                          # bottom-left
+        br = ( half_len, -half_wid)                          # bottom-right
+        tr = ( half_len - right_margin,  half_wid)           # top-right
+        tl = (-half_len + left_margin,   half_wid)           # top-left
     
-        # Vertices: bottom-left, bottom-right, top-right, top-left
-        bl = (-half_len, -half_wid)
-        br = (half_len, -half_wid)
-        tr = (half_len - right_margin, half_wid)
-        tl = (-half_len + left_margin, half_wid)
+        print(f"[Step 1 - Outer trapezoid vertices]")
+        print(f"  BL={bl}, BR={br}, TR={tr}, TL={tl}")
+        print(f"  Bottom width: {br[0]-bl[0]:.6f} (expected {length:.6f})")
+        print(f"  Top width: {tr[0]-tl[0]:.6f} (expected {length - left_margin - right_margin:.6f})")
+        print(f"  Height (y-span): {half_wid*2:.6f} (expected {width:.6f})")
     
-        outer_pts = [bl, br, tr, tl]
+        # --- Step 2: Build outer trapezoid solid ---
+        outer = (
+            cq.Workplane("XY")
+            .moveTo(bl[0], bl[1])
+            .lineTo(br[0], br[1])
+            .lineTo(tr[0], tr[1])
+            .lineTo(tl[0], tl[1])
+            .close()
+            .extrude(height)
+        )
     
-        # --- Step 2: Compute inner trapezoid by offsetting each edge inward ---
-        # We compute the inward offset of each edge line, then find intersections.
-        # 
-        # For each edge, compute the unit inward normal, then offset the line.
-        # "Inward" means toward the interior of the polygon.
-        # We determine inward direction by checking which side the centroid is on.
+        # --- Debug: Step 2 ---
+        bb = outer.val().BoundingBox()
+        vol = outer.val().Volume()
+        expected_vol_approx = 0.5 * (length + (length - left_margin - right_margin)) * width * height
+        print(f"\n[Step 2 - Outer solid]")
+        print(f"  BBox: x=[{bb.xmin:.4f},{bb.xmax:.4f}] y=[{bb.ymin:.4f},{bb.ymax:.4f}] z=[{bb.zmin:.4f},{bb.zmax:.4f}]")
+        print(f"  xlen={bb.xlen:.6f} (expected {length:.6f})")
+        print(f"  ylen={bb.ylen:.6f} (expected {width:.6f})")
+        print(f"  zlen={bb.zlen:.6f} (expected {height:.6f})")
+        print(f"  Volume: {vol:.8f} (expected approx {expected_vol_approx:.8f})")
+        print(f"  Faces: {outer.faces().size()} (expected 6 for a prism)")
+        print(f"  {'PASS' if abs(bb.xlen - length) < 0.001 and abs(bb.ylen - width) < 0.001 and abs(bb.zlen - height) < 0.001 else 'MISMATCH: bounding box wrong'}")
     
-        def line_offset(p1, p2, d):
-            """
-            Return the offset line (as point + direction) of edge p1->p2,
-            offset by d in the direction of the inward normal.
-            The inward normal is determined by the centroid of the polygon.
-            Returns (offset_p1, offset_p2) — two points on the offset line.
-            """
-            p1 = np.array(p1, dtype=float)
-            p2 = np.array(p2, dtype=float)
-            edge = p2 - p1
-            edge_len = np.linalg.norm(edge)
-            # Two candidate normals
-            n1 = np.array([-edge[1], edge[0]]) / edge_len   # rotate CCW
-            n2 = np.array([edge[1], -edge[0]]) / edge_len   # rotate CW
-            return n1, n2, p1, p2
+        # --- Step 3: Compute inner trapezoid vertices (offset inward by 0.047166) ---
+        # We need to offset each edge inward by `offset` units.
+        # The four edges of the outer trapezoid:
+        #   Bottom: from BL to BR (normal pointing inward = +Y)
+        #   Right:  from BR to TR (normal pointing inward = left/inward)
+        #   Top:    from TR to TL (normal pointing inward = -Y)
+        #   Left:   from TL to BL (normal pointing inward = right/inward)
+        #
+        # For each edge, compute the inward unit normal, then offset the edge line.
+        # Then find intersections of adjacent offset lines to get inner vertices.
     
-        def line_intersect(p1, d1, p2, d2):
+        def edge_inward_normal(p1, p2, interior_point):
+            """Compute inward unit normal for edge from p1 to p2."""
+            dx = p2[0] - p1[0]
+            dy = p2[1] - p1[1]
+            length_e = math.sqrt(dx*dx + dy*dy)
+            # Two possible normals: (dy/L, -dx/L) and (-dy/L, dx/L)
+            n1 = (dy/length_e, -dx/length_e)
+            n2 = (-dy/length_e, dx/length_e)
+            # Pick the one pointing toward interior
+            mid = ((p1[0]+p2[0])/2, (p1[1]+p2[1])/2)
+            # Test which normal points toward interior_point
+            dot1 = (interior_point[0]-mid[0])*n1[0] + (interior_point[1]-mid[1])*n1[1]
+            if dot1 > 0:
+                return n1
+            return n2
+    
+        def line_intersection(p1, d1, p2, d2):
             """Find intersection of two lines: p1 + t*d1 = p2 + s*d2"""
-            A = np.array([[d1[0], -d2[0]], [d1[1], -d2[1]]])
-            b = p2 - p1
-            try:
-                ts = np.linalg.solve(A, b)
-                return p1 + ts[0] * d1
-            except np.linalg.LinAlgError:
-                return p1
+            # Solve: t*d1 - s*d2 = p2 - p1
+            # [d1x, -d2x] [t]   [p2x-p1x]
+            # [d1y, -d2y] [s] = [p2y-p1y]
+            det = d1[0]*(-d2[1]) - (-d2[0])*d1[1]
+            if abs(det) < 1e-12:
+                return None  # parallel
+            dx = p2[0] - p1[0]
+            dy = p2[1] - p1[1]
+            t = (dx*(-d2[1]) - (-d2[0])*dy) / det
+            return (p1[0] + t*d1[0], p1[1] + t*d1[1])
     
-        def offset_polygon_inward(pts, d):
-            """
-            Offset polygon inward by distance d.
-            Uses centroid to determine inward direction for each edge.
-            """
-            n = len(pts)
-            pts_arr = [np.array(p, dtype=float) for p in pts]
+        # Centroid of outer trapezoid (approximate interior point)
+        cx = (bl[0] + br[0] + tr[0] + tl[0]) / 4.0
+        cy = (bl[1] + br[1] + tr[1] + tl[1]) / 4.0
+        interior = (cx, cy)
     
-            # Compute centroid
-            cx = sum(p[0] for p in pts) / n
-            cy = sum(p[1] for p in pts) / n
-            centroid = np.array([cx, cy])
+        # Edges: BL->BR, BR->TR, TR->TL, TL->BL
+        edges_outer = [(bl, br), (br, tr), (tr, tl), (tl, bl)]
     
-            # For each edge, compute the inward normal
-            inward_normals = []
-            edges_dir = []
-            for i in range(n):
-                p1 = pts_arr[i]
-                p2 = pts_arr[(i + 1) % n]
-                edge = p2 - p1
-                edge_len = np.linalg.norm(edge)
-                edge_dir = edge / edge_len
+        # Compute offset lines for each edge
+        offset_lines = []  # each is (point_on_offset_line, direction_along_edge)
+        for (p1, p2) in edges_outer:
+            n = edge_inward_normal(p1, p2, interior)
+            # Offset point: move p1 inward by offset
+            op = (p1[0] + offset*n[0], p1[1] + offset*n[1])
+            # Direction along edge
+            dx = p2[0] - p1[0]
+            dy = p2[1] - p1[1]
+            L = math.sqrt(dx*dx + dy*dy)
+            d = (dx/L, dy/L)
+            offset_lines.append((op, d))
     
-                # Two candidate normals
-                n1 = np.array([-edge[1], edge[0]]) / edge_len   # rotate CCW
-                n2 = np.array([edge[1], -edge[0]]) / edge_len   # rotate CW
+        # Find inner vertices as intersections of adjacent offset lines
+        n_edges = len(offset_lines)
+        inner_verts = []
+        for i in range(n_edges):
+            j = (i + 1) % n_edges
+            p1, d1 = offset_lines[i]
+            p2, d2 = offset_lines[j]
+            pt = line_intersection(p1, d1, p2, d2)
+            inner_verts.append(pt)
     
-                # Edge midpoint
-                mid = (p1 + p2) / 2.0
+        # inner_verts[0] = intersection of bottom and right offset lines = inner BR
+        # inner_verts[1] = intersection of right and top offset lines = inner TR
+        # inner_verts[2] = intersection of top and left offset lines = inner TL
+        # inner_verts[3] = intersection of left and bottom offset lines = inner BL
+        i_br, i_tr, i_tl, i_bl = inner_verts[0], inner_verts[1], inner_verts[2], inner_verts[3]
     
-                # The inward normal points toward the centroid
-                # Check which normal has positive dot product with (centroid - mid)
-                to_centroid = centroid - mid
-                if np.dot(n1, to_centroid) > 0:
-                    inward_normals.append(n1)
-                else:
-                    inward_normals.append(n2)
-                edges_dir.append(edge_dir)
+        print(f"\n[Step 3 - Inner trapezoid vertices]")
+        print(f"  i_BL={i_bl}, i_BR={i_br}, i_TR={i_tr}, i_TL={i_tl}")
+        print(f"  Inner bottom width: {i_br[0]-i_bl[0]:.6f}")
+        print(f"  Inner top width: {i_tr[0]-i_tl[0]:.6f}")
+        print(f"  Inner height (y-span): {i_tr[1]-i_br[1]:.6f}")
+        print(f"  Outer bottom width: {br[0]-bl[0]:.6f}, Outer top width: {tr[0]-tl[0]:.6f}")
+        print(f"  {'PASS' if i_br[0]-i_bl[0] < br[0]-bl[0] and i_tr[0]-i_tl[0] < tr[0]-tl[0] else 'MISMATCH: inner not smaller than outer'}")
     
-            # Offset each edge and find intersections
-            offset_pts = []
-            for i in range(n):
-                prev_i = (i - 1) % n
-    
-                # Offset line for edge i: starts at pts[i] + d*inward_normals[i]
-                p1_off = pts_arr[i] + d * inward_normals[i]
-                d1 = edges_dir[i]
-    
-                # Offset line for edge prev_i: starts at pts[prev_i] + d*inward_normals[prev_i]
-                p2_off = pts_arr[prev_i] + d * inward_normals[prev_i]
-                d2 = edges_dir[prev_i]
-    
-                pt = line_intersect(p1_off, d1, p2_off, d2)
-                offset_pts.append((float(pt[0]), float(pt[1])))
-    
-            return offset_pts
-    
-        inner_pts = offset_polygon_inward(outer_pts, offset_dist)
-    
-        print(f"Outer pts: {outer_pts}")
-        print(f"Inner pts: {inner_pts}")
-    
-        def signed_area(pts):
-            n = len(pts)
-            area = 0.0
-            for i in range(n):
-                x1, y1 = pts[i]
-                x2, y2 = pts[(i + 1) % n]
-                area += (x1 * y2 - x2 * y1)
-            return area / 2.0
-    
-        def polygon_area(pts):
-            return abs(signed_area(pts))
-    
-        outer_area = polygon_area(outer_pts)
-        inner_area = polygon_area(inner_pts)
-        print(f"Outer area: {outer_area:.6f}, Inner area: {inner_area:.6f}")
-    
-        # Sanity check: inner polygon must be smaller
-        assert inner_area < outer_area, \
-            f"Inner area {inner_area:.6f} should be smaller than outer area {outer_area:.6f}"
-    
-        # --- Step 3: Build outer trapezoid solid ---
-        outer_sketch = cq.Sketch().polygon(outer_pts)
+        # --- Step 4: Cut the inner trapezoid hole through the solid ---
         result = (
-            cq.Workplane("XY")
-            .placeSketch(outer_sketch)
-            .extrude(height)
+            outer
+            .faces(">Z").workplane()
+            .moveTo(i_bl[0], i_bl[1])
+            .lineTo(i_br[0], i_br[1])
+            .lineTo(i_tr[0], i_tr[1])
+            .lineTo(i_tl[0], i_tl[1])
+            .close()
+            .cutThruAll()
         )
     
-        # --- Step 4: Build inner trapezoid solid and cut through ---
-        inner_sketch = cq.Sketch().polygon(inner_pts)
-        inner_solid = (
-            cq.Workplane("XY")
-            .placeSketch(inner_sketch)
-            .extrude(height)
-        )
-    
-        result = result.cut(inner_solid)
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        # Volume of inner trapezoid prism
+        inner_bottom_w = i_br[0] - i_bl[0]
+        inner_top_w = i_tr[0] - i_tl[0]
+        inner_h = i_tr[1] - i_br[1]
+        inner_vol = 0.5 * (inner_bottom_w + inner_top_w) * inner_h * height
+        expected_vol = expected_vol_approx - inner_vol
+        print(f"\n[Step 4 - After cutting hole]")
+        print(f"  BBox: x=[{bb.xmin:.4f},{bb.xmax:.4f}] y=[{bb.ymin:.4f},{bb.ymax:.4f}] z=[{bb.zmin:.4f},{bb.zmax:.4f}]")
+        print(f"  xlen={bb.xlen:.6f} (expected {length:.6f})")
+        print(f"  ylen={bb.ylen:.6f} (expected {width:.6f})")
+        print(f"  zlen={bb.zlen:.6f} (expected {height:.6f})")
+        print(f"  Volume: {vol:.8f}")
+        print(f"  Expected approx volume: {expected_vol:.8f}")
+        print(f"  Faces: {result.faces().size()} (expected 10 for trapezoid with trapezoidal hole)")
+        print(f"  {'PASS' if vol < expected_vol_approx and vol > 0 else 'MISMATCH: volume unexpected'}")
     
         # --- Final object verification ---
         TOL = 0.001
-    
-        # Check bounding box matches outer trapezoid dimensions
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - length) < TOL, \
-            f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width) < TOL, \
-            f"Y width: expected {width}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, \
-            f"Z height: expected {height}, got {bb.zlen}"
     
-        # Check volume = (outer_area - inner_area) * height
-        expected_vol = (outer_area - inner_area) * height
-        actual_vol = result.val().Volume()
+        # Bounding box should match outer trapezoid
+        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
+        assert abs(bb.ylen - width) < TOL, f"Y width: expected {width}, got {bb.ylen}"
+        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height}, got {bb.zlen}"
     
-        print(f"Expected volume: {expected_vol:.6f}, Actual volume: {actual_vol:.6f}")
+        # Volume should be less than outer solid (hole removed material)
+        outer_vol = outer.val().Volume()
+        result_vol = result.val().Volume()
+        assert result_vol < outer_vol, f"Result volume {result_vol} should be less than outer volume {outer_vol}"
+        assert result_vol > 0, f"Result volume should be positive, got {result_vol}"
     
-        assert actual_vol > 0, \
-            f"Volume should be positive, got {actual_vol}"
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.05, \
-            f"Volume mismatch: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume should be roughly outer - inner
+        vol_ratio = result_vol / outer_vol
+        assert 0.1 < vol_ratio < 0.99, f"Volume ratio {vol_ratio:.4f} seems unreasonable"
     
-        # Check planar faces: 4 outer sides + 4 inner sides + top ring + bottom ring = 10
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 8, \
-            f"Expected at least 8 planar faces, got {planar_faces}"
+        # Face count: outer trapezoid prism has 6 faces, adding a trapezoidal hole adds 4 more side faces + 2 top/bottom rings
+        # Total should be 10 faces (6 outer + 4 inner walls, top and bottom each become annular but still 2 planar faces)
+        # Actually: 2 planar top/bottom + 4 outer sides + 4 inner sides = 10
+        face_count = result.faces().size()
+        assert face_count == 10, f"Face count: expected 10, got {face_count}"
     
-        # Check exactly 1 solid
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
+        # The hole should be present: check that a point at the center of the trapezoid is NOT inside the solid
+        center_x = (i_bl[0] + i_br[0] + i_tr[0] + i_tl[0]) / 4.0
+        center_y = (i_bl[1] + i_br[1] + i_tr[1] + i_tl[1]) / 4.0
+        center_z = height / 2.0
+        hole_center = cq.Vector(center_x, center_y, center_z)
+        solid_shape = result.val()
+        is_inside = solid_shape.isInside(hole_center)
+        assert not is_inside, f"Center of hole {hole_center} should NOT be inside the solid"
     
-        # Check COM Z is at height/2 (symmetric extrusion)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.z - height / 2.0) < TOL, \
-            f"COM Z: expected {height/2.0:.6f}, got {com.z:.6f}"
+        # A point on the outer rim should be inside
+        rim_x = (bl[0] + tl[0]) / 2.0 + offset / 2.0  # left side, between outer and inner
+        rim_y = 0.0
+        rim_z = height / 2.0
+        rim_point = cq.Vector(rim_x, rim_y, rim_z)
+        is_rim_inside = solid_shape.isInside(rim_point)
+        assert is_rim_inside, f"Point on rim {rim_point} should be inside the solid"
     
-        # Verify hole: centroid of inner trapezoid should be OUTSIDE the solid
-        inner_cx = sum(p[0] for p in inner_pts) / len(inner_pts)
-        inner_cy = sum(p[1] for p in inner_pts) / len(inner_pts)
-        hole_point = (inner_cx, inner_cy, height / 2.0)
-        is_inside = result.val().isInside(hole_point)
-        assert not is_inside, \
-            f"Hole center {hole_point} should be outside solid (in hole), but isInside={is_inside}"
-    
-        # Verify wall material: midpoint between outer and inner bottom edges should be INSIDE solid
-        outer_bottom_mid_x = (outer_pts[0][0] + outer_pts[1][0]) / 2.0
-        outer_bottom_mid_y = outer_pts[0][1]
-        inner_bottom_mid_x = (inner_pts[0][0] + inner_pts[1][0]) / 2.0
-        inner_bottom_mid_y = inner_pts[0][1]
-        wall_x = (outer_bottom_mid_x + inner_bottom_mid_x) / 2.0
-        wall_y = (outer_bottom_mid_y + inner_bottom_mid_y) / 2.0
-        wall_point = (wall_x, wall_y, height / 2.0)
-        is_wall_inside = result.val().isInside(wall_point)
-        assert is_wall_inside, \
-            f"Wall point {wall_point} should be inside solid, but isInside={is_wall_inside}"
-    
-        # Verify top and bottom faces exist
-        top_faces = result.faces(">Z").size()
-        assert top_faces >= 1, f"Expected at least 1 top face, got {top_faces}"
-        bot_faces = result.faces("<Z").size()
-        assert bot_faces >= 1, f"Expected at least 1 bottom face, got {bot_faces}"
-    
-        print(f"Planar faces: {planar_faces}")
-        print(f"COM: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
-        print("All assertions passed!")
+        print(f"\n[Final verification] All assertions passed!")
+        print(f"  Volume: {result_vol:.8f} ({vol_ratio*100:.1f}% of outer solid)")
+        print(f"  Faces: {face_count}")
+        print(f"  Hole center is inside: {is_inside} (expected False)")
+        print(f"  Rim point is inside: {is_rim_inside} (expected True)")
     
         return result
     
@@ -236,4 +229,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00985482/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00985482/gpt_generated.stl')

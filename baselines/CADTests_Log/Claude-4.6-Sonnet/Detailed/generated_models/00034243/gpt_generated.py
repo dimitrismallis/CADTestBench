@@ -12,29 +12,41 @@ def create_cad()-> cq.Workplane:
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         main_diameter = 1.5
-        main_radius = main_diameter / 2.0       # 0.75
-        height = 0.1
+        main_radius   = main_diameter / 2.0          # 0.75
+        height        = 0.1
         hole_diameter = 0.1124
-        hole_radius = hole_diameter / 2.0       # 0.0562
-        padding = 0.041187
-    
-        # Offset from center for each hole
+        hole_radius   = hole_diameter / 2.0          # 0.0562
+        padding       = 0.041187
+        # offset = half main radius - half hole diameter - padding
         offset = main_radius / 2.0 - hole_radius - padding
-        # = 0.375 - 0.0562 - 0.041187 = 0.278013
-        print(f"Hole offset from center: {offset:.6f}")
+        print(f"[Params] main_radius={main_radius}, hole_radius={hole_radius}, padding={padding}")
+        print(f"[Params] hole offset from center = {offset:.6f}")
+        # Expected: 0.375 - 0.0562 - 0.041187 = 0.278013
+        print(f"[Params] Expected offset ~ 0.278013")
     
-        # --- Step 1: Create main cylinder (axis along Z, centered at origin) ---
+        # --- Step 1: Main cylinder ---
         result = cq.Workplane("XY").cylinder(height, main_radius)
     
-        # --- Step 2: Create four holes in a square layout ---
-        # Holes at (±offset, ±offset) from center on the top face
-        # Using pushPoints to place holes at the four corners of the square
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = math.pi * main_radius**2 * height
+        print(f"\n[Step 1 - Main Cylinder] BBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 1 - Main Cylinder] Expected: x=1.5, y=1.5, z=0.1")
+        print(f"[Step 1 - Main Cylinder] Volume: {vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 1 - Main Cylinder] Faces: {result.faces().size()}")
+        print(f"[Step 1 - Main Cylinder] {'PASS' if abs(bb.xlen - 1.5) < 0.01 and abs(bb.zlen - 0.1) < 0.01 else 'MISMATCH'}")
+    
+        # --- Step 2: Four holes in square layout ---
+        # Holes at (±offset, ±offset) on the top face
+        # Using workplane on top face and pushPoints for the 4 positions
         hole_positions = [
-            (offset, offset),
-            (-offset, offset),
+            ( offset,  offset),
+            (-offset,  offset),
             (-offset, -offset),
-            (offset, -offset),
+            ( offset, -offset),
         ]
+        print(f"\n[Step 2 - Holes] Hole positions (before 45° rotation): {hole_positions}")
     
         result = (
             result
@@ -43,78 +55,99 @@ def create_cad()-> cq.Workplane:
             .hole(hole_diameter)
         )
     
-        # --- Step 3: Rotate 45 degrees around Z-axis ---
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        hole_vol_each = math.pi * hole_radius**2 * height
+        expected_vol_with_holes = expected_vol - 4 * hole_vol_each
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 2 - Holes] BBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 2 - Holes] Volume: {vol:.6f}, Expected: {expected_vol_with_holes:.6f}")
+        print(f"[Step 2 - Holes] Cylindrical faces: {cyl_faces} (expected 5: 1 outer + 4 holes)")
+        print(f"[Step 2 - Holes] {'PASS' if cyl_faces == 5 else 'MISMATCH: cyl face count'}")
+    
+        # --- Step 3: Rotate 45° around Z-axis ---
         result = result.rotate((0, 0, 0), (0, 0, 1), 45)
     
-        # --- Step 4: Rotate 90 degrees around Y-axis ---
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        print(f"\n[Step 3 - Rotate 45° Z] BBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 3 - Rotate 45° Z] Volume: {vol:.6f} (should be unchanged)")
+        print(f"[Step 3 - Rotate 45° Z] {'PASS' if abs(vol - expected_vol_with_holes) < 0.001 else 'MISMATCH: volume changed'}")
+    
+        # --- Step 4: Rotate 90° around Y-axis ---
+        # After this rotation: the disk's axis (Z) becomes aligned with X
+        # The disk was centered at origin, so after rotation it stays centered
         result = result.rotate((0, 0, 0), (0, 1, 0), 90)
     
-        # --- Step 5: Center the part in 3D space ---
-        # After rotation, check bounding box and translate to center
+        # --- Debug: Step 4 ---
         bb = result.val().BoundingBox()
-        cx = (bb.xmin + bb.xmax) / 2.0
-        cy = (bb.ymin + bb.ymax) / 2.0
-        cz = (bb.zmin + bb.zmax) / 2.0
-        print(f"BBox before centering: x=[{bb.xmin:.4f},{bb.xmax:.4f}], y=[{bb.ymin:.4f},{bb.ymax:.4f}], z=[{bb.zmin:.4f},{bb.zmax:.4f}]")
-        print(f"Center offset: ({cx:.4f}, {cy:.4f}, {cz:.4f})")
-        result = result.translate((-cx, -cy, -cz))
+        vol = result.val().Volume()
+        print(f"\n[Step 4 - Rotate 90° Y] BBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 4 - Rotate 90° Y] Volume: {vol:.6f} (should be unchanged)")
+        # After 90° Y rotation: original Z (height=0.1) → X, original X (dia=1.5) → Z
+        # So xlen~0.1, ylen~1.5, zlen~1.5
+        print(f"[Step 4 - Rotate 90° Y] Expected: x~0.1, y~1.5, z~1.5")
+        print(f"[Step 4 - Rotate 90° Y] {'PASS' if abs(bb.xlen - 0.1) < 0.01 and abs(bb.ylen - 1.5) < 0.01 else 'MISMATCH'}")
+    
+        # --- Step 5: Center the result ---
+        # Check current center and translate to origin if needed
+        center = result.val().CenterOfBoundBox()
+        print(f"\n[Step 5 - Center] Current bounding box center: ({center.x:.4f}, {center.y:.4f}, {center.z:.4f})")
+        # Translate to center at origin
+        result = result.translate((-center.x, -center.y, -center.z))
+    
+        # --- Debug: Step 5 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        center_after = result.val().CenterOfBoundBox()
+        print(f"[Step 5 - Center] BBox after centering: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Step 5 - Center] Center after: ({center_after.x:.6f}, {center_after.y:.6f}, {center_after.z:.6f})")
+        print(f"[Step 5 - Center] Volume: {vol:.6f}")
+        print(f"[Step 5 - Center] {'PASS' if abs(center_after.x) < 0.01 and abs(center_after.y) < 0.01 and abs(center_after.z) < 0.01 else 'MISMATCH: not centered'}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
         bb = result.val().BoundingBox()
-        print(f"Final BBox: x=[{bb.xmin:.4f},{bb.xmax:.4f}], y=[{bb.ymin:.4f},{bb.ymax:.4f}], z=[{bb.zmin:.4f},{bb.zmax:.4f}]")
+        vol = result.val().Volume()
     
-        # After 90° rotation around Y: original Z-axis → X-axis
-        # So the cylinder height (0.1) is now along X, diameter (1.5) in Y and Z
-        assert abs(bb.xlen - height) < TOL, f"X extent (height after Y-rotation): expected {height}, got {bb.xlen:.4f}"
-        assert abs(bb.ylen - main_diameter) < TOL, f"Y extent (diameter): expected {main_diameter}, got {bb.ylen:.4f}"
-        assert abs(bb.zlen - main_diameter) < TOL, f"Z extent (diameter): expected {main_diameter}, got {bb.zlen:.4f}"
+        # Bounding box: after 90° Y rotation, x~0.1, y~1.5, z~1.5
+        assert abs(bb.xlen - height) < TOL, \
+            f"X extent: expected {height}, got {bb.xlen}"
+        assert abs(bb.ylen - main_diameter) < TOL, \
+            f"Y extent: expected {main_diameter}, got {bb.ylen}"
+        assert abs(bb.zlen - main_diameter) < TOL, \
+            f"Z extent: expected {main_diameter}, got {bb.zlen}"
     
-        # Check centering: bounding box center should be at origin
-        bb_cx = (bb.xmin + bb.xmax) / 2.0
-        bb_cy = (bb.ymin + bb.ymax) / 2.0
-        bb_cz = (bb.zmin + bb.zmax) / 2.0
-        assert abs(bb_cx) < TOL, f"Center X: expected 0, got {bb_cx:.4f}"
-        assert abs(bb_cy) < TOL, f"Center Y: expected 0, got {bb_cy:.4f}"
-        assert abs(bb_cz) < TOL, f"Center Z: expected 0, got {bb_cz:.4f}"
+        # Volume check
+        expected_vol_final = math.pi * main_radius**2 * height - 4 * math.pi * hole_radius**2 * height
+        assert abs(vol - expected_vol_final) / expected_vol_final < 0.02, \
+            f"Volume: expected ~{expected_vol_final:.6f}, got {vol:.6f}"
     
-        # Volume check: main cylinder minus 4 holes
-        main_vol = math.pi * (main_radius ** 2) * height
-        hole_vol = 4 * math.pi * (hole_radius ** 2) * height
-        expected_vol = main_vol - hole_vol
-        actual_vol = result.val().Volume()
-        print(f"Expected volume: {expected_vol:.6f}, Actual volume: {actual_vol:.6f}")
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
-    
-        # Check cylindrical faces: 1 outer cylinder + 4 hole cylinders = 5
+        # Cylindrical faces: 1 outer cylinder + 4 holes = 5
         cyl_faces = result.faces("%Cylinder").size()
-        print(f"Cylindrical faces: {cyl_faces}")
-        assert cyl_faces == 5, f"Cylindrical faces: expected 5, got {cyl_faces}"
+        assert cyl_faces == 5, \
+            f"Cylindrical faces: expected 5 (1 outer + 4 holes), got {cyl_faces}"
     
-        # Check that the part has exactly 1 solid
-        n_solids = result.solids().size()
-        assert n_solids == 1, f"Number of solids: expected 1, got {n_solids}"
+        # Centered at origin
+        center_final = result.val().CenterOfBoundBox()
+        assert abs(center_final.x) < TOL, \
+            f"Center X: expected ~0, got {center_final.x}"
+        assert abs(center_final.y) < TOL, \
+            f"Center Y: expected ~0, got {center_final.y}"
+        assert abs(center_final.z) < TOL, \
+            f"Center Z: expected ~0, got {center_final.z}"
     
-        # Check holes exist: line along X through hole positions should intersect faces
-        # After 90° Y-rotation, holes are in the YZ plane
-        # A hole at (offset, offset) in original XY → after 45° Z-rot → at (0, offset*sqrt(2))
-        # After 90° Y-rot → at (0, offset*sqrt(2), 0) in new coords... 
-        # Let's just verify the shape is inside at center
-        center_point = (0, 0, 0)
-        assert result.val().isInside(center_point), "Center point should be inside the solid"
-    
-        # Verify a point at a hole location is NOT inside the solid
-        # After all rotations, one hole should be along +Y or +Z axis
-        # Original hole at (offset, offset) after 45° Z-rot → (0, offset*sqrt(2), 0)
-        # After 90° Y-rot: (x,y,z) → (z, y, -x), so (0, offset*sqrt(2), 0) → (0, offset*sqrt(2), 0)
-        hole_y = offset * math.sqrt(2)
-        hole_check = (0, hole_y, 0)
-        print(f"Checking hole at: {hole_check}")
-        # This point should be inside the hole (not inside solid material)
-        assert not result.val().isInside(hole_check), \
-            f"Point {hole_check} should be inside a hole (not solid material)"
+        # Planar faces: top + bottom = 2 flat faces for main cylinder + 8 for holes (top+bottom each) = 10
+        planar_faces = result.faces("%Plane").size()
+        print(f"\n[Final] Planar faces: {planar_faces}")
+        print(f"[Final] Cylindrical faces: {cyl_faces}")
+        print(f"[Final] Total faces: {result.faces().size()}")
+        print(f"[Final] Volume: {vol:.6f}")
+        print(f"[Final] BBox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
+        print(f"[Final] Center: ({center_final.x:.6f}, {center_final.y:.6f}, {center_final.z:.6f})")
+        print("All assertions PASSED.")
     
         return result
     
@@ -122,4 +155,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00034243/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00034243/gpt_generated.stl')

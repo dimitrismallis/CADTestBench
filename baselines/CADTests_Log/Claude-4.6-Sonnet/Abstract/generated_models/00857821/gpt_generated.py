@@ -6,162 +6,161 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        R = 10.0        # radius of each lobe circle
-        extrude_h = 5.0 # extrusion height
+        r = 10.0        # radius of each lobe circle
+        extrude_h = 10.0  # extrusion height
     
-        # Heart shape construction:
-        # Two circles of radius R:
-        #   Left circle center:  (-R/2, 0)
-        #   Right circle center: ( R/2, 0)
-        # The top of the left circle is at (-R/2, R)
-        # The top of the right circle is at (R/2, R)
-        # They meet at the top center (0, 0) and at the bottom apex (0, -H)
+        # Heart shape description:
+        # Two circles of radius r centered at (-r, 0) and (r, 0) form the top lobes.
+        # The bottom point is at (0, -2*r).
+        # Profile outline:
+        #   - Left arc:  from (0,0) through (-r, r) to (-2r, 0)   [left semicircle]
+        #   - Left line: from (-2r, 0) to (0, -2r)                [left bottom edge]
+        #   - Right line: from (0, -2r) to (2r, 0)                [right bottom edge]
+        #   - Right arc: from (2r, 0) through (r, r) to (0, 0)    [right semicircle]
         #
-        # Strategy: use two semicircular arcs for the lobes, 
-        # and two straight lines going down to the apex.
-        #
-        # Left lobe arc: from (0, 0) going left and up, through (-R, 0), back to (-R/2, -R*sin60)
-        # This is complex — instead use a well-known parametric heart:
-        #
-        # Heart via two arcs + two lines:
-        # Right lobe: arc from (0, 0) through (R, R) to (0, 2*R)  -- wait, let me think more carefully.
-        #
-        # Classic approach:
-        # - Right lobe: circle center (R/2, R/2), radius = R/2*sqrt(2)... 
-        #
-        # Simplest robust approach: 
-        # Use two circles of radius R centered at (-R, 0) and (R, 0).
-        # The heart outline = union of two circles + a triangle pointing down.
-        # But in wire form:
-        #
-        # Points on the heart:
-        #   Top-left arc: center (-R, 0), from angle 0 to 180 deg (top semicircle)
-        #     start: (-R+R, 0) = (0, 0)  [rightmost point of left circle]
-        #     end:   (-R-R, 0) = (-2R, 0) [leftmost point]
-        #     mid (top): (-R, R)
-        #   Top-right arc: center (R, 0), from 180 to 360 deg
-        #     start: (R-R, 0) = (0, 0) [leftmost point of right circle]  
-        #     end:   (R+R, 0) = (2R, 0) [rightmost point]
-        #     mid (top): (R, R)
-        #
-        # Actually let me use a cleaner decomposition:
-        # Right lobe: arc from (0,0) through (R, R) to (2R, 0)  [top semicircle of right circle]
-        # Left lobe:  arc from (-2R, 0) through (-R, R) to (0, 0) [top semicircle of left circle]
-        # Bottom: lines from (2R, 0) down to apex (0, -2R) and from (0,-2R) up to (-2R, 0)
-        #
-        # This gives a heart shape!
+        # Exact area = 2*(pi*r^2/2) + 2*(1/2 * 2r * 2r)
+        #            = pi*r^2 + 4*r^2
+        #            = (pi + 4)*r^2
+        # Exact volume = (pi + 4)*r^2 * h
     
-        # Scale factor
-        S = R  # so R=10 means the heart spans from -2R to 2R in X = -20 to 20
+        # Key points on the heart outline:
+        p_center_top = (0, 0)       # where lobes meet at top center
+        p_left_top   = (-r, r)      # top of left lobe (arc midpoint)
+        p_left_end   = (-2*r, 0)    # leftmost point
+        p_bottom     = (0, -2*r)    # bottom tip
+        p_right_end  = (2*r, 0)     # rightmost point
+        p_right_top  = (r, r)       # top of right lobe (arc midpoint)
     
-        # Key points:
-        # Right arc: (0,0) -> mid(R, R) -> (2R, 0)   [right lobe top]
-        # Line: (2R, 0) -> (0, -2R)                   [right side going to apex]
-        # Line: (0, -2R) -> (-2R, 0)                  [left side going from apex]
-        # Left arc: (-2R, 0) -> mid(-R, R) -> (0, 0)  [left lobe top]
-    
-        # --- Step 1: Build heart 2D profile ---
-        heart = (
-            cq.Workplane("XY")
-            .moveTo(0, 0)
-            .threePointArc((S, S), (2*S, 0))       # right lobe arc
-            .lineTo(0, -2*S)                         # right side to apex
-            .lineTo(-2*S, 0)                         # left side from apex
-            .threePointArc((-S, S), (0, 0))          # left lobe arc
-            .close()
+        # --- Step 1: Build the heart 2D profile using Sketch API ---
+        heart_sketch = (
+            cq.Sketch()
+            # Left lobe arc: from (0,0) through (-r, r) to (-2r, 0)
+            .arc(p_center_top, p_left_top, p_left_end)
+            # Left side line: from (-2r, 0) to bottom tip (0, -2r)
+            .segment(p_left_end, p_bottom)
+            # Right side line: from bottom tip (0, -2r) to (2r, 0)
+            .segment(p_bottom, p_right_end)
+            # Right lobe arc: from (2r, 0) through (r, r) to (0, 0)
+            .arc(p_right_end, p_right_top, p_center_top)
+            # Assemble edges into a face
+            .assemble(tag="heart_face")
         )
     
-        # --- Step 2: Extrude the heart profile ---
-        result = heart.extrude(extrude_h)
+        # --- Debug: Step 1 ---
+        print(f"[Step 1 - Heart Sketch] Sketch created successfully")
+        print(f"[Step 1 - Heart Sketch] Expected heart profile with 4 edges (2 arcs + 2 lines)")
     
-        # --- Final object verification ---
-        TOL = 0.5  # generous tolerance for curved geometry
+        # --- Step 2: Extrude the heart profile ---
+        result = cq.Workplane("XY").placeSketch(heart_sketch).extrude(extrude_h)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected approx: xlen~{4*r:.1f}, ylen~{3*r:.1f}, zlen~{extrude_h:.1f}")
+        print(f"[Step 2 - Extrude] xmin={bb.xmin:.2f}, xmax={bb.xmax:.2f}")
+        print(f"[Step 2 - Extrude] ymin={bb.ymin:.2f}, ymax={bb.ymax:.2f}")
+        print(f"[Step 2 - Extrude] zmin={bb.zmin:.2f}, zmax={bb.zmax:.2f}")
+    
+        vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {vol:.2f}")
+    
+        face_count  = result.faces().size()
+        cyl_faces   = result.faces("%Cylinder").size()
+        plane_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Extrude] Total faces: {face_count}")
+        print(f"[Step 2 - Extrude] Cylindrical faces: {cyl_faces} (expected: 2, one per lobe arc)")
+        print(f"[Step 2 - Extrude] Planar faces: {plane_faces} (expected: 4, top+bottom+2 side triangles)")
+    
+        # Correct exact area: two semicircles + two right triangles
+        # Area = pi*r^2 + 4*r^2 = (pi+4)*r^2
+        exact_area = (math.pi + 4) * r**2
+        exact_vol  = exact_area * extrude_h
+        print(f"[Step 2 - Extrude] Exact expected volume: {exact_vol:.2f}  [(pi+4)*r^2*h]")
+        print(f"[Step 2 - Extrude] Volume match: {'PASS' if abs(vol - exact_vol) < 1.0 else 'MISMATCH'} (got {vol:.2f})")
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
+        x_ok = abs(bb.xlen - 4*r) < 0.5
+        y_ok = abs(bb.ylen - 3*r) < 0.5
+        z_ok = abs(bb.zlen - extrude_h) < 0.1
+        print(f"[Step 2 - Extrude] X span check: {'PASS' if x_ok else 'MISMATCH'} (got {bb.xlen:.2f}, expected ~{4*r:.1f})")
+        print(f"[Step 2 - Extrude] Y span check: {'PASS' if y_ok else 'MISMATCH'} (got {bb.ylen:.2f}, expected ~{3*r:.1f})")
+        print(f"[Step 2 - Extrude] Z span check: {'PASS' if z_ok else 'MISMATCH'} (got {bb.zlen:.2f}, expected {extrude_h:.1f})")
     
-        # X span: from -2R to 2R = -20 to 20, so xlen = 4R = 40
-        expected_xlen = 4 * S
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
+        # --- Step 3: Check the heart has a bottom tip ---
+        bottom_vertices = result.vertices("<Y").size()
+        print(f"[Step 3 - Bottom tip] Vertices at min Y: {bottom_vertices} (expect 1 or 2 for the tip)")
     
-        # Y span: from -2R to R (top of arc) = from -20 to 10, so ylen = 3R = 30
-        # Top of arc: the arc goes through (R, R) so max Y = R = 10
-        # Bottom: -2R = -20
-        expected_ylen = 3 * S
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen}, got {bb.ylen}"
+        # --- Final object verification ---
+        TOL = 0.5
+        VOL_TOL = 1.0  # tight tolerance since we have exact formula
     
-        # Z span: 0 to extrude_h
-        assert abs(bb.zlen - extrude_h) < TOL, \
-            f"Z length: expected {extrude_h}, got {bb.zlen}"
+        # 1. Bounding box X: heart spans from -2r to +2r = 4r wide
+        assert abs(bb.xlen - 4*r) < TOL, \
+            f"X span: expected ~{4*r:.1f}, got {bb.xlen:.2f}"
     
-        # Z min should be 0 (base on XY plane)
-        assert abs(bb.zmin) < TOL, f"Z min: expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - extrude_h) < TOL, f"Z max: expected {extrude_h}, got {bb.zmax}"
+        # 2. Bounding box Y: from -2r (bottom tip) to +r (top of lobes) = 3r tall
+        assert abs(bb.ylen - 3*r) < TOL, \
+            f"Y span: expected ~{3*r:.1f}, got {bb.ylen:.2f}"
     
-        # Volume check: approximate area of heart * height
-        # Heart area ≈ area of two semicircles (radius R each) + area of triangle base
-        # Two semicircles of radius R = pi*R^2
-        # Triangle: base = 4R, height = 2R, area = 0.5 * 4R * 2R = 4R^2
-        # But the triangle is not a right triangle from (-2R,0) to (2R,0) to (0,-2R)
-        # Triangle area = 0.5 * base * height = 0.5 * 4R * 2R = 4R^2
-        # Total 2D area ≈ pi*R^2 + 4*R^2
-        approx_area = math.pi * S**2 + 4 * S**2
-        approx_vol = approx_area * extrude_h
-        actual_vol = result.val().Volume()
-        # Allow 10% tolerance since the arcs aren't perfect semicircles
-        assert abs(actual_vol - approx_vol) / approx_vol < 0.15, \
-            f"Volume: expected ~{approx_vol:.1f}, got {actual_vol:.1f}"
+        # 3. Bounding box Z: extrusion height
+        assert abs(bb.zlen - extrude_h) < 0.1, \
+            f"Z height: expected {extrude_h:.1f}, got {bb.zlen:.2f}"
     
-        # Face count: 
-        # - 1 bottom face (flat, on XY plane)
-        # - 1 top face (flat, parallel to XY)
-        # - Side faces: 2 curved (from arcs) + 2 flat (from lines) = 4 side faces
-        # Total = 6 faces
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        # 4. Volume matches exact formula: (pi + 4) * r^2 * h
+        assert abs(vol - exact_vol) < VOL_TOL, \
+            f"Volume: expected {exact_vol:.2f} [(pi+4)*r^2*h], got {vol:.2f}"
     
-        # Check there are exactly 2 cylindrical faces (from the two arc extrusions)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 2, f"Cylindrical faces: expected 2, got {cyl_faces}"
+        # 5. Has exactly 2 cylindrical faces (from the two arc lobes)
+        assert cyl_faces == 2, \
+            f"Expected 2 cylindrical faces (arc lobes), got {cyl_faces}"
     
-        # Check there are exactly 4 planar faces (top, bottom, 2 side triangles)
-        plane_faces = result.faces("%Plane").size()
-        assert plane_faces == 4, f"Planar faces: expected 4, got {plane_faces}"
+        # 6. Has exactly 4 planar faces (top, bottom, left triangle side, right triangle side)
+        assert plane_faces == 4, \
+            f"Expected 4 planar faces, got {plane_faces}"
     
-        # Check the solid is a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, f"Solid count: expected 1, got {solid_count}"
+        # 7. Total face count == 6
+        assert face_count == 6, \
+            f"Expected 6 faces total, got {face_count}"
     
-        # Check center of mass is roughly at x=0 (symmetric about YZ plane)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected ~0, got {com.x}"
+        # 8. The solid is symmetric about X=0
+        cx = (bb.xmin + bb.xmax) / 2
+        assert abs(cx) < TOL, \
+            f"Heart should be symmetric about X=0, center X = {cx:.2f}"
     
-        # Check the solid contains a point in the middle of the heart
-        mid_point = (0, 0, extrude_h / 2)
-        assert result.val().isInside(mid_point), \
-            f"Point {mid_point} should be inside the heart solid"
+        # 9. Bottom tip: minimum Y should be at -2r
+        assert abs(bb.ymin - (-2*r)) < TOL, \
+            f"Bottom tip Y: expected {-2*r:.1f}, got {bb.ymin:.2f}"
     
-        # Check the solid does NOT contain a point far outside
-        outside_point = (3*S, 3*S, extrude_h / 2)
-        assert not result.val().isInside(outside_point), \
-            f"Point {outside_point} should be outside the heart solid"
+        # 10. Top of lobes: maximum Y should be at +r
+        assert abs(bb.ymax - r) < TOL, \
+            f"Top of lobes Y: expected {r:.1f}, got {bb.ymax:.2f}"
     
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
-        print(f"Volume: {actual_vol:.2f} (approx expected: {approx_vol:.2f})")
-        print(f"Faces: {face_count}, Cylindrical: {cyl_faces}, Planar: {plane_faces}")
-        print(f"Center of mass: ({com.x:.3f}, {com.y:.3f}, {com.z:.3f})")
+        # 11. The solid contains a point near the center of the heart
+        heart_center = cq.Vector(0, -r/2, extrude_h/2)
+        assert result.val().isInside(heart_center), \
+            f"Heart solid should contain point near center {heart_center}"
     
+        # 12. The solid does NOT contain a point far outside
+        outside_pt = cq.Vector(3*r, 3*r, extrude_h/2)
+        assert not result.val().isInside(outside_pt), \
+            f"Heart solid should NOT contain point far outside {outside_pt}"
+    
+        # 13. Z extents: bottom at z=0, top at z=extrude_h
+        assert abs(bb.zmin - 0.0) < 0.1, \
+            f"Z min: expected 0.0, got {bb.zmin:.2f}"
+        assert abs(bb.zmax - extrude_h) < 0.1, \
+            f"Z max: expected {extrude_h:.1f}, got {bb.zmax:.2f}"
+    
+        print("\n[Final Verification] All assertions PASSED ✓")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00857821/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00857821/gpt_generated.stl')

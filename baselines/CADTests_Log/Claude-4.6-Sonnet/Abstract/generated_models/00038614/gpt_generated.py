@@ -4,86 +4,126 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         outer_size   = 100.0   # outer square side length (mm)
-        inner_size   =  80.0   # inner square side length (mm) → 10 mm wall on each side
-        frame_height =  10.0   # height / thickness of the frame (mm)
-        wall         = (outer_size - inner_size) / 2.0   # = 10 mm
+        frame_height = 10.0    # height / thickness of the frame (mm)
+        wall_thick   = 10.0    # wall thickness on each side (mm)
+        inner_size   = outer_size - 2 * wall_thick  # = 80.0 mm
     
-        # --- Step 1: Create the outer solid square box (centered at origin, spans Z=-5 to Z=+5) ---
-        frame = cq.Workplane("XY").box(outer_size, outer_size, frame_height)
+        # ----------------------------------------------------------------
+        # Step 1: Create the outer square box (100 x 100 x 10)
+        # ----------------------------------------------------------------
+        outer = cq.Workplane("XY").box(outer_size, outer_size, frame_height)
     
-        # --- Step 2: Cut the inner square through the full height ---
-        frame = (
-            frame
-            .faces(">Z").workplane()
-            .rect(inner_size, inner_size)
-            .cutThruAll()
-        )
+        # --- Debug: Step 1 ---
+        bb1 = outer.val().BoundingBox()
+        vol1 = outer.val().Volume()
+        expected_vol1 = outer_size * outer_size * frame_height
+        print(f"[Step 1 - Outer box] BBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - Outer box] Expected: {outer_size} x {outer_size} x {frame_height}")
+        print(f"[Step 1 - Outer box] Volume: {vol1:.4f}  Expected: {expected_vol1:.4f}")
+        print(f"[Step 1 - Outer box] Faces: {outer.faces().size()} (expected 6 for a plain box)")
+        print(f"[Step 1 - Outer box] {'PASS' if abs(bb1.xlen - outer_size) < 0.01 and abs(bb1.ylen - outer_size) < 0.01 and abs(bb1.zlen - frame_height) < 0.01 else 'MISMATCH: dimensions wrong'}")
     
-        # --- Final object verification ---
+        # ----------------------------------------------------------------
+        # Step 2: Create the inner square cutout (80 x 80 x 10) and subtract
+        # ----------------------------------------------------------------
+        inner_cut = cq.Workplane("XY").box(inner_size, inner_size, frame_height)
+        frame = outer.cut(inner_cut)
+    
+        # --- Debug: Step 2 ---
+        bb2 = frame.val().BoundingBox()
+        vol2 = frame.val().Volume()
+        expected_vol2 = (outer_size**2 - inner_size**2) * frame_height
+        print(f"\n[Step 2 - Frame (after cut)] BBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Frame (after cut)] Expected BBox: {outer_size} x {outer_size} x {frame_height}")
+        print(f"[Step 2 - Frame (after cut)] Volume: {vol2:.4f}  Expected: {expected_vol2:.4f}")
+        print(f"[Step 2 - Frame (after cut)] Faces: {frame.faces().size()} (expected 10: 2 outer top/bot + 4 outer sides + 4 inner sides)")
+        print(f"[Step 2 - Frame (after cut)] Planar faces: {frame.faces('%Plane').size()} (expected 10)")
+        print(f"[Step 2 - Frame (after cut)] BBox PASS: {'PASS' if abs(bb2.xlen - outer_size) < 0.01 and abs(bb2.ylen - outer_size) < 0.01 and abs(bb2.zlen - frame_height) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 2 - Frame (after cut)] Volume PASS: {'PASS' if abs(vol2 - expected_vol2) < 0.1 else 'MISMATCH'}")
+    
+        # ----------------------------------------------------------------
+        # Step 3: Verify wall thickness via bounding box of inner opening
+        # ----------------------------------------------------------------
+        # The inner opening should be 80x80 centered at origin
+        # Check that a point inside the opening is NOT inside the solid
+        inner_point = (0.0, 0.0, 0.0)   # center of the frame — should be empty
+        outer_point = (45.0, 0.0, 0.0)  # inside the wall material — should be solid
+    
+        solid_shape = frame.val()
+        inside_center = solid_shape.isInside(inner_point)
+        inside_wall   = solid_shape.isInside(outer_point)
+    
+        print(f"\n[Step 3 - Wall check] Center (0,0,0) inside solid: {inside_center} (expected False — opening)")
+        print(f"[Step 3 - Wall check] Wall point (45,0,0) inside solid: {inside_wall} (expected True — wall material)")
+        print(f"[Step 3 - Wall check] {'PASS' if not inside_center and inside_wall else 'MISMATCH: frame geometry wrong'}")
+    
+        # ----------------------------------------------------------------
+        # Final object verification
+        # ----------------------------------------------------------------
         TOL = 0.01
-    
-        # 2a. Bounding box
         bb = frame.val().BoundingBox()
-        assert abs(bb.xlen - outer_size)   < TOL, f"X length: expected {outer_size}, got {bb.xlen}"
-        assert abs(bb.ylen - outer_size)   < TOL, f"Y length: expected {outer_size}, got {bb.ylen}"
-        assert abs(bb.zlen - frame_height) < TOL, f"Z length: expected {frame_height}, got {bb.zlen}"
     
-        # 2b. Volume = outer_box − inner_cutout
-        expected_vol = outer_size**2 * frame_height - inner_size**2 * frame_height
+        # Bounding box must match outer dimensions exactly
+        assert abs(bb.xlen - outer_size) < TOL, \
+            f"Outer X: expected {outer_size}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - outer_size) < TOL, \
+            f"Outer Y: expected {outer_size}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - frame_height) < TOL, \
+            f"Frame height: expected {frame_height}, got {bb.zlen:.4f}"
+    
+        # Volume: (100² - 80²) × 10 = (10000 - 6400) × 10 = 36000 mm³
+        expected_vol = (outer_size**2 - inner_size**2) * frame_height
         actual_vol   = frame.val().Volume()
         assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
             f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # 2c. No cylindrical faces (pure square frame)
-        cyl_faces = frame.faces("%Cylinder").size()
-        assert cyl_faces == 0, f"Cylindrical faces: expected 0, got {cyl_faces}"
+        # Face count: 10 planar faces
+        # Top ring face (1) + Bottom ring face (1) + 4 outer side faces + 4 inner side faces = 10
+        face_count = frame.faces().size()
+        assert face_count == 10, \
+            f"Face count: expected 10, got {face_count}"
     
-        # 2d. Face count:
-        #   - 1 top ring face + 1 bottom ring face (planar, with hole)
-        #   - 4 outer vertical faces + 4 inner vertical faces = 8
-        #   Total planar faces = 10
-        total_faces = frame.faces().size()
-        assert total_faces == 10, f"Total faces: expected 10, got {total_faces}"
+        # All faces must be planar (no cylinders in a square frame)
+        planar_count = frame.faces("%Plane").size()
+        assert planar_count == 10, \
+            f"Planar face count: expected 10, got {planar_count}"
     
-        # 2e. The center of the frame should be hollow (point inside the cutout is NOT inside the solid)
-        # Box is centered at origin, so mid-height is Z=0
-        center_point = (0.0, 0.0, 0.0)
-        assert not frame.val().isInside(center_point), \
-            f"Center point {center_point} should be outside (hollow), but isInside returned True"
+        # No cylindrical faces
+        cyl_count = frame.faces("%Cylinder").size()
+        assert cyl_count == 0, \
+            f"Cylindrical face count: expected 0, got {cyl_count}"
     
-        # 2f. A point in the wall material should be inside the solid
-        # Wall spans from inner_size/2 to outer_size/2 in X; midpoint of wall at Z=0
-        wall_mid_x = (inner_size / 2.0 + outer_size / 2.0) / 2.0  # = 45.0
-        wall_point = (wall_mid_x, 0.0, 0.0)
-        assert frame.val().isInside(wall_point), \
-            f"Wall point {wall_point} should be inside the solid, but isInside returned False"
-    
-        # 2g. Symmetry: center of mass should be at (0, 0, 0) since box is centered at origin
+        # Center of mass should be at origin (symmetric frame)
         com = cq.Shape.centerOfMass(frame.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
-        assert abs(com.z) < TOL, f"CoM Z: expected 0.0, got {com.z}"
+        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x:.4f}"
+        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y:.4f}"
+        assert abs(com.z) < TOL, f"CoM Z: expected 0, got {com.z:.4f}"
     
-        # 2h. Edges parallel to Z (vertical edges): 4 outer corners + 4 inner corners = 8
-        z_edges = frame.edges("|Z").size()
-        assert z_edges == 8, f"Vertical edges (|Z): expected 8, got {z_edges}"
+        # The center of the frame (opening) must NOT be solid material
+        assert not frame.val().isInside((0.0, 0.0, 0.0)), \
+            "Center (0,0,0) should be empty (inside the opening), but is reported as solid"
     
-        # 2i. Z extents: box centered at origin spans -frame_height/2 to +frame_height/2
-        assert abs(bb.zmin - (-frame_height / 2.0)) < TOL, \
-            f"Z min: expected {-frame_height/2.0}, got {bb.zmin}"
-        assert abs(bb.zmax - ( frame_height / 2.0)) < TOL, \
-            f"Z max: expected {frame_height/2.0}, got {bb.zmax}"
+        # A point well inside a wall must BE solid material
+        assert frame.val().isInside((45.0, 0.0, 0.0)), \
+            "Wall point (45,0,0) should be inside solid material, but is not"
     
+        # Inner edge count: 4 inner vertical edges + 4 outer vertical edges = 8 vertical edges
+        vertical_edges = frame.edges("|Z").size()
+        assert vertical_edges == 8, \
+            f"Vertical edges: expected 8, got {vertical_edges}"
+    
+        print("\n[Final verification] All assertions PASSED ✓")
         return frame
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00038614/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00038614/gpt_generated.stl')

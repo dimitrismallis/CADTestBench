@@ -10,83 +10,113 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # Units: user gave meters; CadQuery defaults to mm, so convert m -> mm
+        # Units: prompt uses meters; CadQuery uses mm. Convert.
         m_to_mm = 1000.0
     
-        # --- Given dimensions (meters) ---
-        col_len_m = 0.05      # along Y
-        col_w_m   = 0.35      # along X (columns slightly larger than horizontal section)
-        beam_len_m = 1.175    # along X
-        beam_w_m   = 0.35     # along Y
+        # --- Parameters (mm) ---
+        col_len_x = 0.05 * m_to_mm       # 50
+        col_wid_y = 0.35 * m_to_mm       # 350
+        beam_len_x = 1.175 * m_to_mm     # 1175
+        beam_wid_y = 0.35 * m_to_mm      # 350
     
-        col_h_m  = 0.725
-        beam_h_m = 0.025
+        col_h_z = 0.725 * m_to_mm        # 725
+        beam_h_z = 0.025 * m_to_mm       # 25
     
-        # --- Convert to mm ---
-        col_len = col_len_m * m_to_mm
-        col_w   = col_w_m * m_to_mm
-        beam_len = beam_len_m * m_to_mm
-        beam_w   = beam_w_m * m_to_mm
+        # Clarification/interpretation:
+        # - "upright columns have a slightly larger width than the horizontal section"
+        #   but widths given are both 0.35 m. We'll model exactly per provided widths.
+        #   Columns are "larger" in X-thickness than the beam? Not specified; we keep
+        #   the beam and columns both 350mm wide in Y; columns are 50mm long in X.
     
-        col_h  = col_h_m * m_to_mm
-        beam_h = beam_h_m * m_to_mm
-    
-        # Make columns "slightly larger width than the horizontal section" in X
-        # (beam width in X is its thickness; for a rectangle, X dimension is "length" here)
-        # We'll reduce the beam's X thickness slightly relative to column width.
-        beam_thickness_x = col_w * 0.92  # 8% narrower than columns
-    
-        # Place the beam centered at Y=0, and columns below it (negative Y),
-        # so the footprint looks like a U open toward -Y.
-        # Beam spans in X: beam_len, in Y: beam_w
-        # Columns: in X: col_w, in Y: col_len
-        y_beam_center = 0.0
-        y_col_center = -(beam_w / 2.0 + col_len / 2.0)
-    
-        # Column centers in X at the ends of the beam
-        x_left_col = -(beam_len / 2.0) + (col_w / 2.0)
-        x_right_col = (beam_len / 2.0) - (col_w / 2.0)
-    
-        # --- Build solids ---
-        # 1) Beam: thin extrusion
-        beam = (
-            cq.Workplane("XY")
-            .center(0, y_beam_center)
-            .rect(beam_len, beam_w)
-            .extrude(beam_h)
+        # --- Step 1: Create horizontal section (beam), located at the bottom (z from 0 to beam_h_z) ---
+        beam = cq.Workplane("XY").box(
+            beam_len_x, beam_wid_y, beam_h_z,
+            centered=(True, True, False)  # z starts at 0
         )
     
-        # 2) Columns: tall extrusions, fused to beam
-        cols = (
-            cq.Workplane("XY")
-            .pushPoints([(x_left_col, y_col_center), (x_right_col, y_col_center)])
-            .rect(col_w, col_len)
-            .extrude(col_h)
+        # --- Debug: Step 1 ---
+        bb = beam.val().BoundingBox()
+        print(f"[Step 1 - Beam] BoundingBox (mm): x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Beam] Expected (mm): x={beam_len_x:.2f}, y={beam_wid_y:.2f}, z={beam_h_z:.2f}")
+        expected_vol = beam_len_x * beam_wid_y * beam_h_z
+        print(f"[Step 1 - Beam] Volume: {beam.val().Volume():.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 1 - Beam] Faces: {beam.faces().size()} (expected: 6)")
+        print(f"[Step 1 - Beam] {'PASS' if (abs(bb.xlen-beam_len_x)<1e-3 and abs(bb.ylen-beam_wid_y)<1e-3 and abs(bb.zlen-beam_h_z)<1e-3) else 'MISMATCH: beam dimensions'}")
+    
+        # --- Step 2: Create two upright columns as separate solids, then union them with beam ---
+        # Place columns at the ends of the beam in X. Outer faces flush with beam outer faces.
+        # Beam spans x=[-beam_len_x/2, +beam_len_x/2].
+        # Column centered at x = +/- (beam_len_x/2 - col_len_x/2)
+        x_off = (beam_len_x / 2.0) - (col_len_x / 2.0)
+    
+        left_col = cq.Workplane("XY").box(
+            col_len_x, col_wid_y, col_h_z,
+            centered=(True, True, False)
+        ).translate((-x_off, 0, 0))
+    
+        right_col = cq.Workplane("XY").box(
+            col_len_x, col_wid_y, col_h_z,
+            centered=(True, True, False)
+        ).translate((x_off, 0, 0))
+    
+        # Union into one part
+        result = beam.union(left_col).union(right_col)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        # Expected extents:
+        # X: beam_len_x (columns flush with ends)
+        # Y: 350
+        # Z: col_h_z (since columns taller)
+        expected_vol = (
+            beam_len_x * beam_wid_y * beam_h_z
+            + 2.0 * (col_len_x * col_wid_y * col_h_z)
+            - 2.0 * (col_len_x * col_wid_y * beam_h_z)  # overlap of each column with beam thickness
+        )
+        print(f"[Step 2 - Union beam+columns] BoundingBox (mm): x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 2 - Union beam+columns] Expected (mm): x={beam_len_x:.2f}, y={beam_wid_y:.2f}, z={col_h_z:.2f}")
+        print(f"[Step 2 - Union beam+columns] Volume: {result.val().Volume():.2f} (expected: {expected_vol:.2f})")
+        print(f"[Step 2 - Union beam+columns] Faces: {result.faces().size()} (info; depends on merges)")
+        print(f"[Step 2 - Union beam+columns] Planar faces: {result.faces('%Plane').size()} (expected: all faces planar)")
+        print(f"[Step 2 - Union beam+columns] {'PASS' if (abs(bb.xlen-beam_len_x)<1e-3 and abs(bb.ylen-beam_wid_y)<1e-3 and abs(bb.zlen-col_h_z)<1e-3) else 'MISMATCH: overall dimensions'}")
+    
+        # --- Step 3: (Optional) Ensure it's a single solid (not a compound of disconnected solids) ---
+        # The unions should make a single solid because columns overlap beam in Z (0..25).
+        # --- Debug: Step 3 ---
+        solids_n = result.solids().size()
+        print(f"[Step 3 - Solid check] Solids count: {solids_n} (expected: 1)")
+        print(f"[Step 3 - Solid check] {'PASS' if solids_n==1 else 'MISMATCH: expected a single solid'}")
+    
+        # --- Final object verification ---
+        TOL = 1e-3  # mm
+        obj = result.val()
+        bb = obj.BoundingBox()
+    
+        # Overall dimensions
+        assert abs(bb.xlen - beam_len_x) < TOL, f"Overall X length: expected {beam_len_x} mm, got {bb.xlen} mm"
+        assert abs(bb.ylen - beam_wid_y) < TOL, f"Overall Y width: expected {beam_wid_y} mm, got {bb.ylen} mm"
+        assert abs(bb.zlen - col_h_z) < TOL, f"Overall Z height: expected {col_h_z} mm, got {bb.zlen} mm"
+    
+        # Placement in Z: should start at z=0
+        assert abs(bb.zmin - 0.0) < TOL, f"Z min: expected 0 mm, got {bb.zmin} mm"
+        assert abs(bb.zmax - col_h_z) < TOL, f"Z max: expected {col_h_z} mm, got {bb.zmax} mm"
+    
+        # Single solid
+        assert result.solids().size() == 1, f"Solids: expected 1, got {result.solids().size()}"
+    
+        # Volume check (union of 3 boxes with overlap)
+        actual_vol = obj.Volume()
+        rel_err = abs(actual_vol - expected_vol) / expected_vol if expected_vol != 0 else 0.0
+        assert rel_err < 0.01, f"Volume: expected {expected_vol:.2f} mm^3, got {actual_vol:.2f} mm^3 (rel err {rel_err:.4f})"
+    
+        # Face types: should be all planar (no cylinders etc.)
+        assert result.faces("%Plane").size() == result.faces().size(), (
+            f"Face types: expected all planar, planar={result.faces('%Plane').size()} total={result.faces().size()}"
         )
     
-        # 3) Add a slight narrowing of the beam in X by cutting its sides (optional but matches "columns wider")
-        #    We already made beam_thickness_x narrower by using beam_len as span and beam_w as depth;
-        #    to reflect "width" difference in X, we can trim beam in X to beam_thickness_x around its center.
-        #    However, beam_len is the span; the "width" difference is better represented as beam thickness in X.
-        #    So we cut the beam to a narrower X thickness while keeping the overall span via columns.
-        #    Implement as: cut two side slabs from the beam, leaving a central strip of thickness beam_thickness_x.
-        side_cut = (
-            cq.Workplane("XY")
-            .center(0, y_beam_center)
-            .rect(beam_len, beam_w)
-            .extrude(beam_h)
-            .cut(
-                cq.Workplane("XY")
-                .center(0, y_beam_center)
-                .rect(beam_thickness_x, beam_w)
-                .extrude(beam_h)
-            )
-        )
-        # side_cut is the material to remove from the beam
-        beam = beam.cut(side_cut)
-    
-        # Final: union beam + columns
-        result = cols.union(beam)
+        # Symmetry about YZ plane: center of mass x should be ~0
+        com = cq.Shape.centerOfMass(obj)
+        assert abs(com.x) < 1e-6, f"Center of mass X: expected ~0, got {com.x}"
     
         return result
     
@@ -94,4 +124,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00985066/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt_print_detailed_22/generation_20260226_181709/generated_models/00985066/gpt_generated.stl')

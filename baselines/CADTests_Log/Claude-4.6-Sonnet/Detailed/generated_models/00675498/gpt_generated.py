@@ -11,145 +11,125 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_w = 0.75          # rectangle width (X direction)
-        rect_h = 0.664347      # rectangle height (Y direction)
-        trap_height = 0.374227 # trapezoid height (extends in +X from rectangle right edge)
-        trap_long   = 0.562673 # longer base of trapezoid (along Y, attached to rectangle)
-        trap_short  = 0.280836 # shorter base of trapezoid (along Y, far end)
-        extrude_d   = 0.664347 # extrusion depth (Z direction)
+        rect_x = 0.75          # rectangle length in X
+        rect_y = 0.664347      # rectangle width in Y
+        trap_height = 0.374227 # trapezoid height (extends in X)
+        trap_long_base = 0.562673   # longer base of trapezoid (in Y)
+        trap_short_base = 0.280836  # shorter base of trapezoid (in Y)
+        extrude_depth = 0.664347    # extrusion depth in Z
     
-        # --- Step 1: Build the combined 2D profile as a closed polygon ---
-        # The profile consists of:
-        #   - Rectangle: (0,0) to (rect_w, rect_h)
-        #   - Right trapezoid attached to the right end of the rectangle
-        #     with longer base along the rectangle's right edge (from y=0 to y=trap_long)
-        #     extending rightward by trap_height, with shorter base = trap_short
-        #
-        # Vertices (counter-clockwise):
-        # P0 = (0, 0)                                  bottom-left of rectangle
-        # P1 = (rect_w, 0)                             bottom-right of rectangle / bottom-left of trapezoid
-        # P2 = (rect_w + trap_height, 0)               bottom-right of trapezoid (right angle here)
-        # P3 = (rect_w + trap_height, trap_short)      top-right of trapezoid (shorter base end)
-        # P4 = (rect_w, trap_long)                     top-left of trapezoid = point on rectangle right edge
-        # P5 = (rect_w, rect_h)                        top-right of rectangle
-        # P6 = (0, rect_h)                             top-left of rectangle
-        #
-        # Note: P0->P1->P2 are collinear (all on y=0), so the bottom is one merged face.
-        # Similarly, P4->P5 are collinear (both on x=rect_w), so the right side is one merged face.
-        # This gives 5 distinct side faces + 2 end caps = 7... let's count carefully:
-        #
-        # Distinct edges after collinear merging:
-        #   Bottom: P0 -> P2 (merged P0->P1->P2, all y=0)
-        #   Right-bottom: P2 -> P3 (vertical, x=rect_w+trap_height)
-        #   Slant: P3 -> P4
-        #   Right-top: P4 -> P5 (merged P4->P5, both x=rect_w) -- wait, P4=(rect_w, trap_long), P5=(rect_w, rect_h)
-        #              these are collinear with P1=(rect_w,0) only if same x. P4 and P5 share x=rect_w but
-        #              P1 is also at x=rect_w. However P1->P2 goes in +X direction, so P4->P5 is a separate segment.
-        #   Top: P5 -> P6
-        #   Left: P6 -> P0
-        #
-        # So merged edges: bottom (P0->P1->P2 = 1 face), right-step (P4->P5 stays as is)
-        # Total side faces = 6, end caps = 2, total = 8. This matches the observed count of 8.
+        # --- Step 1: Build the 2D profile as a closed polygon ---
+        # Profile vertices (in XY plane):
+        # Rectangle occupies x=[0, rect_x], y=[0, rect_y]
+        # Trapezoid attached at x=rect_x, longer base from y=0 to y=trap_long_base
+        # Trapezoid extends to x=rect_x+trap_height, shorter base from y=0 to y=trap_short_base
+        # Right trapezoid: bottom edge is horizontal (right angle at bottom-right)
     
-        pts = [
-            (0,                       0),
-            (rect_w,                  0),
-            (rect_w + trap_height,    0),
-            (rect_w + trap_height,    trap_short),
-            (rect_w,                  trap_long),
-            (rect_w,                  rect_h),
-            (0,                       rect_h),
-        ]
+        # Vertices going counter-clockwise:
+        # 0: (0, 0)
+        # 1: (rect_x + trap_height, 0)          -- bottom-right of trapezoid
+        # 2: (rect_x + trap_height, trap_short_base)  -- top-right of trapezoid
+        # 3: (rect_x, trap_long_base)            -- top of longer base
+        # 4: (rect_x, rect_y)                   -- top-right of rectangle
+        # 5: (0, rect_y)                         -- top-left of rectangle
     
-        # --- Step 2: Create the profile and extrude ---
+        total_x = rect_x + trap_height  # 0.75 + 0.374227 = 1.124227
+    
         result = (
             cq.Workplane("XY")
-            .moveTo(pts[0][0], pts[0][1])
-            .lineTo(pts[1][0], pts[1][1])
-            .lineTo(pts[2][0], pts[2][1])
-            .lineTo(pts[3][0], pts[3][1])
-            .lineTo(pts[4][0], pts[4][1])
-            .lineTo(pts[5][0], pts[5][1])
-            .lineTo(pts[6][0], pts[6][1])
+            .moveTo(0, 0)
+            .lineTo(total_x, 0)
+            .lineTo(total_x, trap_short_base)
+            .lineTo(rect_x, trap_long_base)
+            .lineTo(rect_x, rect_y)
+            .lineTo(0, rect_y)
             .close()
-            .extrude(extrude_d)
+            .extrude(extrude_depth)
         )
     
-        # --- Final object verification ---
-        TOL = 1e-3
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Profile+Extrude] BoundingBox:")
+        print(f"  xlen={bb.xlen:.6f} (expected {total_x:.6f})")
+        print(f"  ylen={bb.ylen:.6f} (expected {rect_y:.6f})")
+        print(f"  zlen={bb.zlen:.6f} (expected {extrude_depth:.6f})")
+        print(f"  xmin={bb.xmin:.6f}, xmax={bb.xmax:.6f}")
+        print(f"  ymin={bb.ymin:.6f}, ymax={bb.ymax:.6f}")
+        print(f"  zmin={bb.zmin:.6f}, zmax={bb.zmax:.6f}")
     
+        # Volume: area of profile * depth
+        # Profile area = rectangle area + trapezoid area
+        rect_area = rect_x * rect_y
+        trap_area = 0.5 * (trap_long_base + trap_short_base) * trap_height
+        profile_area = rect_area + trap_area
+        expected_vol = profile_area * extrude_depth
+        actual_vol = result.val().Volume()
+        print(f"[Step 1 - Profile+Extrude] Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
+        print(f"  rect_area={rect_area:.6f}, trap_area={trap_area:.6f}, profile_area={profile_area:.6f}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 1 - Profile+Extrude] Face count: {face_count} (expected 7 for this profile)")
+    
+        x_ok = abs(bb.xlen - total_x) < 0.001
+        y_ok = abs(bb.ylen - rect_y) < 0.001
+        z_ok = abs(bb.zlen - extrude_depth) < 0.001
+        vol_ok = abs(actual_vol - expected_vol) / expected_vol < 0.01
+        print(f"[Step 1] {'PASS' if x_ok and y_ok and z_ok and vol_ok else 'MISMATCH'}: x={x_ok}, y={y_ok}, z={z_ok}, vol={vol_ok}")
+    
+        # --- Final object verification ---
+        TOL = 0.001
         bb = result.val().BoundingBox()
     
         # Bounding box checks
-        expected_xlen = rect_w + trap_height  # 0.75 + 0.374227 = 1.124227
-        expected_ylen = rect_h                # 0.664347
-        expected_zlen = extrude_d             # 0.664347
+        assert abs(bb.xlen - total_x) < TOL, \
+            f"X extent: expected {total_x:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.ylen - rect_y) < TOL, \
+            f"Y extent: expected {rect_y:.6f}, got {bb.ylen:.6f}"
+        assert abs(bb.zlen - extrude_depth) < TOL, \
+            f"Z extent: expected {extrude_depth:.6f}, got {bb.zlen:.6f}"
     
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z length: expected {expected_zlen:.6f}, got {bb.zlen:.6f}"
+        # Origin alignment
+        assert abs(bb.xmin) < TOL, f"xmin should be ~0, got {bb.xmin:.6f}"
+        assert abs(bb.ymin) < TOL, f"ymin should be ~0, got {bb.ymin:.6f}"
+        assert abs(bb.zmin) < TOL, f"zmin should be ~0, got {bb.zmin:.6f}"
     
         # Volume check
-        # Profile area = rectangle area + trapezoid area
-        rect_area = rect_w * rect_h
-        trap_area  = 0.5 * (trap_long + trap_short) * trap_height
+        rect_area = rect_x * rect_y
+        trap_area = 0.5 * (trap_long_base + trap_short_base) * trap_height
         profile_area = rect_area + trap_area
-        expected_vol = profile_area * extrude_d
-    
+        expected_vol = profile_area * extrude_depth
         actual_vol = result.val().Volume()
         assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+            f"Volume: expected {expected_vol:.6f}, got {actual_vol:.6f}"
     
-        # Face count:
-        # The polygon has 7 input edges, but P0->P1->P2 are collinear (all on y=0),
-        # so they merge into one bottom face. This gives 6 side faces + 2 end caps = 8 total.
+        # Face count: the profile has 6 edges → 6 side faces + 2 end faces (top/bottom) = 8 faces
+        # But the profile has 6 vertices → 6 edges → 6 lateral faces + 2 profile faces = 8
         face_count = result.faces().size()
         assert face_count == 8, \
             f"Face count: expected 8, got {face_count}"
     
-        # The object should have no cylindrical faces (all planar)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, \
-            f"Cylindrical faces: expected 0, got {cyl_faces}"
+        # Check that the solid contains a point inside the rectangle region
+        solid = result.val()
+        assert solid.isInside((0.3, 0.3, 0.3)), \
+            "Point (0.3, 0.3, 0.3) should be inside the rectangle region"
     
-        # Check bounding box origin (should start at 0,0,0)
-        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
-        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
-        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
+        # Check that the solid contains a point inside the trapezoid region
+        assert solid.isInside((0.9, 0.1, 0.3)), \
+            "Point (0.9, 0.1, 0.3) should be inside the trapezoid region"
     
-        # Check a point inside the rectangle portion is inside the solid
-        inside_rect = (rect_w / 2, rect_h / 2, extrude_d / 2)
-        assert result.val().isInside(inside_rect), \
-            f"Point {inside_rect} should be inside the solid (rectangle region)"
+        # Check that a point above the trapezoid's shorter base is outside
+        assert not solid.isInside((total_x - 0.01, trap_short_base + 0.05, 0.3)), \
+            "Point above trapezoid shorter base should be outside"
     
-        # Check a point inside the trapezoid portion is inside the solid
-        inside_trap = (rect_w + trap_height / 2, trap_short / 4, extrude_d / 2)
-        assert result.val().isInside(inside_trap), \
-            f"Point {inside_trap} should be inside the solid (trapezoid region)"
+        # Check that a point in the 'notch' area (above trap_long_base, right of rect_x) is outside
+        assert not solid.isInside((rect_x + 0.1, rect_y - 0.01, 0.3)), \
+            "Point in notch area should be outside"
     
-        # Check a point outside (above the trapezoid's slanted edge) is outside
-        outside_pt = (rect_w + trap_height / 2, trap_long, extrude_d / 2)
-        assert not result.val().isInside(outside_pt), \
-            f"Point {outside_pt} should be outside the solid"
-    
-        # Check that the step/tier is present: a point above trap_long but within rect_h
-        # and within rect_w should be inside (it's in the rectangle region)
-        inside_upper_rect = (rect_w / 2, (trap_long + rect_h) / 2, extrude_d / 2)
-        assert result.val().isInside(inside_upper_rect), \
-            f"Point {inside_upper_rect} should be inside the solid (upper rectangle region)"
-    
-        print(f"All assertions passed!")
-        print(f"Bounding box: {bb.xlen:.6f} x {bb.ylen:.6f} x {bb.zlen:.6f}")
-        print(f"Volume: {actual_vol:.6f} (expected {expected_vol:.6f})")
-        print(f"Face count: {face_count}")
-    
+        print("[Final] All assertions passed!")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00675498/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00675498/gpt_generated.stl')

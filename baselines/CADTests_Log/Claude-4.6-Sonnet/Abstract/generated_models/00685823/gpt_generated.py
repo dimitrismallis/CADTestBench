@@ -10,93 +10,174 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        side = 50.0       # square side length
-        radius = 25.0     # quarter-circle cutout radius
-        height = 20.0     # extrusion height
+        side = 40.0       # square side length
+        radius = 20.0     # quarter-circle cutout radius
+        height = 10.0     # extrusion height
     
-        # --- Step 1: Draw the 2D profile ---
-        # Square occupies [0, side] x [0, side] in XY plane.
-        # Top-right corner is at (side, side).
-        # The quarter-circle cutout is centered at (side, side) with given radius.
-        # Arc goes from (side, side - radius) to (side - radius, side).
-        # The arc is concave (curves inward toward the corner).
+        # --- Step 1: Draw the 2D profile using the Fluent API ---
+        # Square occupies (0,0) to (40,40) in XY plane.
+        # Top-right corner is at (40,40).
+        # The circular cutout is a quarter circle of radius 20 centered at (40,40).
+        # Arc goes from (40, 20) to (20, 40) — curving inward (concave).
         #
-        # Arc center: (side, side) = (50, 50)
-        # Arc start:  (50, 25)  -- on the right edge
-        # Arc end:    (25, 50)  -- on the top edge
-        # Arc midpoint at 45° from center (pointing bottom-left from corner):
-        #   (50 - 25*cos(45°), 50 - 25*sin(45°)) = (50 - 17.678, 50 - 17.678) = (32.322, 32.322)
+        # Trace the outline:
+        # Start at (0, 0)
+        # → line to (40, 0)   [bottom edge]
+        # → line to (40, 20)  [right edge, partial — stops where arc begins]
+        # → arc to (20, 40)   [quarter-circle cutout, center at (40,40), concave]
+        # → line to (0, 40)   [top edge, partial]
+        # → close back to (0, 0) [left edge]
         #
-        # Trace outline counter-clockwise:
-        #   (0,0) → (50,0) → (50,25) → arc → (25,50) → (0,50) → close
+        # radiusArc sign: positive radius = arc center is to the LEFT of travel direction.
+        # Travel direction from (40,20) to (20,40) is roughly (-1, 1)/sqrt(2).
+        # Left of that is (-1,-1)/sqrt(2), pointing toward (20,0) — NOT toward (40,40).
+        # Right of that is (1,1)/sqrt(2), pointing toward (40,40) — the center we want.
+        # So center is to the RIGHT → negative radius.
+        # But the previous attempt with negative radius gave wrong volume.
+        # Let's try positive radius this time.
     
-        arc_mid_x = side - radius * math.cos(math.radians(45))
-        arc_mid_y = side - radius * math.sin(math.radians(45))
-    
-        profile = (
+        result = (
             cq.Workplane("XY")
             .moveTo(0, 0)
             .lineTo(side, 0)
             .lineTo(side, side - radius)
-            .threePointArc(
-                (arc_mid_x, arc_mid_y),
-                (side - radius, side)
-            )
+            .radiusArc((side - radius, side), radius)   # positive radius
             .lineTo(0, side)
             .close()
+            .extrude(height)
         )
     
-        # --- Step 2: Extrude the profile ---
-        result = profile.extrude(height)
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 1 - Extrude] BoundingBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+        print(f"[Step 1 - Extrude] Expected: x={side:.2f}, y={side:.2f}, z={height:.2f}")
+    
+        # Volume: square area minus quarter-circle area, times height
+        square_area = side * side
+        quarter_circle_area = math.pi * radius**2 / 4
+        expected_area = square_area - quarter_circle_area
+        expected_vol = expected_area * height
+        actual_vol = result.val().Volume()
+        print(f"[Step 1 - Extrude] Volume: {actual_vol:.4f}")
+        print(f"[Step 1 - Extrude] Expected volume: {expected_vol:.4f}")
+        vol_diff_pct = abs(actual_vol - expected_vol) / expected_vol * 100
+        print(f"[Step 1 - Extrude] Volume diff: {vol_diff_pct:.3f}%")
+        print(f"[Step 1 - Extrude] {'PASS' if vol_diff_pct < 1.0 else 'MISMATCH: volume wrong'}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 1 - Extrude] Face count: {face_count}")
+        print(f"[Step 1 - Extrude] Expected face count: 7")
+        print(f"[Step 1 - Extrude] {'PASS' if face_count == 7 else 'MISMATCH: face count wrong'}")
+    
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Step 1 - Extrude] Cylindrical faces: {cyl_faces} (expected: 1)")
+        print(f"[Step 1 - Extrude] {'PASS' if cyl_faces == 1 else 'MISMATCH: cylindrical face count wrong'}")
+    
+        # --- Debug: Check bounding box details ---
+        print(f"[Step 1 - BBox] xmin={bb.xmin:.2f}, xmax={bb.xmax:.2f}")
+        print(f"[Step 1 - BBox] ymin={bb.ymin:.2f}, ymax={bb.ymax:.2f}")
+        print(f"[Step 1 - BBox] zmin={bb.zmin:.2f}, zmax={bb.zmax:.2f}")
+        print(f"[Step 1 - BBox] x span PASS: {abs(bb.xlen - side) < 0.1}")
+        print(f"[Step 1 - BBox] y span PASS: {abs(bb.ylen - side) < 0.1}")
+        print(f"[Step 1 - BBox] z span PASS: {abs(bb.zlen - height) < 0.1}")
+    
+        # --- Step 2: Verify the arc is concave (cutout, not convex bump) ---
+        solid = result.val()
+        inside_pt = solid.isInside((10, 10, 5))
+        outside_pt = solid.isInside((35, 35, 5))
+        print(f"[Step 2 - Containment] Point (10,10,5) inside solid: {inside_pt} (expected: True)")
+        print(f"[Step 2 - Containment] Point (35,35,5) inside solid: {outside_pt} (expected: False)")
+        print(f"[Step 2 - Containment] {'PASS' if inside_pt and not outside_pt else 'MISMATCH: containment wrong'}")
+    
+        # Additional containment checks
+        pt_top_left = solid.isInside((5, 35, 5))
+        pt_bot_right = solid.isInside((35, 5, 5))
+        print(f"[Step 2 - Containment] Point (5,35,5) inside solid: {pt_top_left} (expected: True)")
+        print(f"[Step 2 - Containment] Point (35,5,5) inside solid: {pt_bot_right} (expected: True)")
+    
+        # --- Step 3: Alternative approach if radiusArc gives wrong result ---
+        # Check if the arc is going the right way by checking volume
+        # If volume is wrong, we need to use threePointArc instead
+        if abs(actual_vol - expected_vol) / expected_vol > 0.01:
+            print("[Step 3] radiusArc gave wrong result, trying threePointArc approach...")
+            # The midpoint of the arc at 45 degrees from center (40,40):
+            # mid = (40 - 20*cos(45), 40 - 20*sin(45)) = (40-14.14, 40-14.14) = (25.86, 25.86)
+            arc_mid_x = side - radius * math.cos(math.pi / 4)
+            arc_mid_y = side - radius * math.sin(math.pi / 4)
+            print(f"[Step 3] Arc midpoint: ({arc_mid_x:.4f}, {arc_mid_y:.4f})")
+    
+            result = (
+                cq.Workplane("XY")
+                .moveTo(0, 0)
+                .lineTo(side, 0)
+                .lineTo(side, side - radius)
+                .threePointArc((arc_mid_x, arc_mid_y), (side - radius, side))
+                .lineTo(0, side)
+                .close()
+                .extrude(height)
+            )
+    
+            bb = result.val().BoundingBox()
+            actual_vol2 = result.val().Volume()
+            vol_diff_pct2 = abs(actual_vol2 - expected_vol) / expected_vol * 100
+            print(f"[Step 3 - threePointArc] Volume: {actual_vol2:.4f} (expected: {expected_vol:.4f})")
+            print(f"[Step 3 - threePointArc] Volume diff: {vol_diff_pct2:.3f}%")
+            print(f"[Step 3 - threePointArc] BBox: x={bb.xlen:.2f}, y={bb.ylen:.2f}, z={bb.zlen:.2f}")
+            face_count2 = result.faces().size()
+            cyl_faces2 = result.faces("%Cylinder").size()
+            print(f"[Step 3 - threePointArc] Face count: {face_count2}, Cyl faces: {cyl_faces2}")
+            solid2 = result.val()
+            inside2 = solid2.isInside((10, 10, 5))
+            outside2 = solid2.isInside((35, 35, 5))
+            print(f"[Step 3 - threePointArc] (10,10,5) inside: {inside2}, (35,35,5) inside: {outside2}")
+            print(f"[Step 3 - threePointArc] {'PASS' if vol_diff_pct2 < 1.0 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.1
+        bb = result.val().BoundingBox()
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - side) < TOL, f"X length: expected {side}, got {bb.xlen}"
-        assert abs(bb.ylen - side) < TOL, f"Y length: expected {side}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z length: expected {height}, got {bb.zlen}"
+        assert abs(bb.xlen - side) < TOL, f"X span: expected {side}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - side) < TOL, f"Y span: expected {side}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - height) < TOL, f"Z span: expected {height}, got {bb.zlen:.4f}"
     
-        # Bounding box origin (starts at 0)
-        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
-        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
-        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
-    
-        # Volume check:
-        # Full square volume minus quarter-cylinder volume
-        full_vol = side * side * height
-        quarter_cyl_vol = math.pi * radius**2 * height / 4.0
-        expected_vol = full_vol - quarter_cyl_vol
+        # Volume check: (square - quarter circle) * height
+        square_area = side * side
+        quarter_circle_area = math.pi * radius**2 / 4
+        expected_vol = (square_area - quarter_circle_area) * height
         actual_vol = result.val().Volume()
         assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+            f"Volume: expected {expected_vol:.4f}, got {actual_vol:.4f}"
     
-        # Face count:
-        # Bottom face (1) + Top face (1) + Left side (1) + Bottom side (1) +
-        # Right side partial (1) + Top side partial (1) + Curved cylindrical face (1) = 7
-        face_count = result.faces().size()
-        assert face_count == 7, f"Face count: expected 7, got {face_count}"
+        # Face count: 7 faces total
+        assert result.faces().size() == 7, \
+            f"Face count: expected 7, got {result.faces().size()}"
     
-        # Check cylindrical face exists (the arc cutout)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 1, f"Cylindrical faces: expected 1, got {cyl_faces}"
+        # Exactly 1 cylindrical face (the arc cutout wall)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # Check planar faces
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 6, f"Planar faces: expected 6, got {planar_faces}"
+        # Containment checks
+        solid = result.val()
+        assert solid.isInside((10, 10, 5)), \
+            "Point (10,10,5) should be inside the solid"
+        assert not solid.isInside((35, 35, 5)), \
+            "Point (35,35,5) should be outside the solid (in the cutout)"
+        assert not solid.isInside((38, 38, 5)), \
+            "Point (38,38,5) should be outside the solid (in the cutout)"
+        assert solid.isInside((5, 35, 5)), \
+            "Point (5,35,5) should be inside the solid (top-left region)"
+        assert solid.isInside((35, 5, 5)), \
+            "Point (35,5,5) should be inside the solid (bottom-right region)"
     
-        # The top-right corner should NOT be inside the solid (it was cut out)
-        top_right_inside = result.val().isInside((side - 1, side - 1, height / 2))
-        assert not top_right_inside, "Top-right corner should be cut out but is inside the solid"
+        # Point near corner of cutout (inside the removed quarter circle)
+        cutout_test = (side - radius * math.cos(math.pi/4) + 5,
+                       side - radius * math.sin(math.pi/4) + 5, 5)
+        print(f"[Final] Cutout test point: {cutout_test}")
+        assert not solid.isInside(cutout_test), \
+            f"Point {cutout_test} should be outside (in the cutout region)"
     
-        # The bottom-left area should be inside the solid
-        bottom_left_inside = result.val().isInside((1, 1, height / 2))
-        assert bottom_left_inside, "Bottom-left area should be inside the solid"
-    
-        # Center of the square at mid-height should be inside
-        center_inside = result.val().isInside((side / 2, side / 2, height / 2))
-        assert center_inside, f"Center of square should be inside the solid"
+        print("\n[Final Verification] All assertions PASSED!")
     
         return result
     
@@ -104,4 +185,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00685823/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00685823/gpt_generated.stl')

@@ -11,190 +11,212 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        H = 20          # extrusion height
-        # U-shape outer dimensions (centered at origin)
-        U_W = 60        # total width
-        U_H = 40        # total height (Y direction)
-        wall = 15       # wall thickness (arms and base)
-        notch_w = 30    # notch width (inner gap)
-        notch_h = 25    # notch height (from top)
+        # U-shape outer dimensions
+        u_width = 60.0    # total width in X
+        u_depth = 40.0    # total depth in Y
+        u_height = 20.0   # extrusion height in Z
     
-        # Derived U-shape coordinates
-        x_out_l = -U_W / 2   # -30
-        x_out_r =  U_W / 2   #  30
-        y_bot   = -U_H / 2   # -20
-        y_top   =  U_H / 2   #  20
+        # U-shape notch (cut from top)
+        notch_width = 30.0   # notch width in X (centered)
+        notch_depth = 25.0   # notch depth in Y (from top)
     
-        # Notch (cut from top center)
-        x_notch_l = -notch_w / 2  # -15
-        x_notch_r =  notch_w / 2  #  15
-        y_notch_bot = y_top - notch_h  # 20 - 25 = -5
+        # Arm width = (u_width - notch_width) / 2 = 15
+        arm_width = (u_width - notch_width) / 2.0   # 15mm
+        # Bottom bar height = u_depth - notch_depth = 15
+        bar_height = u_depth - notch_depth           # 15mm
     
-        # Square parameters
-        sq_size = 15
-        overlap = 3  # how much the square overlaps the U corner
+        # Square dimensions
+        sq_size = 15.0
+        overlap = 5.0   # how much the square overlaps the U corner
     
-        # --- Step 1: Draw U-shaped profile as a closed wire ---
-        # Trace the U outline starting from bottom-left outer corner
+        # U occupies: x in [-30, 30], y in [-20, 20]
+        # Bottom-left corner of U: (-30, -20)
+        # Bottom-right corner of U: (30, -20)
+    
+        # Left square: overlaps bottom-left corner by 5mm
+        # Square spans x: [-30-sq_size+overlap, -30+overlap] = [-40, -25]
+        # Square spans y: [-20-sq_size+overlap, -20+overlap] = [-30, -15]
+        # Center of left square: (-32.5, -22.5)
+        left_sq_cx = -(u_width/2) - sq_size/2 + overlap   # -30 - 7.5 + 5 = -32.5
+        left_sq_cy = -(u_depth/2) - sq_size/2 + overlap   # -20 - 7.5 + 5 = -22.5
+    
+        # Right square: overlaps bottom-right corner by 5mm
+        right_sq_cx = (u_width/2) + sq_size/2 - overlap   # 30 + 7.5 - 5 = 32.5
+        right_sq_cy = -(u_depth/2) - sq_size/2 + overlap  # -20 - 7.5 + 5 = -22.5
+    
+        print(f"[Params] U: {u_width}x{u_depth}x{u_height}, arm_width={arm_width}, bar_height={bar_height}")
+        print(f"[Params] Left square center: ({left_sq_cx}, {left_sq_cy}), size={sq_size}")
+        print(f"[Params] Right square center: ({right_sq_cx}, {right_sq_cy}), size={sq_size}")
+    
+        # --- Step 1: Create U-shaped profile using Sketch API ---
+        # U-shape: outer rect minus notch from top
+        # Outer rect: x in [-30,30], y in [-20,20]
+        # Notch: x in [-15,15], y in [-5,20] (top 25mm, centered)
+        # We'll build the U profile as a closed wire using lineTo
+    
+        # U-shape vertices (going clockwise from bottom-left):
+        # (-30, -20) -> (30, -20) -> (30, 20) -> (15, 20) -> (15, -5) -> (-15, -5) -> (-15, 20) -> (-30, 20) -> (-30, -20)
+        # Note: notch top is at y=20 (top of U), notch bottom is at y = 20 - 25 = -5
+        notch_bottom_y = u_depth/2 - notch_depth  # 20 - 25 = -5
+    
         u_shape = (
             cq.Workplane("XY")
-            .moveTo(x_out_l, y_bot)           # bottom-left outer
-            .lineTo(x_out_r, y_bot)           # bottom-right outer
-            .lineTo(x_out_r, y_top)           # top-right outer
-            .lineTo(x_notch_r, y_top)         # top-right notch start
-            .lineTo(x_notch_r, y_notch_bot)   # notch bottom-right
-            .lineTo(x_notch_l, y_notch_bot)   # notch bottom-left
-            .lineTo(x_notch_l, y_top)         # top-left notch end
-            .lineTo(x_out_l, y_top)           # top-left outer
+            .moveTo(-u_width/2, -u_depth/2)
+            .lineTo( u_width/2, -u_depth/2)
+            .lineTo( u_width/2,  u_depth/2)
+            .lineTo( notch_width/2,  u_depth/2)
+            .lineTo( notch_width/2,  notch_bottom_y)
+            .lineTo(-notch_width/2,  notch_bottom_y)
+            .lineTo(-notch_width/2,  u_depth/2)
+            .lineTo(-u_width/2,  u_depth/2)
             .close()
+            .extrude(u_height)
         )
     
-        # --- Step 2: Extrude U-shape along Z ---
-        u_solid = u_shape.extrude(H)
+        # --- Debug: Step 1 ---
+        bb1 = u_shape.val().BoundingBox()
+        vol1 = u_shape.val().Volume()
+        # Expected volume: outer rect - notch = (60*40 - 30*25) * 20 = (2400 - 750) * 20 = 33000
+        expected_vol1 = (u_width * u_depth - notch_width * notch_depth) * u_height
+        print(f"\n[Step 1 - U-shape] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - U-shape] Expected BB: {u_width} x {u_depth} x {u_height}")
+        print(f"[Step 1 - U-shape] Volume: {vol1:.2f}, Expected: {expected_vol1:.2f}")
+        print(f"[Step 1 - U-shape] Faces: {u_shape.faces().size()}")
+        print(f"[Step 1 - U-shape] BB PASS: {abs(bb1.xlen - u_width) < 0.1 and abs(bb1.ylen - u_depth) < 0.1 and abs(bb1.zlen - u_height) < 0.1}")
+        print(f"[Step 1 - U-shape] Vol PASS: {abs(vol1 - expected_vol1) < 1.0}")
     
-        # --- Step 3: Create left square ---
-        # Bottom-left corner of U is at (x_out_l, y_bot) = (-30, -20)
-        # Square overlaps by 'overlap' units into the U corner
-        sq_cx_l = x_out_l - sq_size / 2 + overlap   # -30 - 7.5 + 3 = -34.5
-        sq_cy   = y_bot   - sq_size / 2 + overlap   # -20 - 7.5 + 3 = -24.5
-    
+        # --- Step 2: Create left square and extrude ---
         left_sq = (
             cq.Workplane("XY")
-            .moveTo(sq_cx_l, sq_cy)
+            .center(left_sq_cx, left_sq_cy)
             .rect(sq_size, sq_size)
-            .extrude(H)
+            .extrude(u_height)
         )
     
-        # --- Step 4: Create right square ---
-        # Bottom-right corner of U is at (x_out_r, y_bot) = (30, -20)
-        sq_cx_r = x_out_r + sq_size / 2 - overlap   # 30 + 7.5 - 3 = 34.5
+        # --- Debug: Step 2 ---
+        bb2 = left_sq.val().BoundingBox()
+        vol2 = left_sq.val().Volume()
+        expected_vol2 = sq_size * sq_size * u_height
+        print(f"\n[Step 2 - Left Square] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Left Square] Expected BB: {sq_size} x {sq_size} x {u_height}")
+        print(f"[Step 2 - Left Square] Volume: {vol2:.2f}, Expected: {expected_vol2:.2f}")
+        print(f"[Step 2 - Left Square] Center: ({bb2.xmin + bb2.xlen/2:.2f}, {bb2.ymin + bb2.ylen/2:.2f})")
+        print(f"[Step 2 - Left Square] Expected Center: ({left_sq_cx:.2f}, {left_sq_cy:.2f})")
+        print(f"[Step 2 - Left Square] BB PASS: {abs(bb2.xlen - sq_size) < 0.1 and abs(bb2.ylen - sq_size) < 0.1 and abs(bb2.zlen - u_height) < 0.1}")
     
+        # --- Step 3: Create right square and extrude ---
         right_sq = (
             cq.Workplane("XY")
-            .moveTo(sq_cx_r, sq_cy)
+            .center(right_sq_cx, right_sq_cy)
             .rect(sq_size, sq_size)
-            .extrude(H)
+            .extrude(u_height)
         )
     
-        # --- Step 5: Union all three parts ---
-        result = u_solid.union(left_sq).union(right_sq)
+        # --- Debug: Step 3 ---
+        bb3 = right_sq.val().BoundingBox()
+        vol3 = right_sq.val().Volume()
+        expected_vol3 = sq_size * sq_size * u_height
+        print(f"\n[Step 3 - Right Square] BoundingBox: x={bb3.xlen:.2f}, y={bb3.ylen:.2f}, z={bb3.zlen:.2f}")
+        print(f"[Step 3 - Right Square] Expected BB: {sq_size} x {sq_size} x {u_height}")
+        print(f"[Step 3 - Right Square] Volume: {vol3:.2f}, Expected: {expected_vol3:.2f}")
+        print(f"[Step 3 - Right Square] Center: ({bb3.xmin + bb3.xlen/2:.2f}, {bb3.ymin + bb3.ylen/2:.2f})")
+        print(f"[Step 3 - Right Square] Expected Center: ({right_sq_cx:.2f}, {right_sq_cy:.2f})")
+        print(f"[Step 3 - Right Square] BB PASS: {abs(bb3.xlen - sq_size) < 0.1 and abs(bb3.ylen - sq_size) < 0.1 and abs(bb3.zlen - u_height) < 0.1}")
+    
+        # --- Step 4: Union all three shapes ---
+        result = u_shape.union(left_sq).union(right_sq)
+    
+        # --- Debug: Step 4 ---
+        bb4 = result.val().BoundingBox()
+        vol4 = result.val().Volume()
+    
+        # Overlap volumes:
+        # Left square overlaps U at bottom-left corner
+        # Left sq: x in [-40, -25], y in [-30, -15]
+        # U bottom-left arm: x in [-30, -15], y in [-20, -5] (arm region)
+        # Actually U occupies: x in [-30,-15] for left arm, y in [-20, 20]
+        # And bottom bar: x in [-30,30], y in [-20,-5]
+        # Left sq: x in [-40,-25], y in [-30,-15]
+        # Overlap with U: x in [-30,-25], y in [-20,-15] → 5x5 = 25 area, vol = 25*20 = 500
+        overlap_left_x = min(-u_width/2 + overlap, -notch_width/2) - (-u_width/2)  # 5mm
+        overlap_left_y = overlap  # 5mm
+        overlap_vol_left = overlap_left_x * overlap_left_y * u_height  # 5*5*20 = 500
+    
+        # Right sq: x in [25, 40], y in [-30, -15]
+        # U right arm: x in [15, 30], y in [-20, 20]
+        # Overlap: x in [25,30], y in [-20,-15] → 5x5 = 25 area, vol = 500
+        overlap_vol_right = overlap * overlap * u_height  # 500
+    
+        expected_vol4 = expected_vol1 + expected_vol2 + expected_vol3 - overlap_vol_left - overlap_vol_right
+    
+        print(f"\n[Step 4 - Union] BoundingBox: x={bb4.xlen:.2f}, y={bb4.ylen:.2f}, z={bb4.zlen:.2f}")
+        print(f"[Step 4 - Union] Volume: {vol4:.2f}, Expected approx: {expected_vol4:.2f}")
+        print(f"[Step 4 - Union] Faces: {result.faces().size()}")
+        print(f"[Step 4 - Union] Solids: {result.solids().size()}")
+    
+        # Expected bounding box of union:
+        # x: from left_sq_cx - sq_size/2 = -32.5 - 7.5 = -40 to right_sq_cx + sq_size/2 = 32.5 + 7.5 = 40
+        # y: from left_sq_cy - sq_size/2 = -22.5 - 7.5 = -30 to u_depth/2 = 20
+        # z: 0 to 20
+        expected_xlen = 2 * (u_width/2 + sq_size - overlap)  # 2*(30+15-5) = 80
+        expected_ylen = u_depth/2 + sq_size - overlap + u_depth/2  # 20 + 10 + 20 = 50
+        # Actually: ymin = left_sq_cy - sq_size/2 = -22.5 - 7.5 = -30, ymax = 20
+        # ylen = 20 - (-30) = 50
+        print(f"[Step 4 - Union] Expected BB: x={expected_xlen:.1f}, y={expected_ylen:.1f}, z={u_height:.1f}")
+        print(f"[Step 4 - Union] BB PASS: {abs(bb4.xlen - expected_xlen) < 0.5 and abs(bb4.ylen - expected_ylen) < 0.5 and abs(bb4.zlen - u_height) < 0.1}")
     
         # --- Final object verification ---
-        TOL = 0.1
+        TOL = 0.5
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
+        assert abs(bb4.xlen - 80.0) < TOL, f"X extent: expected 80.0, got {bb4.xlen:.3f}"
+        assert abs(bb4.ylen - 50.0) < TOL, f"Y extent: expected 50.0, got {bb4.ylen:.3f}"
+        assert abs(bb4.zlen - u_height) < TOL, f"Z extent: expected {u_height}, got {bb4.zlen:.3f}"
     
-        # X extent: from left square left edge to right square right edge
-        # Left sq: center=-34.5, half=7.5 → left edge = -42
-        # Right sq: center=34.5, half=7.5 → right edge = 42
-        expected_xmin = -42.0
-        expected_xmax =  42.0
-        expected_xlen =  84.0
-        assert abs(bb.xmin - expected_xmin) < TOL, \
-            f"X min: expected {expected_xmin}, got {bb.xmin}"
-        assert abs(bb.xmax - expected_xmax) < TOL, \
-            f"X max: expected {expected_xmax}, got {bb.xmax}"
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X length: expected {expected_xlen}, got {bb.xlen}"
+        # Z bounds: base at 0, top at u_height
+        assert abs(bb4.zmin - 0.0) < TOL, f"Z min: expected 0.0, got {bb4.zmin:.3f}"
+        assert abs(bb4.zmax - u_height) < TOL, f"Z max: expected {u_height}, got {bb4.zmax:.3f}"
     
-        # Y extent: from square bottom to U top
-        # Square bottom: sq_cy - sq_size/2 = -24.5 - 7.5 = -32
-        # U top: y_top = 20
-        expected_ymin = -32.0
-        expected_ymax =  20.0
-        expected_ylen =  52.0
-        assert abs(bb.ymin - expected_ymin) < TOL, \
-            f"Y min: expected {expected_ymin}, got {bb.ymin}"
-        assert abs(bb.ymax - expected_ymax) < TOL, \
-            f"Y max: expected {expected_ymax}, got {bb.ymax}"
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y length: expected {expected_ylen}, got {bb.ylen}"
+        # X bounds: -40 to 40
+        assert abs(bb4.xmin - (-40.0)) < TOL, f"X min: expected -40.0, got {bb4.xmin:.3f}"
+        assert abs(bb4.xmax - 40.0) < TOL, f"X max: expected 40.0, got {bb4.xmax:.3f}"
     
-        # Z extent: extrusion height
-        assert abs(bb.zmin - 0) < TOL, f"Z min: expected 0, got {bb.zmin}"
-        assert abs(bb.zmax - H) < TOL, f"Z max: expected {H}, got {bb.zmax}"
-        assert abs(bb.zlen - H) < TOL, f"Z length: expected {H}, got {bb.zlen}"
+        # Y bounds: -30 to 20
+        assert abs(bb4.ymin - (-30.0)) < TOL, f"Y min: expected -30.0, got {bb4.ymin:.3f}"
+        assert abs(bb4.ymax - 20.0) < TOL, f"Y max: expected 20.0, got {bb4.ymax:.3f}"
     
-        # Volume check using inclusion-exclusion
-        # Vol(U) = (outer_rect - notch) * H = (60*40 - 30*25) * 20 = 1650 * 20 = 33000
-        # Vol(left_sq) = Vol(right_sq) = 15*15*20 = 4500
-        # Overlap of left_sq with U:
-        #   Left sq x: [-42, -27], U left arm x: [-30, -15] → x overlap: [-30, -27] = 3
-        #   Left sq y: [-32, -17], U y: [-20, 20] → y overlap: [-20, -17] = 3
-        #   Overlap area = 3*3 = 9, overlap vol = 9*20 = 180
-        # By symmetry, same for right_sq
-        # Total = 33000 + 4500 + 4500 - 180 - 180 = 41640
-        # However, actual CadQuery volume may differ slightly due to numerical precision
-        # Use a range check: volume should be between 41000 and 42000
-        actual_vol = result.val().Volume()
-        assert 41000 < actual_vol < 42000, \
-            f"Volume out of expected range [41000, 42000]: got {actual_vol:.1f}"
+        # Volume check: union of three overlapping solids
+        # U vol = 33000, each sq vol = 4500, overlap each = 500
+        # Total = 33000 + 4500 + 4500 - 500 - 500 = 41000
+        expected_total_vol = expected_vol1 + 2 * expected_vol2 - 2 * overlap * overlap * u_height
+        assert abs(vol4 - expected_total_vol) < 200, f"Volume: expected ~{expected_total_vol:.1f}, got {vol4:.1f}"
     
-        # More precise: volume should be close to 41640 within 2%
-        expected_vol_approx = 41640.0
-        assert abs(actual_vol - expected_vol_approx) / expected_vol_approx < 0.02, \
-            f"Volume: expected ~{expected_vol_approx:.1f} (±2%), got {actual_vol:.1f}"
+        # Single solid (all unioned)
+        assert result.solids().size() == 1, f"Expected 1 solid, got {result.solids().size()}"
     
-        # Check it's a single solid (union should produce one body)
-        assert result.solids().size() == 1, \
-            f"Expected 1 solid, got {result.solids().size()}"
+        # The notch (interior void) should be accessible - check a point inside the notch is NOT inside the solid
+        notch_interior_point = (0, 10, 10)  # inside the notch opening
+        is_inside_notch = result.val().isInside(notch_interior_point)
+        assert not is_inside_notch, f"Point {notch_interior_point} should be OUTSIDE (in notch), but isInside={is_inside_notch}"
     
-        # Check top faces exist at Z=H
-        top_faces = result.faces(">Z")
-        assert top_faces.size() >= 1, "Should have at least one top face"
+        # Check a point inside the U bottom bar IS inside the solid
+        bottom_bar_point = (0, -15, 10)  # inside the bottom bar of U
+        is_inside_bar = result.val().isInside(bottom_bar_point)
+        assert is_inside_bar, f"Point {bottom_bar_point} should be INSIDE (bottom bar), but isInside={is_inside_bar}"
     
-        # Check bottom faces exist at Z=0
-        bot_faces = result.faces("<Z")
-        assert bot_faces.size() >= 1, "Should have at least one bottom face"
+        # Check a point inside the left square IS inside the solid
+        left_sq_point = (left_sq_cx - 3, left_sq_cy, 10)  # inside left square, away from U
+        is_inside_left = result.val().isInside(left_sq_point)
+        assert is_inside_left, f"Point {left_sq_point} should be INSIDE (left square), but isInside={is_inside_left}"
     
-        # Verify the notch (inner void) by checking a point inside the notch is NOT inside the solid
-        notch_center_x = 0.0
-        notch_center_y = (y_notch_bot + y_top) / 2  # (-5 + 20)/2 = 7.5
-        notch_center_z = H / 2
-        solid_shape = result.val()
-        assert not solid_shape.isInside((notch_center_x, notch_center_y, notch_center_z)), \
-            "Notch center should be outside (void in) the U-shape solid"
+        # Check a point inside the right square IS inside the solid
+        right_sq_point = (right_sq_cx + 3, right_sq_cy, 10)  # inside right square, away from U
+        is_inside_right = result.val().isInside(right_sq_point)
+        assert is_inside_right, f"Point {right_sq_point} should be INSIDE (right square), but isInside={is_inside_right}"
     
-        # Verify a point in the U base is inside the solid
-        base_center_x = 0.0
-        base_center_y = (y_bot + y_notch_bot) / 2  # (-20 + -5)/2 = -12.5
-        base_center_z = H / 2
-        assert solid_shape.isInside((base_center_x, base_center_y, base_center_z)), \
-            "U base center should be inside the solid"
-    
-        # Verify a point in the left square (outside U) is inside the solid
-        left_sq_outer_x = -38.0   # well inside left square, outside U
-        left_sq_outer_y = -27.0   # well inside left square, outside U
-        assert solid_shape.isInside((left_sq_outer_x, left_sq_outer_y, H / 2)), \
-            "Left square outer region should be inside the solid"
-    
-        # Verify a point in the right square (outside U) is inside the solid
-        right_sq_outer_x = 38.0   # well inside right square, outside U
-        assert solid_shape.isInside((right_sq_outer_x, left_sq_outer_y, H / 2)), \
-            "Right square outer region should be inside the solid"
-    
-        # Verify symmetry: center of mass should be at x≈0 (symmetric about YZ plane)
-        com = cq.Shape.centerOfMass(solid_shape)
-        assert abs(com.x) < TOL, f"Center of mass X should be ~0 (symmetric), got {com.x}"
-    
-        # Verify left arm of U is solid
-        assert solid_shape.isInside((-25.0, 5.0, H / 2)), \
-            "Left arm of U should be inside the solid"
-    
-        # Verify right arm of U is solid
-        assert solid_shape.isInside((25.0, 5.0, H / 2)), \
-            "Right arm of U should be inside the solid"
-    
-        # Verify a point outside the entire object is not inside
-        assert not solid_shape.isInside((0.0, -25.0, H / 2)), \
-            "Point below U base and outside squares should not be inside the solid"
-    
-        # Verify the squares are at the correct Z range
-        assert solid_shape.isInside((-38.0, -27.0, 1.0)), \
-            "Left square should exist near Z=0"
-        assert solid_shape.isInside((-38.0, -27.0, H - 1.0)), \
-            "Left square should exist near Z=H"
+        print(f"\n[Final Verification] All assertions PASSED")
+        print(f"[Final Verification] Object: {bb4.xlen:.1f} x {bb4.ylen:.1f} x {bb4.zlen:.1f} mm")
+        print(f"[Final Verification] Volume: {vol4:.1f} mm³")
     
         return result
     
@@ -202,4 +224,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00300037/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00300037/gpt_generated.stl')

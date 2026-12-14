@@ -11,80 +11,151 @@ def create_cad()-> cq.Workplane:
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         outer_radius = 20.0      # mm
-        hole_radius  = 1.0       # mm  (very small)
         height       = 30.0      # mm
+        hole_radius  = 1.0       # mm  (very small)
     
-        # --- Step 1: Outer cylinder — draw circle and extrude positively ---
-        result = (
-            cq.Workplane("XY")
-            .circle(outer_radius)
-            .extrude(height)
-        )
+        # ----------------------------------------------------------------
+        # Step 1: Draw outer circle and positively extrude → outer cylinder
+        # ----------------------------------------------------------------
+        result = cq.Workplane("XY").circle(outer_radius).extrude(height)
     
-        # --- Step 2: Small hole — draw tiny circle on top face and cut through ---
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol_step1 = math.pi * outer_radius**2 * height
+        face_count = result.faces().size()
+        cyl_faces  = result.faces("%Cylinder").size()
+        print(f"[Step 1 - Outer Cylinder] BoundingBox: "
+              f"x={bb.xlen:.3f}, y={bb.ylen:.3f}, z={bb.zlen:.3f}")
+        print(f"[Step 1 - Outer Cylinder] Expected BBox: "
+              f"x={2*outer_radius:.3f}, y={2*outer_radius:.3f}, z={height:.3f}")
+        print(f"[Step 1 - Outer Cylinder] Volume: {vol:.4f}  "
+              f"Expected: {expected_vol_step1:.4f}")
+        print(f"[Step 1 - Outer Cylinder] Face count: {face_count}  "
+              f"(expected 3: top, bottom, curved side)")
+        print(f"[Step 1 - Outer Cylinder] Cylindrical faces: {cyl_faces}  "
+              f"(expected 1)")
+        bbox_ok = (abs(bb.xlen - 2*outer_radius) < 0.01 and
+                   abs(bb.ylen - 2*outer_radius) < 0.01 and
+                   abs(bb.zlen - height) < 0.01)
+        vol_ok   = abs(vol - expected_vol_step1) / expected_vol_step1 < 0.01
+        print(f"[Step 1 - Outer Cylinder] BBox check: "
+              f"{'PASS' if bbox_ok else 'MISMATCH'}")
+        print(f"[Step 1 - Outer Cylinder] Volume check: "
+              f"{'PASS' if vol_ok else 'MISMATCH'}")
+        print(f"[Step 1 - Outer Cylinder] Face count check: "
+              f"{'PASS' if face_count == 3 else 'MISMATCH'}")
+    
+        # ----------------------------------------------------------------
+        # Step 2: Draw a very small circle and negatively extrude → hole
+        # ----------------------------------------------------------------
+        # Select the top face, set workplane, draw small circle, cut through
         result = (
             result
-            .faces(">Z")
-            .workplane()
+            .faces(">Z").workplane()
             .circle(hole_radius)
             .cutThruAll()
         )
     
-        # --- Final object verification ---
+        # --- Debug: Step 2 ---
+        bb2       = result.val().BoundingBox()
+        vol2      = result.val().Volume()
+        hole_vol  = math.pi * hole_radius**2 * height
+        expected_vol_step2 = expected_vol_step1 - hole_vol
+        face_count2 = result.faces().size()
+        cyl_faces2  = result.faces("%Cylinder").size()
+        circ_edges  = result.edges("%Circle").size()
+        print(f"\n[Step 2 - Small Hole] BoundingBox: "
+              f"x={bb2.xlen:.3f}, y={bb2.ylen:.3f}, z={bb2.zlen:.3f}")
+        print(f"[Step 2 - Small Hole] Expected BBox (unchanged): "
+              f"x={2*outer_radius:.3f}, y={2*outer_radius:.3f}, z={height:.3f}")
+        print(f"[Step 2 - Small Hole] Volume: {vol2:.4f}  "
+              f"Expected: {expected_vol_step2:.4f}")
+        print(f"[Step 2 - Small Hole] Face count: {face_count2}  "
+              f"(expected 4: top, bottom, outer curved, inner curved)")
+        print(f"[Step 2 - Small Hole] Cylindrical faces: {cyl_faces2}  "
+              f"(expected 2: outer + inner hole)")
+        print(f"[Step 2 - Small Hole] Circular edges: {circ_edges}  "
+              f"(expected 4: top outer, bottom outer, top hole, bottom hole)")
+        bbox_ok2 = (abs(bb2.xlen - 2*outer_radius) < 0.01 and
+                    abs(bb2.ylen - 2*outer_radius) < 0.01 and
+                    abs(bb2.zlen - height) < 0.01)
+        vol_ok2  = abs(vol2 - expected_vol_step2) / expected_vol_step2 < 0.01
+        print(f"[Step 2 - Small Hole] BBox check: "
+              f"{'PASS' if bbox_ok2 else 'MISMATCH'}")
+        print(f"[Step 2 - Small Hole] Volume check: "
+              f"{'PASS' if vol_ok2 else 'MISMATCH'}")
+        print(f"[Step 2 - Small Hole] Face count check: "
+              f"{'PASS' if face_count2 == 4 else 'MISMATCH'}")
+        print(f"[Step 2 - Small Hole] Cylindrical face check: "
+              f"{'PASS' if cyl_faces2 == 2 else 'MISMATCH'}")
+    
+        # ----------------------------------------------------------------
+        # Verify hole is a through-hole: probe along Z axis at (0,0)
+        # ----------------------------------------------------------------
+        solid = result.val()
+        # A point at the center of the hole mid-height should be OUTSIDE the solid
+        hole_center_mid = (0.0, 0.0, height / 2.0)
+        inside_hole = solid.isInside(hole_center_mid)
+        print(f"\n[Step 2 - Hole Probe] Point {hole_center_mid} inside solid: "
+              f"{inside_hole}  (expected False — it's inside the hole)")
+        # A point at outer_radius/2 at mid-height should be INSIDE the solid
+        outer_mid = (outer_radius / 2.0, 0.0, height / 2.0)
+        inside_outer = solid.isInside(outer_mid)
+        print(f"[Step 2 - Hole Probe] Point {outer_mid} inside solid: "
+              f"{inside_outer}  (expected True — inside the cylinder wall)")
+        print(f"[Step 2 - Hole Probe] Hole probe: "
+              f"{'PASS' if not inside_hole and inside_outer else 'MISMATCH'}")
+    
+        # ----------------------------------------------------------------
+        # Final object verification
+        # ----------------------------------------------------------------
         TOL = 0.01
     
-        # 2a. Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - 2 * outer_radius) < TOL, \
-            f"X extent: expected {2*outer_radius}, got {bb.xlen}"
-        assert abs(bb.ylen - 2 * outer_radius) < TOL, \
-            f"Y extent: expected {2*outer_radius}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, \
-            f"Z extent: expected {height}, got {bb.zlen}"
+        # Bounding box
+        bb_f = result.val().BoundingBox()
+        assert abs(bb_f.xlen - 2*outer_radius) < TOL, \
+            f"BBox X: expected {2*outer_radius}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - 2*outer_radius) < TOL, \
+            f"BBox Y: expected {2*outer_radius}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - height) < TOL, \
+            f"BBox Z: expected {height}, got {bb_f.zlen}"
     
-        # 2b. Volume check: outer cylinder minus small hole cylinder
-        outer_vol = math.pi * outer_radius**2 * height
-        hole_vol  = math.pi * hole_radius**2  * height
-        expected_vol = outer_vol - hole_vol
-        actual_vol   = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
-            f"Volume: expected ~{expected_vol:.4f}, got {actual_vol:.4f}"
+        # Volume: outer cylinder minus small hole
+        vol_f          = result.val().Volume()
+        expected_vol_f = math.pi * outer_radius**2 * height \
+                       - math.pi * hole_radius**2 * height
+        assert abs(vol_f - expected_vol_f) / expected_vol_f < 0.01, \
+            f"Volume: expected ~{expected_vol_f:.2f}, got {vol_f:.2f}"
     
-        # 2c. Face count: 2 flat annular end-caps + 1 outer cylindrical face + 1 inner cylindrical face = 4
-        face_count = result.faces().size()
-        assert face_count == 4, \
-            f"Face count: expected 4 (2 annular caps + outer cyl + inner cyl), got {face_count}"
+        # Face counts
+        assert result.faces().size() == 4, \
+            f"Face count: expected 4, got {result.faces().size()}"
+        assert result.faces("%Cylinder").size() == 2, \
+            f"Cylindrical faces: expected 2, got {result.faces('%Cylinder').size()}"
     
-        # 2d. Cylindrical faces: outer barrel + inner hole barrel = 2
-        cyl_face_count = result.faces("%Cylinder").size()
-        assert cyl_face_count == 2, \
-            f"Cylindrical face count: expected 2, got {cyl_face_count}"
+        # Circular edge count
+        assert result.edges("%Circle").size() == 4, \
+            f"Circular edges: expected 4, got {result.edges('%Circle').size()}"
     
-        # 2e. Planar faces: top and bottom annular rings = 2
-        planar_face_count = result.faces("%Plane").size()
-        assert planar_face_count == 2, \
-            f"Planar face count: expected 2, got {planar_face_count}"
+        # Hole is a through-hole (center of hole is outside the solid)
+        assert not result.val().isInside((0.0, 0.0, height / 2.0)), \
+            "Hole center should be outside the solid (through-hole)"
     
-        # 2f. Confirm hole exists: a point on the central axis inside the hole should NOT be inside the solid
-        mid_z = height / 2.0
-        point_in_hole = (0.0, 0.0, mid_z)   # dead center — inside the hole
-        assert not result.val().isInside(point_in_hole), \
-            f"Center point {point_in_hole} should be inside the hole (not solid), but isInside returned True"
+        # Cylinder wall material exists at mid-radius
+        assert result.val().isInside((outer_radius / 2.0, 0.0, height / 2.0)), \
+            "Mid-radius point should be inside the solid (cylinder wall)"
     
-        # 2g. Confirm material exists just outside the hole radius
-        point_in_solid = (outer_radius / 2.0, 0.0, mid_z)
-        assert result.val().isInside(point_in_solid), \
-            f"Point {point_in_solid} should be inside the solid, but isInside returned False"
+        # Hole radius is much smaller than outer radius
+        assert hole_radius / outer_radius < 0.1, \
+            f"Hole should be very small: ratio={hole_radius/outer_radius:.3f}"
     
-        # 2h. Circular edges: top outer + top inner + bottom outer + bottom inner = 4
-        circ_edge_count = result.edges("%Circle").size()
-        assert circ_edge_count == 4, \
-            f"Circular edge count: expected 4, got {circ_edge_count}"
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
+    
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00520776/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00520776/gpt_generated.stl')

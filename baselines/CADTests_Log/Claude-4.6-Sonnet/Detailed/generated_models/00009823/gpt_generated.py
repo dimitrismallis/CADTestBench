@@ -4,121 +4,197 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        side_length = 1.5          # side length of hexagon
-        height = 0.016238          # extrusion height
+        side_length = 1.5       # side length of hexagon
+        height = 0.016238       # extrusion height
     
-        # For a regular hexagon with side length s:
-        # circumscribed circle diameter = 2 * s
-        circumscribed_diameter = 2 * side_length  # = 3.0
+        # Derived geometry for a regular hexagon with side length s:
+        # circumradius R = s (vertex to center distance)
+        # diameter (vertex-to-vertex) = 2 * R = 2 * s = 3.0
+        # apothem (flat-to-center) = s * sqrt(3)/2
+        # bounding box: xlen = 2*R = 3.0, ylen = 2*apothem = s*sqrt(3)
+        circumradius = side_length          # R = s for regular hexagon
+        diameter = 2.0 * circumradius       # = 3.0 (used for polygon() call)
+        apothem = side_length * math.sqrt(3) / 2.0
+    
+        # Bounding box extents depend on orientation:
+        # CadQuery polygon(6, diameter) with default orientation:
+        # flat top/bottom → xlen = diameter = 3.0, ylen = 2*apothem ≈ 2.598076
+        expected_xlen = diameter            # 3.0
+        expected_ylen = 2.0 * apothem      # s * sqrt(3) ≈ 2.598076
+        expected_zlen = height
+    
+        # Volume of hexagonal prism: V = (3*sqrt(3)/2) * s^2 * h
+        expected_volume = (3.0 * math.sqrt(3) / 2.0) * (side_length ** 2) * height
+    
+        print(f"[Params] side_length={side_length}, height={height}")
+        print(f"[Params] circumradius={circumradius:.6f}, diameter={diameter:.6f}")
+        print(f"[Params] apothem={apothem:.6f}")
+        print(f"[Params] expected_xlen={expected_xlen:.6f}, expected_ylen={expected_ylen:.6f}")
+        print(f"[Params] expected_volume={expected_volume:.8f}")
     
         # --- Step 1: Create hexagonal profile and extrude ---
         result = (
             cq.Workplane("XY")
-            .polygon(6, circumscribed_diameter)
+            .polygon(6, diameter)
             .extrude(height)
         )
     
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        edge_count = result.edges().size()
+        vertex_count = result.vertices().size()
+    
+        print(f"\n[Step 1 - Hexagonal Prism]")
+        print(f"  BoundingBox: xlen={bb.xlen:.6f}, ylen={bb.ylen:.6f}, zlen={bb.zlen:.6f}")
+        print(f"  Expected BB: xlen={expected_xlen:.6f}, ylen={expected_ylen:.6f}, zlen={expected_zlen:.6f}")
+        print(f"  Volume: {vol:.8f}")
+        print(f"  Expected Volume: {expected_volume:.8f}")
+        print(f"  Face count: {face_count} (expected: 8 = 2 hex faces + 6 side faces)")
+        print(f"  Edge count: {edge_count} (expected: 18 = 6 top + 6 bottom + 6 vertical)")
+        print(f"  Vertex count: {vertex_count} (expected: 12 = 6 top + 6 bottom)")
+    
+        bb_x_ok = abs(bb.xlen - expected_xlen) < 0.001
+        bb_y_ok = abs(bb.ylen - expected_ylen) < 0.001
+        bb_z_ok = abs(bb.zlen - expected_zlen) < 0.001
+        vol_ok = abs(vol - expected_volume) / expected_volume < 0.001
+    
+        print(f"  BB X: {'PASS' if bb_x_ok else f'MISMATCH: expected {expected_xlen:.6f}, got {bb.xlen:.6f}'}")
+        print(f"  BB Y: {'PASS' if bb_y_ok else f'MISMATCH: expected {expected_ylen:.6f}, got {bb.ylen:.6f}'}")
+        print(f"  BB Z: {'PASS' if bb_z_ok else f'MISMATCH: expected {expected_zlen:.6f}, got {bb.zlen:.6f}'}")
+        print(f"  Volume: {'PASS' if vol_ok else f'MISMATCH: expected {expected_volume:.8f}, got {vol:.8f}'}")
+        print(f"  Faces: {'PASS' if face_count == 8 else f'MISMATCH: expected 8, got {face_count}'}")
+        print(f"  Edges: {'PASS' if edge_count == 18 else f'MISMATCH: expected 18, got {edge_count}'}")
+        print(f"  Vertices: {'PASS' if vertex_count == 12 else f'MISMATCH: expected 12, got {vertex_count}'}")
+    
+        # --- Debug: Face type breakdown ---
+        planar_faces = result.faces("%Plane").size()
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"\n[Step 1 - Face Types]")
+        print(f"  Planar faces: {planar_faces} (expected: 8 = 2 hex + 6 sides)")
+        print(f"  Cylindrical faces: {cyl_faces} (expected: 0)")
+    
+        # --- Debug: Top and bottom face check ---
+        top_faces = result.faces(">Z").size()
+        bot_faces = result.faces("<Z").size()
+        print(f"\n[Step 1 - Face Positions]")
+        print(f"  Top faces (>Z): {top_faces} (expected: 1)")
+        print(f"  Bottom faces (<Z): {bot_faces} (expected: 1)")
+        # Side faces = total - top - bottom
+        side_face_count = face_count - top_faces - bot_faces
+        print(f"  Side faces (total - top - bottom): {side_face_count} (expected: 6)")
+    
+        # --- Debug: Bounding box Z extents ---
+        print(f"\n[Step 1 - Z extents]")
+        print(f"  zmin={bb.zmin:.6f} (expected: 0.0)")
+        print(f"  zmax={bb.zmax:.6f} (expected: {height:.6f})")
+        print(f"  Z origin: {'PASS' if abs(bb.zmin) < 0.001 else f'MISMATCH: zmin={bb.zmin:.6f}'}")
+        print(f"  Z top: {'PASS' if abs(bb.zmax - height) < 0.001 else f'MISMATCH: zmax={bb.zmax:.6f}'}")
+    
+        # --- Debug: Center of mass ---
+        center = cq.Shape.centerOfMass(result.val())
+        print(f"\n[Step 1 - Center of Mass]")
+        print(f"  Center: ({center.x:.6f}, {center.y:.6f}, {center.z:.6f})")
+        print(f"  Expected: (0.0, 0.0, {height/2:.6f})")
+        cx_ok = abs(center.x) < 0.001
+        cy_ok = abs(center.y) < 0.001
+        cz_ok = abs(center.z - height / 2.0) < 0.001
+        print(f"  CX: {'PASS' if cx_ok else f'MISMATCH: expected 0.0, got {center.x:.6f}'}")
+        print(f"  CY: {'PASS' if cy_ok else f'MISMATCH: expected 0.0, got {center.y:.6f}'}")
+        print(f"  CZ: {'PASS' if cz_ok else f'MISMATCH: expected {height/2:.6f}, got {center.z:.6f}'}")
+    
+        # --- Debug: Point containment ---
+        # Center of prism should be inside
+        mid_z = height / 2.0
+        inside_pt = (0.0, 0.0, mid_z)
+        outside_pt = (10.0, 10.0, 10.0)
+        print(f"\n[Step 1 - Point Containment]")
+        print(f"  Inside point {inside_pt}: {result.val().isInside(inside_pt)} (expected: True)")
+        print(f"  Outside point {outside_pt}: {result.val().isInside(outside_pt)} (expected: False)")
+    
         # --- Final object verification ---
-        TOL = 1e-4
+        TOL = 0.001
+        TOL_VOL_REL = 0.001  # 0.1% relative tolerance
+    
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
+        # xlen = vertex-to-vertex = 2 * circumradius = diameter = 3.0
+        # ylen = flat-to-flat = 2 * apothem = s * sqrt(3) ≈ 2.598076
+        # zlen = extrusion height
+        assert abs(bb.xlen - expected_xlen) < TOL, \
+            f"BB xlen: expected {expected_xlen:.6f}, got {bb.xlen:.6f}"
+        assert abs(bb.ylen - expected_ylen) < TOL, \
+            f"BB ylen: expected {expected_ylen:.6f}, got {bb.ylen:.6f}"
+        assert abs(bb.zlen - expected_zlen) < TOL, \
+            f"BB zlen: expected {expected_zlen:.6f}, got {bb.zlen:.6f}"
     
-        # X extent: across corners = 2 * side_length = 3.0
-        expected_x = 2 * side_length
-        assert abs(bb.xlen - expected_x) < TOL, \
-            f"X extent: expected {expected_x}, got {bb.xlen}"
-    
-        # Y extent: across flats = sqrt(3) * side_length
-        expected_y = math.sqrt(3) * side_length
-        assert abs(bb.ylen - expected_y) < TOL, \
-            f"Y extent: expected {expected_y:.6f}, got {bb.ylen:.6f}"
-    
-        # Z extent: extrusion height
-        assert abs(bb.zlen - height) < TOL, \
-            f"Z extent: expected {height}, got {bb.zlen}"
-    
-        # Z bounds: bottom at 0, top at height
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"Z min: expected 0.0, got {bb.zmin}"
+        # Z extents (base at z=0, top at z=height)
+        assert abs(bb.zmin) < TOL, \
+            f"BB zmin: expected 0.0, got {bb.zmin:.6f}"
         assert abs(bb.zmax - height) < TOL, \
-            f"Z max: expected {height}, got {bb.zmax}"
+            f"BB zmax: expected {height:.6f}, got {bb.zmax:.6f}"
     
         # Volume check
-        hex_area = (3 * math.sqrt(3) / 2) * side_length ** 2
-        expected_volume = hex_area * height
-        actual_volume = result.val().Volume()
-        assert abs(actual_volume - expected_volume) / expected_volume < 1e-4, \
-            f"Volume: expected {expected_volume:.6f}, got {actual_volume:.6f}"
+        assert abs(vol - expected_volume) / expected_volume < TOL_VOL_REL, \
+            f"Volume: expected {expected_volume:.8f}, got {vol:.8f}"
     
-        # Face count: 2 hexagonal faces (top + bottom) + 6 rectangular side faces = 8
-        face_count = result.faces().size()
-        assert face_count == 8, \
-            f"Face count: expected 8, got {face_count}"
+        # Face counts: 2 hexagonal faces (top + bottom) + 6 rectangular side faces = 8
+        assert result.faces().size() == 8, \
+            f"Total faces: expected 8, got {result.faces().size()}"
+        assert result.faces("%Plane").size() == 8, \
+            f"Planar faces: expected 8, got {result.faces('%Plane').size()}"
+        assert result.faces("%Cylinder").size() == 0, \
+            f"Cylindrical faces: expected 0, got {result.faces('%Cylinder').size()}"
+        assert result.faces(">Z").size() == 1, \
+            f"Top faces: expected 1, got {result.faces('>Z').size()}"
+        assert result.faces("<Z").size() == 1, \
+            f"Bottom faces: expected 1, got {result.faces('<Z').size()}"
     
-        # Edge count: 6 top + 6 bottom + 6 vertical = 18
-        edge_count = result.edges().size()
-        assert edge_count == 18, \
-            f"Edge count: expected 18, got {edge_count}"
+        # Edge counts: 6 top + 6 bottom + 6 vertical = 18
+        assert result.edges().size() == 18, \
+            f"Total edges: expected 18, got {result.edges().size()}"
     
-        # Vertex count: 6 top + 6 bottom = 12
-        vertex_count = result.vertices().size()
-        assert vertex_count == 12, \
-            f"Vertex count: expected 12, got {vertex_count}"
+        # Vertical edges (parallel to Z): 6
+        assert result.edges("|Z").size() == 6, \
+            f"Vertical edges: expected 6, got {result.edges('|Z').size()}"
     
-        # Top face (max Z) - 1 hexagonal face
-        top_face_count = result.faces(">Z").size()
-        assert top_face_count == 1, \
-            f"Top face count: expected 1, got {top_face_count}"
+        # Vertex counts: 6 top + 6 bottom = 12
+        assert result.vertices().size() == 12, \
+            f"Total vertices: expected 12, got {result.vertices().size()}"
     
-        # Bottom face (min Z) - 1 hexagonal face
-        bottom_face_count = result.faces("<Z").size()
-        assert bottom_face_count == 1, \
-            f"Bottom face count: expected 1, got {bottom_face_count}"
+        # Center of mass at (0, 0, height/2)
+        center = cq.Shape.centerOfMass(result.val())
+        assert abs(center.x) < TOL, \
+            f"Center X: expected 0.0, got {center.x:.6f}"
+        assert abs(center.y) < TOL, \
+            f"Center Y: expected 0.0, got {center.y:.6f}"
+        assert abs(center.z - height / 2.0) < TOL, \
+            f"Center Z: expected {height/2.0:.6f}, got {center.z:.6f}"
     
-        # |Z selects faces whose normal is parallel to Z → top + bottom = 2 faces
-        horiz_face_count = result.faces("|Z").size()
-        assert horiz_face_count == 2, \
-            f"Horizontal face count (|Z): expected 2, got {horiz_face_count}"
+        # Point inside check (center of prism should be inside)
+        inside_point = (0.0, 0.0, height / 2.0)
+        assert result.val().isInside(inside_point), \
+            f"Point {inside_point} should be inside the prism"
     
-        # #Z selects faces whose normal is perpendicular to Z → 6 side faces
-        side_face_count = result.faces("#Z").size()
-        assert side_face_count == 6, \
-            f"Side face count (#Z): expected 6, got {side_face_count}"
-    
-        # Center of mass should be at (0, 0, height/2)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
-        assert abs(com.z - height / 2) < TOL, \
-            f"CoM Z: expected {height/2}, got {com.z}"
-    
-        # Confirm a point at center mid-height is inside the solid
-        mid_point = (0, 0, height / 2)
-        assert result.val().isInside(mid_point), \
-            "Center mid-height point should be inside the solid"
-    
-        # Confirm a point outside the hexagon is not inside
-        outside_point = (side_length * 2, 0, height / 2)
+        # Point outside check (far from prism should be outside)
+        outside_point = (10.0, 10.0, 10.0)
         assert not result.val().isInside(outside_point), \
-            "Point outside hexagon should not be inside the solid"
+            f"Point {outside_point} should be outside the prism"
     
-        print("All assertions passed!")
-        print(f"  Side length: {side_length} units")
-        print(f"  Height: {height} units")
-        print(f"  Hex area: {hex_area:.6f} sq units")
-        print(f"  Volume: {actual_volume:.6f} cubic units")
-        print(f"  Bounding box: {bb.xlen:.4f} x {bb.ylen:.4f} x {bb.zlen:.6f}")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00009823/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00009823/gpt_generated.stl')

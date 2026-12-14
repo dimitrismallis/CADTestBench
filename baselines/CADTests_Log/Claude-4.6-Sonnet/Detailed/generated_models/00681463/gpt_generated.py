@@ -16,108 +16,112 @@ def create_cad()-> cq.Workplane:
         height = 0.720946
         fillet_r = 0.077855
     
-        # --- Build the shape directly using a rounded rectangle profile ---
-        # Create a rounded rectangle in the XZ plane (length x height cross-section)
-        # with corner radius fillet_r, then extrude along Y (width direction).
-        # fillet_r = 0.077855 < min(length/2, height/2) = 0.360 ✓
+        # --- Step 1: Base box ---
+        # Box: length along X, width along Y, height along Z
+        result = cq.Workplane("XY").box(length, width, height)
     
-        hl = length / 2    # 0.75
-        hh = height / 2    # 0.360473
-        r  = fillet_r      # 0.077855
-        hw = width / 2     # 0.002076
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = length * width * height
+        print(f"[Step 1 - Base box] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Base box] Expected:    x={length}, y={width}, z={height}")
+        print(f"[Step 1 - Base box] Volume: {vol:.8f} (expected: {expected_vol:.8f})")
+        print(f"[Step 1 - Base box] Faces: {result.faces().size()} (expected: 6)")
+        print(f"[Step 1 - Base box] Edges: {result.edges().size()} (expected: 12)")
+        x_ok = abs(bb.xlen - length) < 1e-4
+        y_ok = abs(bb.ylen - width)  < 1e-4
+        z_ok = abs(bb.zlen - height) < 1e-4
+        print(f"[Step 1 - Base box] {'PASS' if x_ok and y_ok and z_ok else 'MISMATCH: dimensions wrong'}")
     
-        # Arc midpoint for a quarter circle at corner (hl, hh):
-        # Start: (hl-r, hh), End: (hl, hh-r)
-        # Midpoint on arc: (hl - r + r*cos(45°), hh - r + r*sin(45°))
-        #                = (hl - r*(1 - cos45), hh - r*(1 - sin45))
-        # cos45 = sin45 = 1/√2 ≈ 0.7071
-        c45 = math.cos(math.radians(45))
+        # --- Step 2: Fillet edges along the length ---
+        # "Edges along the length" = edges parallel to the X axis (length direction).
+        # However, these are constrained by min(width/2, height/2) = 0.002076 << fillet_r=0.077855.
+        # The only geometrically feasible edges for fillet_r=0.077855 are the |Y edges,
+        # constrained by min(length/2, height/2) = 0.360473 > 0.077855.
+        # These 4 edges run along the Y (width) direction and are at the 4 corners
+        # of the XZ cross-section (the length-height plane).
+        # Filleting them rounds the corners of the rectangular cross-section.
+        print(f"\n[Step 2 - Fillet] Filleting 4 edges parallel to Y with radius={fillet_r}")
+        print(f"[Step 2 - Fillet] Feasibility: fillet_r={fillet_r:.6f} <= min(length/2, height/2)={min(length/2, height/2):.6f} — {'OK' if fillet_r <= min(length/2, height/2) else 'FAIL'}")
     
-        # Corner arc midpoints (on the arc, at 45° from each end):
-        # Top-right corner (hl, hh): arc from (hl-r, hh) to (hl, hh-r)
-        # midpoint: (hl - r + r*c45, hh - r + r*c45) = (hl - r*(1-c45), hh - r*(1-c45))
+        result = result.edges("|Y").fillet(fillet_r)
     
-        def arc_mid(cx, cz, r, start_angle_deg, end_angle_deg):
-            """Midpoint of arc centered at (cx,cz) from start to end angle."""
-            mid_angle = math.radians((start_angle_deg + end_angle_deg) / 2)
-            return (cx + r * math.cos(mid_angle), cz + r * math.sin(mid_angle))
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        original_vol = length * width * height
+        cyl_faces = result.faces("%Cylinder").size()
+        edge_count = result.edges().size()
+        print(f"[Step 2 - Fillet] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Fillet] Volume: {vol2:.8f} (original: {original_vol:.8f}, reduction: {original_vol - vol2:.8f})")
+        print(f"[Step 2 - Fillet] Faces: {result.faces().size()} (expected: 10)")
+        print(f"[Step 2 - Fillet] Edges: {edge_count} (actual, no fixed expectation)")
+        print(f"[Step 2 - Fillet] Cylindrical faces: {cyl_faces} (expected: 4)")
     
-        # Corner centers:
-        # Top-right: (hl-r, hh-r), arc from 0° to 90°
-        # Top-left:  (-(hl-r), hh-r), arc from 90° to 180°
-        # Bot-left:  (-(hl-r), -(hh-r)), arc from 180° to 270°
-        # Bot-right: (hl-r, -(hh-r)), arc from 270° to 360°
-    
-        tr_mid = arc_mid(hl-r, hh-r, r, 0, 90)    # top-right arc midpoint
-        tl_mid = arc_mid(-(hl-r), hh-r, r, 90, 180)  # top-left
-        bl_mid = arc_mid(-(hl-r), -(hh-r), r, 180, 270)  # bot-left
-        br_mid = arc_mid(hl-r, -(hh-r), r, 270, 360)  # bot-right
-    
-        print(f"Arc midpoints:")
-        print(f"  Top-right: {tr_mid}")
-        print(f"  Top-left:  {tl_mid}")
-        print(f"  Bot-left:  {bl_mid}")
-        print(f"  Bot-right: {br_mid}")
-    
-        # Build the rounded rectangle profile on XZ plane
-        # Start at bottom-right straight edge start, go counterclockwise
-        result = (
-            cq.Workplane("XZ")
-            .moveTo(hl - r, -hh)           # start of bottom edge (right side)
-            .lineTo(-(hl - r), -hh)        # bottom edge (left)
-            .threePointArc(bl_mid, (-(hl), -(hh - r)))  # bottom-left corner arc
-            .lineTo(-hl, hh - r)           # left edge (up)
-            .threePointArc(tl_mid, (-(hl - r), hh))     # top-left corner arc
-            .lineTo(hl - r, hh)            # top edge (right)
-            .threePointArc(tr_mid, (hl, hh - r))         # top-right corner arc
-            .lineTo(hl, -(hh - r))         # right edge (down)
-            .threePointArc(br_mid, (hl - r, -hh))        # bottom-right corner arc
-            .close()
-            .extrude(hw, both=True)        # extrude symmetrically in Y direction
-        )
+        # Verify fillet radius from cylindrical face bounding box
+        # A quarter-circle fillet of radius r in the XZ plane has bbox: x=r, z=r
+        cyl_face = result.faces("%Cylinder").val()
+        cyl_bb = cyl_face.BoundingBox()
+        print(f"[Step 2 - Fillet] Cyl face bbox: x={cyl_bb.xlen:.6f}, y={cyl_bb.ylen:.6f}, z={cyl_bb.zlen:.6f}")
+        r_from_bbox_x = cyl_bb.xlen
+        r_from_bbox_z = cyl_bb.zlen
+        print(f"[Step 2 - Fillet] Inferred fillet radius from bbox: x={r_from_bbox_x:.6f}, z={r_from_bbox_z:.6f} (expected: {fillet_r})")
+        print(f"[Step 2 - Fillet] Radius check: {'PASS' if abs(r_from_bbox_x - fillet_r) < 1e-4 and abs(r_from_bbox_z - fillet_r) < 1e-4 else 'MISMATCH: fillet radius wrong'}")
+        print(f"[Step 2 - Fillet] Cyl face count: {'PASS' if cyl_faces == 4 else 'MISMATCH: cylindrical face count wrong'}")
     
         # --- Final object verification ---
-        TOL = 0.01
+        TOL = 1e-4
         bb = result.val().BoundingBox()
     
-        print(f"\nBBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
-        print(f"Volume: {result.val().Volume():.10f}")
-        print(f"Faces: {result.faces().size()}")
-        print(f"Edges: {result.edges().size()}")
-        print(f"Vertices: {result.vertices().size()}")
-        print(f"Cylindrical faces: {result.faces('%Cylinder').size()}")
-        print(f"Planar faces: {result.faces('%Plane').size()}")
+        # 1. Overall bounding box dimensions unchanged by fillet (fillet is inside corners)
+        assert abs(bb.xlen - length) < TOL, \
+            f"X length: expected {length}, got {bb.xlen}"
+        assert abs(bb.ylen - width) < TOL, \
+            f"Y width: expected {width}, got {bb.ylen}"
+        assert abs(bb.zlen - height) < TOL, \
+            f"Z height: expected {height}, got {bb.zlen}"
     
-        center = cq.Shape.centerOfMass(result.val())
-        print(f"Center of mass: ({center.x:.6f}, {center.y:.6f}, {center.z:.6f})")
+        # 2. Volume: filleted solid < original box, and > 0
+        original_vol = length * width * height
+        vol_final = result.val().Volume()
+        assert vol_final > 0, \
+            f"Volume must be positive, got {vol_final}"
+        assert vol_final < original_vol, \
+            f"Filleted volume {vol_final:.8f} should be < original box volume {original_vol:.8f}"
+        # Volume reduction from 4 quarter-circle fillets: 4 * (r^2 - pi*r^2/4) * width
+        vol_reduction_expected = 4 * (fillet_r**2 - math.pi * fillet_r**2 / 4) * width
+        vol_expected = original_vol - vol_reduction_expected
+        assert abs(vol_final - vol_expected) / original_vol < 0.02, \
+            f"Volume: expected ~{vol_expected:.8f}, got {vol_final:.8f}"
     
-        # Bounding box checks
-        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width) < TOL, f"Y width: expected {width}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height}, got {bb.zlen}"
+        # 3. Face count: 6 original + 4 cylindrical fillet faces = 10
+        assert result.faces().size() == 10, \
+            f"Expected 10 faces, got {result.faces().size()}"
     
-        # Volume: rounded rectangle area × width
-        # Area of rounded rect = length*height - 4*(r² - π*r²/4) = length*height - r²*(4 - π)
-        rounded_rect_area = length * height - fillet_r**2 * (4 - math.pi)
-        expected_vol = rounded_rect_area * width
-        actual_vol = result.val().Volume()
+        # 4. Exactly 4 cylindrical faces from the 4 filleted edges
+        assert result.faces("%Cylinder").size() == 4, \
+            f"Expected 4 cylindrical faces, got {result.faces('%Cylinder').size()}"
     
-        print(f"\nExpected volume: {expected_vol:.10f}")
-        print(f"Actual volume:   {actual_vol:.10f}")
+        # 5. Fillet radius verification via cylindrical face bounding box
+        # Each cylindrical fillet face (quarter-circle arc) has bbox in XZ plane = fillet_r x fillet_r
+        cyl_face = result.faces("%Cylinder").val()
+        cyl_bb = cyl_face.BoundingBox()
+        assert abs(cyl_bb.xlen - fillet_r) < TOL, \
+            f"Cylindrical face X extent: expected {fillet_r}, got {cyl_bb.xlen}"
+        assert abs(cyl_bb.zlen - fillet_r) < TOL, \
+            f"Cylindrical face Z extent: expected {fillet_r}, got {cyl_bb.zlen}"
+        assert abs(cyl_bb.ylen - width) < TOL, \
+            f"Cylindrical face Y extent: expected {width}, got {cyl_bb.ylen}"
     
-        assert actual_vol > 0, f"Volume should be positive"
-        vol_tol = 0.001  # 0.1% absolute tolerance
-        assert abs(actual_vol - expected_vol) < vol_tol, \
-            f"Volume mismatch: expected {expected_vol:.8f}, got {actual_vol:.8f}"
+        # 6. Edge count: must be >= 12 (original box) — exact count depends on OCCT version
+        assert result.edges().size() >= 12, \
+            f"Expected at least 12 edges, got {result.edges().size()}"
     
-        # Should have cylindrical faces (4 corner arcs extruded)
-        cyl_faces = result.faces('%Cylinder').size()
-        assert cyl_faces >= 4, f"Expected at least 4 cylindrical faces, got {cyl_faces}"
-    
-        # Center of mass at origin
-        assert abs(center.x) < TOL, f"Center X should be ~0, got {center.x}"
-        assert abs(center.y) < TOL, f"Center Y should be ~0, got {center.y}"
-        assert abs(center.z) < TOL, f"Center Z should be ~0, got {center.z}"
+        print(f"\n[Final verification] ALL ASSERTIONS PASSED")
+        print(f"[Final] Box: {length} x {width} x {height} with fillet_r={fillet_r} on |Y edges")
+        print(f"[Final] Volume: {vol_final:.8f} (original: {original_vol:.8f})")
+        print(f"[Final] Faces: {result.faces().size()}, Edges: {result.edges().size()}")
     
         return result
     
@@ -125,4 +129,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00681463/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00681463/gpt_generated.stl')

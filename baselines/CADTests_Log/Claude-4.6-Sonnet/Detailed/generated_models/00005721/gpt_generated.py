@@ -11,157 +11,176 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        length = 1.5        # horizontal extent (X)
-        width  = 0.73113    # vertical extent (Y)
-        depth  = 0.00472    # extrusion depth (Z)
+        length = 1.5       # X bounding box extent
+        width  = 0.73113   # Y bounding box extent
+        depth  = 0.00472   # extrusion depth
     
         # --- Step 1: Define triangle vertices ---
-        half_l = length / 2.0   # 0.75
-        half_w = width  / 2.0   # ~0.365565
-    
-        # Obtuse scalene triangle with apex pointing up.
+        # Obtuse scalene triangle:
+        #   - Bounding box xlen = 1.5, ylen = 0.73113
+        #   - Centroid at origin (centered)
+        #   - One vertex pointing up (+Y), two at bottom
+        #   - One angle > 90° (obtuse), all sides different (scalene)
         #
-        # Strategy: place apex slightly right of center so the APEX angle is obtuse.
-        # For apex at (ax, hw), the apex angle is obtuse when:
-        #   base² > right² + left²
-        #   1.5²  > (0.75-ax)² + (2hw)²  +  (0.75+ax)² + (2hw)²
-        #   2.25  > 1.125 + 2*ax² + 8*hw²
-        # With hw ≈ 0.3656: 8*hw² ≈ 1.069
-        #   2.25 > 2.194 + 2*ax²  →  ax² < 0.028  →  ax < 0.167
+        # Layout:
+        #   v1 = (x1, -h1)  bottom-left  (leftmost point)
+        #   v2 = (x2, -h1)  bottom-middle
+        #   v3 = (x3,  h2)  top-right vertex (pointing up, rightmost)
         #
-        # Use apex_x = 0.10 (well within the obtuse range, clearly scalene):
-        #   base  ≈ 1.500
-        #   right ≈ sqrt(0.4225 + 0.5345) ≈ 0.978
-        #   left  ≈ sqrt(0.7225 + 0.5345) ≈ 1.121
-        # All sides differ by > 0.10 (scalene), apex angle > 90° (obtuse).
-        apex_x = 0.10
+        # Constraints:
+        #   h1 + h2 = width,  centroid_y=0 => h2=2*h1 => h1=width/3
+        #   centroid_x = (x1+x2+x3)/3 = 0 => x1+x2+x3 = 0
+        #   bounding box xlen = x3 - x1 = 1.5  (x3 is rightmost, x1 is leftmost)
+        #   x1 < x2 < x3  (x2 between the other two)
+        #
+        # Choose x1=-0.9, x3=0.6 => x3-x1=1.5 ✓
+        #        x2 = -(x1+x3) = 0.3  (between -0.9 and 0.6 ✓)
+        #
+        # Obtuse at v2: vectors v2->v1=(-1.2,0), v2->v3=(0.3, h1+h2)
+        #   dot = -1.2*0.3 = -0.36 < 0 => obtuse at v2 ✓
     
-        p1 = (-half_l, -half_w)   # bottom-left
-        p2 = ( half_l, -half_w)   # bottom-right
-        p3 = ( apex_x,  half_w)   # apex (pointing up)
+        h1 = width / 3.0          # 0.24371
+        h2 = 2.0 * width / 3.0   # 0.48742
     
-        # Compute side lengths for verification
-        def dist(a, b):
-            return math.sqrt((b[0]-a[0])**2 + (b[1]-a[1])**2)
+        x1 = -0.9
+        x3 =  0.6   # x3 - x1 = 1.5 ✓ (x3 is rightmost)
+        x2 = -(x1 + x3)  # = 0.3  (centroid_x = 0)
     
-        s_base  = dist(p1, p2)  # base: p1-p2 (opposite apex p3)
-        s_right = dist(p2, p3)  # right side: p2-p3 (opposite p1)
-        s_left  = dist(p3, p1)  # left side:  p3-p1 (opposite p2)
+        v1 = (x1, -h1)   # bottom-left
+        v2 = (x2, -h1)   # bottom-middle
+        v3 = (x3,  h2)   # top-right (pointing up)
     
-        # Angles using law of cosines
-        def angle_at_vertex(opp, adj1, adj2):
-            cos_a = (adj1**2 + adj2**2 - opp**2) / (2.0 * adj1 * adj2)
+        print(f"[Step 1 - Vertices] v1={v1}, v2={v2}, v3={v3}")
+        print(f"[Step 1 - Vertices] BBox xlen = x3-x1 = {x3-x1:.5f} (expected {length})")
+        print(f"[Step 1 - Vertices] BBox ylen = h1+h2 = {h1+h2:.5f} (expected {width})")
+        print(f"[Step 1 - Vertices] Centroid X = {(x1+x2+x3)/3:.5f} (expected 0)")
+        print(f"[Step 1 - Vertices] Centroid Y = {(-h1-h1+h2)/3:.5f} (expected 0)")
+    
+        # Compute bounding box of triangle
+        xs = [x1, x2, x3]
+        ys = [-h1, -h1, h2]
+        bbox_xlen = max(xs) - min(xs)
+        bbox_ylen = max(ys) - min(ys)
+        print(f"[Step 1 - BBox] Triangle bbox xlen={bbox_xlen:.5f} (expected {length})")
+        print(f"[Step 1 - BBox] Triangle bbox ylen={bbox_ylen:.5f} (expected {width})")
+        print(f"[Step 1 - BBox] {'PASS' if abs(bbox_xlen-length)<0.001 and abs(bbox_ylen-width)<0.001 else 'MISMATCH'}")
+    
+        # Compute actual triangle area via cross product
+        # area = 0.5 * |( v2-v1 ) x ( v3-v1 )|
+        e1 = (x2 - x1, -h1 - (-h1))   # = (x2-x1, 0)
+        e2 = (x3 - x1, h2  - (-h1))   # = (x3-x1, h1+h2)
+        cross_z = e1[0]*e2[1] - e1[1]*e2[0]
+        tri_area = 0.5 * abs(cross_z)
+        expected_vol = tri_area * depth
+        print(f"[Step 1 - Area] Triangle area (cross product) = {tri_area:.8f}")
+        print(f"[Step 1 - Area] Expected volume = {expected_vol:.8f}")
+    
+        # Compute angles
+        def angle_at(A, B, C):
+            """Angle at vertex A, between sides AB and AC."""
+            AB = (B[0]-A[0], B[1]-A[1])
+            AC = (C[0]-A[0], C[1]-A[1])
+            dot = AB[0]*AC[0] + AB[1]*AC[1]
+            mag_AB = math.sqrt(AB[0]**2 + AB[1]**2)
+            mag_AC = math.sqrt(AC[0]**2 + AC[1]**2)
+            cos_a = dot / (mag_AB * mag_AC)
             cos_a = max(-1.0, min(1.0, cos_a))
             return math.degrees(math.acos(cos_a))
     
-        angle_p1 = angle_at_vertex(s_right, s_base,  s_left)
-        angle_p2 = angle_at_vertex(s_left,  s_base,  s_right)
-        angle_p3 = angle_at_vertex(s_base,  s_right, s_left)
+        ang1 = angle_at(v1, v2, v3)
+        ang2 = angle_at(v2, v1, v3)
+        ang3 = angle_at(v3, v1, v2)
+        print(f"[Step 1 - Angles] At v1={ang1:.2f}°, at v2={ang2:.2f}°, at v3={ang3:.2f}°, sum={ang1+ang2+ang3:.2f}°")
+        is_obtuse  = any(a > 90 for a in [ang1, ang2, ang3])
+        is_scalene = (abs(ang1-ang2) > 0.01 and abs(ang2-ang3) > 0.01 and abs(ang1-ang3) > 0.01)
+        print(f"[Step 1 - Type] Obtuse={is_obtuse}, Scalene={is_scalene}")
+        print(f"[Step 1 - Type] {'PASS' if is_obtuse and is_scalene else 'MISMATCH: not obtuse scalene'}")
     
-        print(f"Vertices: p1={p1}, p2={p2}, p3=({apex_x}, {half_w:.6f})")
-        print(f"Side lengths: base={s_base:.5f}, right={s_right:.5f}, left={s_left:.5f}")
-        print(f"Angles: p1={angle_p1:.2f}°, p2={angle_p2:.2f}°, p3={angle_p3:.2f}°")
-        print(f"Sum of angles: {angle_p1+angle_p2+angle_p3:.2f}°")
-    
-        # --- Step 2: Build the 2D triangle profile and extrude ---
+        # --- Step 2: Build 2D wire and extrude ---
         result = (
             cq.Workplane("XY")
-            .moveTo(p1[0], p1[1])
-            .lineTo(p2[0], p2[1])
-            .lineTo(p3[0], p3[1])
+            .moveTo(v1[0], v1[1])
+            .lineTo(v2[0], v2[1])
+            .lineTo(v3[0], v3[1])
             .close()
             .extrude(depth)
         )
     
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 2 - Extrude] BoundingBox: xlen={bb.xlen:.5f}, ylen={bb.ylen:.5f}, zlen={bb.zlen:.5f}")
+        print(f"[Step 2 - Extrude] Expected:    xlen={length:.5f}, ylen={width:.5f}, zlen={depth:.5f}")
+        print(f"[Step 2 - Extrude] xlen {'PASS' if abs(bb.xlen - length) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] ylen {'PASS' if abs(bb.ylen - width)  < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] zlen {'PASS' if abs(bb.zlen - depth)  < 0.001 else 'MISMATCH'}")
+    
+        vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {vol:.8f} (expected ≈{expected_vol:.8f})")
+        print(f"[Step 2 - Extrude] Volume {'PASS' if abs(vol - expected_vol) / expected_vol < 0.02 else 'MISMATCH'}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count} (expected 5 for triangular prism)")
+        print(f"[Step 2 - Extrude] Faces {'PASS' if face_count == 5 else 'MISMATCH'}")
+    
+        # --- Step 3: Verify center of mass ---
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"\n[Step 3 - CoM] CoM = ({com.x:.5f}, {com.y:.5f}, {com.z:.5f})")
+        print(f"[Step 3 - CoM] Expected ≈ (0, 0, {depth/2:.5f})")
+        print(f"[Step 3 - CoM] X {'PASS' if abs(com.x) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - CoM] Y {'PASS' if abs(com.y) < 0.01 else 'MISMATCH'}")
+        print(f"[Step 3 - CoM] Z {'PASS' if abs(com.z - depth/2) < 0.001 else 'MISMATCH'}")
+    
         # --- Final object verification ---
         TOL = 0.001
-    
         bb = result.val().BoundingBox()
-        print(f"Bounding box: xlen={bb.xlen:.5f}, ylen={bb.ylen:.5f}, zlen={bb.zlen:.5f}")
-        print(f"  xmin={bb.xmin:.5f}, xmax={bb.xmax:.5f}")
-        print(f"  ymin={bb.ymin:.5f}, ymax={bb.ymax:.5f}")
-        print(f"  zmin={bb.zmin:.5f}, zmax={bb.zmax:.5f}")
     
-        # Bounding box checks
+        # Bounding box dimensions
         assert abs(bb.xlen - length) < TOL, \
-            f"X length: expected {length}, got {bb.xlen}"
+            f"X extent: expected {length}, got {bb.xlen}"
         assert abs(bb.ylen - width) < TOL, \
-            f"Y width: expected {width}, got {bb.ylen}"
+            f"Y extent: expected {width}, got {bb.ylen}"
         assert abs(bb.zlen - depth) < TOL, \
-            f"Z depth: expected {depth}, got {bb.zlen}"
+            f"Z extent: expected {depth}, got {bb.zlen}"
     
-        # Centering: bounding box should be centered near origin in X and Y
-        assert abs(bb.xmin + bb.xmax) < TOL, \
-            f"X not centered: xmin={bb.xmin}, xmax={bb.xmax}"
-        assert abs(bb.ymin + bb.ymax) < TOL, \
-            f"Y not centered: ymin={bb.ymin}, ymax={bb.ymax}"
-    
-        # Z should go from 0 to depth
+        # Z positioning: extruded from z=0 upward
         assert abs(bb.zmin) < TOL, \
             f"Z min should be ~0, got {bb.zmin}"
         assert abs(bb.zmax - depth) < TOL, \
             f"Z max should be ~{depth}, got {bb.zmax}"
     
-        # Volume: triangle area * depth = 0.5 * base * height * depth
-        triangle_area = 0.5 * length * width
-        expected_vol  = triangle_area * depth
-        actual_vol    = result.val().Volume()
-        print(f"Volume: expected={expected_vol:.8f}, actual={actual_vol:.8f}")
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume mismatch: expected {expected_vol:.8f}, got {actual_vol:.8f}"
+        # Top vertex pointing up: ymax > 0, ymin < 0
+        assert bb.ymax > 0, f"Top vertex should be at positive Y, got ymax={bb.ymax}"
+        assert bb.ymin < 0, f"Bottom edge should be at negative Y, got ymin={bb.ymin}"
     
-        # Face count: triangular prism has 5 faces (2 triangular + 3 rectangular)
-        face_count = result.faces().size()
-        print(f"Face count: {face_count}")
-        assert face_count == 5, \
-            f"Expected 5 faces for triangular prism, got {face_count}"
+        # Volume: actual triangle area (from cross product) * depth
+        actual_vol = result.val().Volume()
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.02, \
+            f"Volume: expected ~{expected_vol:.8f}, got {actual_vol:.8f}"
     
-        # Edge count: triangular prism has 9 edges
-        edge_count = result.edges().size()
-        print(f"Edge count: {edge_count}")
-        assert edge_count == 9, \
-            f"Expected 9 edges for triangular prism, got {edge_count}"
+        # Face count: triangular prism = 5 faces
+        assert result.faces().size() == 5, \
+            f"Face count: expected 5, got {result.faces().size()}"
     
-        # Vertex count: triangular prism has 6 vertices
-        vertex_count = result.vertices().size()
-        print(f"Vertex count: {vertex_count}")
-        assert vertex_count == 6, \
-            f"Expected 6 vertices for triangular prism, got {vertex_count}"
+        # Edge count: triangular prism = 9 edges
+        assert result.edges().size() == 9, \
+            f"Edge count: expected 9, got {result.edges().size()}"
     
-        # Scalene: all three side lengths must differ by more than 0.10
-        SCALENE_TOL = 0.10
-        diff_base_right = abs(s_base  - s_right)
-        diff_right_left = abs(s_right - s_left)
-        diff_base_left  = abs(s_base  - s_left)
-        print(f"Side differences: |base-right|={diff_base_right:.5f}, "
-              f"|right-left|={diff_right_left:.5f}, |base-left|={diff_base_left:.5f}")
-        assert diff_base_right > SCALENE_TOL, \
-            f"Triangle not scalene: base={s_base:.5f} ≈ right={s_right:.5f} (diff={diff_base_right:.5f})"
-        assert diff_right_left > SCALENE_TOL, \
-            f"Triangle not scalene: right={s_right:.5f} ≈ left={s_left:.5f} (diff={diff_right_left:.5f})"
-        assert diff_base_left  > SCALENE_TOL, \
-            f"Triangle not scalene: base={s_base:.5f} ≈ left={s_left:.5f} (diff={diff_base_left:.5f})"
+        # Vertex count: triangular prism = 6 vertices
+        assert result.vertices().size() == 6, \
+            f"Vertex count: expected 6, got {result.vertices().size()}"
     
-        # Obtuse: the apex angle (p3) must be > 90° by design (ax=0.10 < 0.167 threshold)
-        # Also verify at least one angle is obtuse
-        angles = [angle_p1, angle_p2, angle_p3]
-        obtuse_angles = [a for a in angles if a > 90.0]
-        assert len(obtuse_angles) >= 1, \
-            f"Triangle not obtuse: angles={[f'{a:.2f}' for a in angles]}"
-        assert all(a < 180.0 for a in obtuse_angles), \
-            f"An angle >= 180°: {[f'{a:.2f}' for a in obtuse_angles]}"
+        # Triangle type: obtuse and scalene
+        assert is_obtuse,  "Triangle must be obtuse (one angle > 90°)"
+        assert is_scalene, "Triangle must be scalene (all angles different)"
     
-        # Apex faces upward: apex vertex (p3) has maximum Y coordinate
-        assert p3[1] > p1[1] and p3[1] > p2[1], \
-            f"Apex not pointing up: p3={p3}, p1={p1}, p2={p2}"
-    
-        # Verify the apex angle specifically is obtuse (by law of cosines on actual sides)
-        cos_apex = (s_right**2 + s_left**2 - s_base**2) / (2.0 * s_right * s_left)
-        assert cos_apex < 0.0, \
-            f"Apex angle not obtuse: cos(apex)={cos_apex:.5f} (should be < 0)"
-    
-        print(f"\nAll assertions passed!")
-        print(f"Obtuse angle at apex: {angle_p3:.2f}°")
+        # Center of mass: centroid at (0,0) in XY, midpoint in Z
+        com = cq.Shape.centerOfMass(result.val())
+        assert abs(com.x) < 0.01, \
+            f"CoM X should be ~0 (centroid centered), got {com.x}"
+        assert abs(com.y) < 0.01, \
+            f"CoM Y should be ~0 (centroid centered), got {com.y}"
+        assert abs(com.z - depth/2) < TOL, \
+            f"CoM Z should be ~{depth/2}, got {com.z}"
     
         return result
     
@@ -169,4 +188,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00005721/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00005721/gpt_generated.stl')

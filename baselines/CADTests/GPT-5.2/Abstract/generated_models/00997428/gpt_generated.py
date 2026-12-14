@@ -10,42 +10,103 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters (mm) ---
+        # --- Parameters ---
         outer_d = 60.0
-        height = 70.0
+        outer_r = outer_d / 2.0
+        height = 80.0
     
-        inner_d = 50.0
-        cavity_depth = 60.0  # smaller than height so it doesn't go all the way through
+        wall = 4.0
+        inner_r = outer_r - wall
     
-        rod_d = 6.0
-        rod_len = outer_d + 10.0  # slightly larger than bucket diameter
-        rod_z = height - 12.0     # towards the top
+        # inner cavity depth smaller than full height -> leaves bottom thickness
+        cavity_depth = 65.0  # < height
+        bottom_thickness = height - cavity_depth  # expected remaining material at bottom
     
-        # --- Bucket body (outer cylinder) ---
-        bucket = cq.Workplane("XY").circle(outer_d / 2).extrude(height)
+        rod_r = 3.0
+        rod_len = outer_d + 6.0  # slightly larger than bucket diameter
+        rod_z = height - 10.0    # towards top
     
-        # --- Hollow cavity (blind cut from the top) ---
-        bucket = (
-            bucket
+        # --- Step 1: Outer cylinder (bucket exterior) ---
+        result = cq.Workplane("XY").circle(outer_r).extrude(height)
+    
+        # --- Step 2: Inner cavity cut from the top, not through the bottom ---
+        result = (
+            result
             .faces(">Z").workplane(centerOption="CenterOfMass")
-            .circle(inner_d / 2)
-            .cutBlind(-cavity_depth)  # negative goes downward from the top face
+            .circle(inner_r)
+            .cutBlind(-cavity_depth)  # cut downwards from top
         )
     
-        # --- Horizontal rod passing through both sides near the top ---
-        # Create on YZ plane so extrusion goes along X.
-        rod_half = (
-            cq.Workplane("YZ", origin=(0, 0, rod_z))
-            .circle(rod_d / 2)
-            .extrude(rod_len / 2)  # extrude in +X
+        # --- Step 3: Horizontal rod near the top that passes through both sides ---
+        # Build rod along +X from YZ plane, then shift -rod_len/2 to center about X=0
+        rod = (
+            cq.Workplane("YZ")
+            .circle(rod_r)
+            .extrude(rod_len)                  # along +X
+            .translate((-rod_len / 2.0, 0, rod_z))
         )
-        rod = rod_half.union(rod_half.mirror("YZ"))  # mirror to -X to make it centered
+        result = result.union(rod)
     
-        final_result = bucket.union(rod)
-        return final_result
+        # --- Final object verification ---
+        TOL = 1e-2
+        solid = result.val()
+        bb = solid.BoundingBox()
+    
+        # Bounding box: X extended by rod length, Y matches outer diameter, Z matches height (rod is within Z span)
+        assert abs(bb.xlen - rod_len) < TOL, f"BB X length: expected {rod_len}, got {bb.xlen}"
+        assert abs(bb.ylen - outer_d) < TOL, f"BB Y length: expected {outer_d}, got {bb.ylen}"
+        assert abs(bb.zlen - height) < TOL, f"BB Z length: expected {height}, got {bb.zlen}"
+    
+        # Model should be centered in X and Y; Z center should be at mid-height
+        cbb = solid.CenterOfBoundBox()
+        assert abs(cbb.x) < TOL, f"CenterOfBB X: expected 0, got {cbb.x}"
+        assert abs(cbb.y) < TOL, f"CenterOfBB Y: expected 0, got {cbb.y}"
+        assert abs(cbb.z - height / 2.0) < TOL, f"CenterOfBB Z: expected {height/2.0}, got {cbb.z}"
+    
+        # Ensure it's one solid (rod unioned)
+        assert result.solids().size() == 1, f"Solids: expected 1, got {result.solids().size()}"
+    
+        # Cavity does not go through: bottom center should be inside, cavity region should be outside
+        assert bottom_thickness > 0, f"Bottom thickness must be > 0, got {bottom_thickness}"
+        assert solid.isInside((0, 0, bottom_thickness / 2.0), tolerance=1e-6), (
+            "Bottom material check: expected point inside solid at bottom center, but it was outside"
+        )
+        assert not solid.isInside((0, 0, height - cavity_depth / 2.0), tolerance=1e-6), (
+            "Cavity check: expected point inside cavity to be outside solid, but it was inside"
+        )
+    
+        # Rod should protrude slightly beyond bucket diameter in X
+        assert bb.xmax > outer_r + 1.0, f"Rod protrusion +X: expected > {outer_r+1.0}, got {bb.xmax}"
+        assert bb.xmin < -outer_r - 1.0, f"Rod protrusion -X: expected < {-outer_r-1.0}, got {bb.xmin}"
+    
+        # Volume check: outer cylinder - inner cavity + rod (minus overlap with bucket walls)
+        outer_vol = math.pi * outer_r**2 * height
+        cavity_vol = math.pi * inner_r**2 * cavity_depth
+        rod_vol = math.pi * rod_r**2 * rod_len
+        naive_expected = outer_vol - cavity_vol + rod_vol
+    
+        actual_vol = solid.Volume()
+        assert actual_vol < naive_expected, (
+            f"Volume: expected actual < naive_expected due to overlap; naive {naive_expected:.1f}, actual {actual_vol:.1f}"
+        )
+        # Rough lower bound by subtracting a small overlap estimate (rod through two walls region)
+        lower_bound = naive_expected - (math.pi * rod_r**2 * (2 * wall + 2.0))
+        assert actual_vol > lower_bound, (
+            f"Volume: expected > {lower_bound:.1f} (rough lower bound), got {actual_vol:.1f}"
+        )
+    
+        # Face type sanity: should include cylindrical faces (outer, inner, rod)
+        cyl_faces = result.faces("%CYLINDER").size()
+        assert cyl_faces >= 3, f"Cylindrical faces: expected >= 3 (outer+inner+rod), got {cyl_faces}"
+    
+        # Planar faces: at least bottom outer, top annulus, cavity bottom, and rod endcaps => >= 5
+        plane_faces = result.faces("%PLANE").size()
+        assert plane_faces >= 5, f"Planar faces: expected >= 5, got {plane_faces}"
+    
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad/generation_20260217_113157/generated_models/00997428/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt52_react_cadtests_final_abstract_2/generation_20260227_130644/generated_models/00997428/gpt_generated.stl')

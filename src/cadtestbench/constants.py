@@ -27,3 +27,9 @@ def project_root() -> Path:
         if (parent / "pyproject.toml").exists():
             return parent
     return Path.cwd()
+
+
+# Default per-sample resource limits for the cadtest metric. A sample (model +
+# cadtests) over either limit is scored as invalid; 0 disables a limit.
+default_sample_timeout_s = 20.0
+default_sample_max_memory_mb = 2048.0

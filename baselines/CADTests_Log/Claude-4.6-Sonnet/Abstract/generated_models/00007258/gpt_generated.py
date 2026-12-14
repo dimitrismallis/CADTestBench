@@ -4,82 +4,137 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import cadquery as cq
+    import sys, os
     import math
+    import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        length = 100.0   # long dimension (X)
-        width  = 20.0    # narrow dimension (Y)
-        height = 80.0    # tall dimension (Z)
+        length = 120.0   # X dimension (long)
+        width  = 15.0    # Y dimension (narrow)
+        height = 80.0    # Z dimension (tall)
     
-        # --- Step 1: Create the rectangular prism centered at origin ---
+        # --- Step 1: Create the rectangular prism ---
         result = cq.Workplane("XY").box(length, width, height)
+    
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        face_count = result.faces().size()
+        edge_count = result.edges().size()
+        vertex_count = result.vertices().size()
+        expected_vol = length * width * height
+    
+        print(f"[Step 1 - Rectangular Prism] BoundingBox:")
+        print(f"  xlen = {bb.xlen:.4f}  (expected {length})")
+        print(f"  ylen = {bb.ylen:.4f}  (expected {width})")
+        print(f"  zlen = {bb.zlen:.4f}  (expected {height})")
+        print(f"[Step 1 - Rectangular Prism] Volume: {vol:.4f}  (expected {expected_vol:.4f})")
+        print(f"[Step 1 - Rectangular Prism] Faces:    {face_count}  (expected 6 for a box)")
+        print(f"[Step 1 - Rectangular Prism] Edges:    {edge_count}  (expected 12 for a box)")
+        print(f"[Step 1 - Rectangular Prism] Vertices: {vertex_count}  (expected 8 for a box)")
+    
+        x_ok  = abs(bb.xlen - length) < 0.01
+        y_ok  = abs(bb.ylen - width)  < 0.01
+        z_ok  = abs(bb.zlen - height) < 0.01
+        v_ok  = abs(vol - expected_vol) < 0.01
+        f_ok  = face_count == 6
+        e_ok  = edge_count == 12
+        vt_ok = vertex_count == 8
+    
+        print(f"[Step 1 - Rectangular Prism] X dim:    {'PASS' if x_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Y dim:    {'PASS' if y_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Z dim:    {'PASS' if z_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Volume:   {'PASS' if v_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Faces:    {'PASS' if f_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Edges:    {'PASS' if e_ok  else 'MISMATCH'}")
+        print(f"[Step 1 - Rectangular Prism] Vertices: {'PASS' if vt_ok else 'MISMATCH'}")
+    
+        # --- Debug: Proportions check ---
+        # Verify the shape is indeed long (X >> Y), tall (Z >> Y), and narrow (Y is smallest)
+        is_long   = bb.xlen > 4 * bb.ylen   # X is at least 4× the narrow dimension
+        is_tall   = bb.zlen > 4 * bb.ylen   # Z is at least 4× the narrow dimension
+        is_narrow = bb.ylen < bb.xlen and bb.ylen < bb.zlen
+        print(f"[Step 1 - Proportions] Long  (X >> Y): {'PASS' if is_long   else 'MISMATCH'} (ratio {bb.xlen/bb.ylen:.2f}x)")
+        print(f"[Step 1 - Proportions] Tall  (Z >> Y): {'PASS' if is_tall   else 'MISMATCH'} (ratio {bb.zlen/bb.ylen:.2f}x)")
+        print(f"[Step 1 - Proportions] Narrow (Y min): {'PASS' if is_narrow else 'MISMATCH'}")
+    
+        # --- Debug: Center of mass ---
+        center = cq.Shape.centerOfMass(result.val())
+        print(f"[Step 1 - Center of Mass] ({center.x:.4f}, {center.y:.4f}, {center.z:.4f})  (expected ~0, 0, 0)")
+        com_ok = abs(center.x) < 0.01 and abs(center.y) < 0.01 and abs(center.z) < 0.01
+        print(f"[Step 1 - Center of Mass] {'PASS' if com_ok else 'MISMATCH'}")
+    
+        # --- Debug: Face types ---
+        planar_faces = result.faces("%Plane").size()
+        print(f"[Step 1 - Face Types] Planar faces: {planar_faces}  (expected 6 — all faces are planar)")
+        print(f"[Step 1 - Face Types] {'PASS' if planar_faces == 6 else 'MISMATCH'}")
     
         # --- Final object verification ---
         TOL = 0.01
     
-        # Check bounding box dimensions
+        # Bounding box dimensions
         bb = result.val().BoundingBox()
-        assert abs(bb.xlen - length) < TOL, f"X length: expected {length}, got {bb.xlen}"
-        assert abs(bb.ylen - width)  < TOL, f"Y width:  expected {width},  got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z height: expected {height}, got {bb.zlen}"
+        assert abs(bb.xlen - length) < TOL, \
+            f"X length: expected {length}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - width) < TOL, \
+            f"Y width: expected {width}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - height) < TOL, \
+            f"Z height: expected {height}, got {bb.zlen:.4f}"
     
-        # Check bounding box extents (centered at origin)
-        assert abs(bb.xmin - (-length / 2)) < TOL, f"xmin: expected {-length/2}, got {bb.xmin}"
-        assert abs(bb.xmax - ( length / 2)) < TOL, f"xmax: expected { length/2}, got {bb.xmax}"
-        assert abs(bb.ymin - (-width  / 2)) < TOL, f"ymin: expected {-width/2},  got {bb.ymin}"
-        assert abs(bb.ymax - ( width  / 2)) < TOL, f"ymax: expected { width/2},  got {bb.ymax}"
-        assert abs(bb.zmin - (-height / 2)) < TOL, f"zmin: expected {-height/2}, got {bb.zmin}"
-        assert abs(bb.zmax - ( height / 2)) < TOL, f"zmax: expected { height/2}, got {bb.zmax}"
-    
-        # Check volume
+        # Volume
         expected_vol = length * width * height
-        actual_vol   = result.val().Volume()
+        actual_vol = result.val().Volume()
         assert abs(actual_vol - expected_vol) < TOL, \
-            f"Volume: expected {expected_vol}, got {actual_vol}"
+            f"Volume: expected {expected_vol:.4f}, got {actual_vol:.4f}"
     
-        # Check face count: a rectangular prism has exactly 6 planar faces
-        face_count = result.faces().size()
-        assert face_count == 6, f"Face count: expected 6, got {face_count}"
+        # Topology counts (a simple box has 6 faces, 12 edges, 8 vertices)
+        assert result.faces().size() == 6, \
+            f"Face count: expected 6, got {result.faces().size()}"
+        assert result.edges().size() == 12, \
+            f"Edge count: expected 12, got {result.edges().size()}"
+        assert result.vertices().size() == 8, \
+            f"Vertex count: expected 8, got {result.vertices().size()}"
     
-        # Check all faces are planar
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 6, f"Planar face count: expected 6, got {planar_count}"
+        # All faces must be planar (no curved surfaces)
+        assert result.faces("%Plane").size() == 6, \
+            f"Planar face count: expected 6, got {result.faces('%Plane').size()}"
     
-        # Check edge count: a rectangular prism has exactly 12 edges
-        edge_count = result.edges().size()
-        assert edge_count == 12, f"Edge count: expected 12, got {edge_count}"
+        # Proportions: long and tall relative to narrow
+        assert bb.xlen > 4 * bb.ylen, \
+            f"Not long enough: X={bb.xlen:.2f} should be > 4 × Y={bb.ylen:.2f}"
+        assert bb.zlen > 4 * bb.ylen, \
+            f"Not tall enough: Z={bb.zlen:.2f} should be > 4 × Y={bb.ylen:.2f}"
+        assert bb.ylen < bb.xlen and bb.ylen < bb.zlen, \
+            f"Not narrow: Y={bb.ylen:.2f} should be smallest dimension"
     
-        # Check vertex count: a rectangular prism has exactly 8 vertices
-        vertex_count = result.vertices().size()
-        assert vertex_count == 8, f"Vertex count: expected 8, got {vertex_count}"
+        # Center of mass at origin (box is centered by default)
+        center = cq.Shape.centerOfMass(result.val())
+        assert abs(center.x) < TOL, f"CoM X: expected 0, got {center.x:.4f}"
+        assert abs(center.y) < TOL, f"CoM Y: expected 0, got {center.y:.4f}"
+        assert abs(center.z) < TOL, f"CoM Z: expected 0, got {center.z:.4f}"
     
-        # Check center of mass is at origin
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y}"
-        assert abs(com.z) < TOL, f"Center of mass Z: expected 0, got {com.z}"
+        # Bounding box extents are symmetric about origin
+        assert abs(bb.xmin + bb.xmax) < TOL, \
+            f"X not symmetric: xmin={bb.xmin:.4f}, xmax={bb.xmax:.4f}"
+        assert abs(bb.ymin + bb.ymax) < TOL, \
+            f"Y not symmetric: ymin={bb.ymin:.4f}, ymax={bb.ymax:.4f}"
+        assert abs(bb.zmin + bb.zmax) < TOL, \
+            f"Z not symmetric: zmin={bb.zmin:.4f}, zmax={bb.zmax:.4f}"
     
-        # Confirm "long" > "tall" > "narrow" proportions
-        assert bb.xlen > bb.zlen, f"Should be longer than tall: xlen={bb.xlen}, zlen={bb.zlen}"
-        assert bb.zlen > bb.ylen, f"Should be taller than narrow: zlen={bb.zlen}, ylen={bb.ylen}"
+        # Spot-check: a point at the center should be inside the solid
+        assert result.val().isInside((0, 0, 0)), \
+            "Center point (0,0,0) should be inside the solid"
     
-        # Check top and bottom faces exist at correct Z positions
-        top_face_z    = result.faces(">Z").val().Center().z
-        bottom_face_z = result.faces("<Z").val().Center().z
-        assert abs(top_face_z    -  height / 2) < TOL, f"Top face Z:    expected { height/2}, got {top_face_z}"
-        assert abs(bottom_face_z - -height / 2) < TOL, f"Bottom face Z: expected {-height/2}, got {bottom_face_z}"
+        # Spot-check: a point outside the bounding box should NOT be inside
+        assert not result.val().isInside((length, width, height)), \
+            f"Point ({length},{width},{height}) should be outside the solid"
     
-        # Verify a point inside the solid is truly inside
-        assert result.val().isInside((0, 0, 0)), "Origin should be inside the solid"
-        # Verify a point outside the solid is truly outside
-        assert not result.val().isInside((60, 0, 0)), "Point (60,0,0) should be outside the solid"
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00007258/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00007258/gpt_generated.stl')

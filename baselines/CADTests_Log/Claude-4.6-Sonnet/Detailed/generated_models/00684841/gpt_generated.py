@@ -10,167 +10,174 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters ---
+        # Parameters
         outer_radius = 0.18
-        inner_radius = 0.17  # marginally smaller to create hollow
+        inner_radius = 0.175  # marginally smaller for hollow cut
+        sector_angle = 30     # minor sector angle in degrees (assumed)
+        extrude_length = 0.750037
+        rect_x = 0.0075
+        rect_y = 0.750037
     
-        # Sector angle - "minor sector" means less than 180 degrees, use 90 degrees
-        sector_angle_deg = 90.0
-        sector_angle_rad = math.radians(sector_angle_deg)
+        # --- Step 1: Create the outer sector profile on XZ plane ---
+        # A minor sector: pie-slice shape with given radius and angle
+        # We'll build it as a closed wire: origin -> arc -> back to origin
     
-        # Rectangle path dimensions
-        rect_width = 0.0075    # X dimension
-        rect_height = 0.750037 # Y dimension
-        # Centered at (-0.00375, 0)
-        rect_cx = -0.00375
-        rect_cy = 0.0
+        # Sector centered at origin on XZ plane
+        # Points: origin, arc from angle -sector_angle/2 to +sector_angle/2
+        half_angle = math.radians(sector_angle / 2)
     
-        # --- Step 1: Helper to compute sector arc points on XZ plane ---
-        def make_sector_arc_points(radius, angle_deg):
-            angle_rad = math.radians(angle_deg)
-            start_x = radius
-            start_z = 0.0
-            end_x = radius * math.cos(angle_rad)
-            end_z = radius * math.sin(angle_rad)
-            mid_angle = angle_rad / 2
-            mid_x = radius * math.cos(mid_angle)
-            mid_z = radius * math.sin(mid_angle)
-            return (start_x, start_z), (mid_x, mid_z), (end_x, end_z)
+        # Start and end points of arc on XZ plane (X = radius*cos, Z = radius*sin)
+        arc_start_x = outer_radius * math.cos(-half_angle)
+        arc_start_z = outer_radius * math.sin(-half_angle)
+        arc_end_x = outer_radius * math.cos(half_angle)
+        arc_end_z = outer_radius * math.sin(half_angle)
+        arc_mid_x = outer_radius  # midpoint of arc at angle 0
+        arc_mid_z = 0.0
     
-        # --- Step 2: Create the sweep path (rectangle on XY plane) ---
-        path = (
-            cq.Workplane("XY")
-            .center(rect_cx, rect_cy)
-            .rect(rect_width, rect_height)
-            .consolidateWires()
-        )
-        path_wire = path.vals()[0]
-    
-        # --- Step 3: Create outer sector profile and sweep ---
-        arc_start, arc_mid, arc_end = make_sector_arc_points(outer_radius, sector_angle_deg)
-    
-        outer_profile = (
+        # Build sector on XZ plane using Sketch
+        # Profile: closed shape - line from origin to arc_start, arc, line back to origin
+        outer_sector = (
             cq.Workplane("XZ")
             .moveTo(0, 0)
-            .lineTo(arc_start[0], arc_start[1])
-            .threePointArc((arc_mid[0], arc_mid[1]), (arc_end[0], arc_end[1]))
+            .lineTo(arc_start_x, arc_start_z)
+            .threePointArc((arc_mid_x, arc_mid_z), (arc_end_x, arc_end_z))
             .close()
         )
     
-        outer_solid = outer_profile.sweep(path_wire, makeSolid=True)
+        # --- Debug: Step 1 ---
+        print(f"[Step 1 - Outer sector profile]")
+        print(f"  Sector angle: {sector_angle} degrees, outer radius: {outer_radius}")
+        print(f"  Arc start: ({arc_start_x:.4f}, {arc_start_z:.4f})")
+        print(f"  Arc end: ({arc_end_x:.4f}, {arc_end_z:.4f})")
+        print(f"  Arc mid: ({arc_mid_x:.4f}, {arc_mid_z:.4f})")
+        wires = outer_sector.size()
+        print(f"  Wire count on stack: {wires}")
     
-        # --- Step 4: Create inner sector profile for cutting ---
-        inner_arc_start, inner_arc_mid, inner_arc_end = make_sector_arc_points(inner_radius, sector_angle_deg)
+        # --- Step 2: Extrude the outer sector along Y axis ---
+        # The path is defined by a rectangle 0.0075 x 0.750037 centered at (-0.00375, 0)
+        # Dominant extrusion direction is Y with length 0.750037
+        # We extrude from -extrude_length/2 to +extrude_length/2 in Y
     
-        inner_profile = (
+        outer_solid = outer_sector.extrude(extrude_length)
+    
+        # --- Debug: Step 2 ---
+        bb = outer_solid.val().BoundingBox()
+        print(f"\n[Step 2 - Outer solid extrusion]")
+        print(f"  BoundingBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}] xlen={bb.xlen:.4f}")
+        print(f"  BoundingBox: y=[{bb.ymin:.4f}, {bb.ymax:.4f}] ylen={bb.ylen:.4f}")
+        print(f"  BoundingBox: z=[{bb.zmin:.4f}, {bb.zmax:.4f}] zlen={bb.zlen:.4f}")
+        vol = outer_solid.val().Volume()
+        # Expected volume: sector area * extrude_length
+        sector_area = 0.5 * outer_radius**2 * math.radians(sector_angle)
+        expected_vol = sector_area * extrude_length
+        print(f"  Volume: {vol:.6f}, Expected ~{expected_vol:.6f}")
+        print(f"  Faces: {outer_solid.faces().size()}")
+        print(f"  {'PASS' if abs(vol - expected_vol)/expected_vol < 0.05 else 'MISMATCH: volume wrong'}")
+    
+        # --- Step 3: Create inner sector profile for cutting ---
+        # Same sector angle, marginally smaller radius
+        arc_start_x_i = inner_radius * math.cos(-half_angle)
+        arc_start_z_i = inner_radius * math.sin(-half_angle)
+        arc_end_x_i = inner_radius * math.cos(half_angle)
+        arc_end_z_i = inner_radius * math.sin(half_angle)
+        arc_mid_x_i = inner_radius
+        arc_mid_z_i = 0.0
+    
+        # Create inner sector as a separate workplane for cutting
+        inner_sector = (
             cq.Workplane("XZ")
             .moveTo(0, 0)
-            .lineTo(inner_arc_start[0], inner_arc_start[1])
-            .threePointArc((inner_arc_mid[0], inner_arc_mid[1]), (inner_arc_end[0], inner_arc_end[1]))
+            .lineTo(arc_start_x_i, arc_start_z_i)
+            .threePointArc((arc_mid_x_i, arc_mid_z_i), (arc_end_x_i, arc_end_z_i))
             .close()
         )
     
-        inner_solid = inner_profile.sweep(path_wire, makeSolid=True)
+        # --- Debug: Step 3 ---
+        print(f"\n[Step 3 - Inner sector profile]")
+        print(f"  Inner radius: {inner_radius}, angle: {sector_angle} degrees")
+        print(f"  Arc start: ({arc_start_x_i:.4f}, {arc_start_z_i:.4f})")
+        print(f"  Arc end: ({arc_end_x_i:.4f}, {arc_end_z_i:.4f})")
     
-        # --- Step 5: Cut inner from outer to create hollow sector ---
-        result = outer_solid.cut(inner_solid)
+        # --- Step 4: Cut the inner sector through the outer solid ---
+        # Extrude inner sector and cut from outer solid
+        inner_solid_for_cut = inner_sector.extrude(extrude_length)
     
-        # --- Step 6: Translate to (0.180047, -0.375015, 0) ---
+        # Perform boolean cut
+        result = outer_solid.cut(inner_solid_for_cut)
+    
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 4 - After inner cut]")
+        print(f"  BoundingBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}] xlen={bb.xlen:.4f}")
+        print(f"  BoundingBox: y=[{bb.ymin:.4f}, {bb.ymax:.4f}] ylen={bb.ylen:.4f}")
+        print(f"  BoundingBox: z=[{bb.zmin:.4f}, {bb.zmax:.4f}] zlen={bb.zlen:.4f}")
+        vol_cut = result.val().Volume()
+        inner_sector_area = 0.5 * inner_radius**2 * math.radians(sector_angle)
+        expected_vol_cut = (sector_area - inner_sector_area) * extrude_length
+        print(f"  Volume after cut: {vol_cut:.6f}, Expected ~{expected_vol_cut:.6f}")
+        print(f"  Faces: {result.faces().size()}")
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"  Cylindrical faces: {cyl_faces} (expected 2: inner and outer arc)")
+        print(f"  {'PASS' if abs(vol_cut - expected_vol_cut)/expected_vol_cut < 0.05 else 'MISMATCH: cut volume wrong'}")
+    
+        # --- Step 5: Translate to (0.180047, -0.375015, 0) ---
         result = result.translate((0.180047, -0.375015, 0))
     
-        # --- Step 7: Rotate 180 degrees around Z-axis ---
+        # --- Debug: Step 5 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 5 - After translation]")
+        print(f"  BoundingBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}] xlen={bb.xlen:.4f}")
+        print(f"  BoundingBox: y=[{bb.ymin:.4f}, {bb.ymax:.4f}] ylen={bb.ylen:.4f}")
+        print(f"  BoundingBox: z=[{bb.zmin:.4f}, {bb.zmax:.4f}] zlen={bb.zlen:.4f}")
+        print(f"  Expected x center ~{0.180047:.4f}, y center ~{-0.375015:.4f}")
+    
+        # --- Step 6: Rotate 180 degrees around Z-axis ---
         result = result.rotate((0, 0, 0), (0, 0, 1), 180)
     
+        # --- Debug: Step 6 ---
+        bb = result.val().BoundingBox()
+        print(f"\n[Step 6 - After 180° Z rotation]")
+        print(f"  BoundingBox: x=[{bb.xmin:.4f}, {bb.xmax:.4f}] xlen={bb.xlen:.4f}")
+        print(f"  BoundingBox: y=[{bb.ymin:.4f}, {bb.ymax:.4f}] ylen={bb.ylen:.4f}")
+        print(f"  BoundingBox: z=[{bb.zmin:.4f}, {bb.zmax:.4f}] zlen={bb.zlen:.4f}")
+        vol_final = result.val().Volume()
+        print(f"  Volume: {vol_final:.6f} (should be same as after cut: {vol_cut:.6f})")
+        print(f"  {'PASS' if abs(vol_final - vol_cut)/vol_cut < 0.01 else 'MISMATCH: volume changed after transform'}")
+    
         # --- Final object verification ---
-        TOL = 0.005
+        TOL = 0.001
     
-        solid = result.val()
-        bb = solid.BoundingBox()
+        # Volume should be preserved through transforms
+        assert abs(result.val().Volume() - vol_cut) / vol_cut < 0.01, \
+            f"Volume changed after transform: expected {vol_cut:.6f}, got {result.val().Volume():.6f}"
     
-        print(f"Bounding box:")
-        print(f"  X: [{bb.xmin:.6f}, {bb.xmax:.6f}], xlen={bb.xlen:.6f}")
-        print(f"  Y: [{bb.ymin:.6f}, {bb.ymax:.6f}], ylen={bb.ylen:.6f}")
-        print(f"  Z: [{bb.zmin:.6f}, {bb.zmax:.6f}], zlen={bb.zlen:.6f}")
-        print(f"Volume: {solid.Volume():.8f}")
+        # Should have cylindrical faces (inner and outer arc surfaces)
+        cyl_count = result.faces("%Cylinder").size()
+        assert cyl_count >= 2, \
+            f"Expected at least 2 cylindrical faces (inner+outer arc), got {cyl_count}"
     
-        # The sector profile (radius 0.18) is swept along the rectangle perimeter.
-        # The profile extends outward from the path by outer_radius on each side:
-        #   xlen ≈ rect_width  + 2 * outer_radius = 0.0075 + 0.36 = 0.3675
-        #   ylen ≈ rect_height + 2 * outer_radius = 0.750037 + 0.36 = 1.110037
-        # After 180° rotation around Z, xlen and ylen are preserved.
-        expected_xlen = rect_width + 2 * outer_radius   # 0.3675
-        expected_ylen = rect_height + 2 * outer_radius  # 1.110037
-        expected_zlen = outer_radius                     # 0.18
+        # Bounding box Z should span the sector height (approximately outer_radius)
+        bb = result.val().BoundingBox()
+        assert bb.zlen <= outer_radius + TOL, \
+            f"Z extent too large: expected <= {outer_radius + TOL:.4f}, got {bb.zlen:.4f}"
     
-        # 1. Bounding box X extent
-        assert abs(bb.xlen - expected_xlen) < TOL, \
-            f"X extent should be ~{expected_xlen:.4f}, got {bb.xlen:.6f}"
+        # Y extent should be approximately extrude_length (preserved through rotation)
+        # After 180° Z rotation, Y extent stays the same
+        assert abs(bb.ylen - extrude_length) < TOL, \
+            f"Y extent: expected ~{extrude_length:.4f}, got {bb.ylen:.4f}"
     
-        # 2. Bounding box Y extent
-        assert abs(bb.ylen - expected_ylen) < TOL, \
-            f"Y extent should be ~{expected_ylen:.4f}, got {bb.ylen:.6f}"
+        # Volume should be positive (non-degenerate solid)
+        assert result.val().Volume() > 0, \
+            f"Volume should be positive, got {result.val().Volume():.6f}"
     
-        # 3. Bounding box Z extent = outer_radius (sector height)
-        assert abs(bb.zlen - expected_zlen) < TOL, \
-            f"Z extent should be ~{expected_zlen:.4f}, got {bb.zlen:.6f}"
+        # The cut should have reduced volume compared to outer solid
+        outer_vol = outer_solid.val().Volume()
+        assert result.val().Volume() < outer_vol, \
+            f"Cut volume {result.val().Volume():.6f} should be less than outer solid {outer_vol:.6f}"
     
-        # 4. Z bounds: rotation around Z and translation with Z=0 don't change Z range
-        assert abs(bb.zmin) < TOL, \
-            f"Z min should be ~0, got {bb.zmin:.6f}"
-        assert abs(bb.zmax - outer_radius) < TOL, \
-            f"Z max should be ~{outer_radius:.4f}, got {bb.zmax:.6f}"
-    
-        # 5. Volume must be positive
-        assert solid.Volume() > 0, \
-            f"Volume must be positive, got {solid.Volume()}"
-    
-        # 6. Volume bounds check
-        outer_sector_area = 0.5 * outer_radius**2 * sector_angle_rad
-        inner_sector_area = 0.5 * inner_radius**2 * sector_angle_rad
-        shell_area = outer_sector_area - inner_sector_area
-        rect_perimeter = 2 * (rect_width + rect_height)
-        approx_vol_lower = shell_area * rect_height * 0.3   # conservative lower
-        approx_vol_upper = outer_sector_area * rect_perimeter * 3.0  # generous upper
-        print(f"Volume bounds: [{approx_vol_lower:.6f}, {approx_vol_upper:.6f}]")
-        assert solid.Volume() > approx_vol_lower, \
-            f"Volume {solid.Volume():.6f} below lower bound {approx_vol_lower:.6f}"
-        assert solid.Volume() < approx_vol_upper, \
-            f"Volume {solid.Volume():.6f} above upper bound {approx_vol_upper:.6f}"
-    
-        # 7. Should have cylindrical faces (inner and outer curved surfaces of the hollow sector)
-        cyl_face_count = result.faces("%Cylinder").size()
-        print(f"Cylindrical faces: {cyl_face_count}")
-        assert cyl_face_count >= 2, \
-            f"Expected at least 2 cylindrical faces (inner+outer), got {cyl_face_count}"
-    
-        # 8. Should have planar faces (flat sides of the sector)
-        planar_face_count = result.faces("%Plane").size()
-        print(f"Planar faces: {planar_face_count}")
-        assert planar_face_count >= 2, \
-            f"Expected at least 2 planar faces, got {planar_face_count}"
-    
-        # 9. The object should be a single solid
-        solid_count = result.solids().size()
-        print(f"Solid count: {solid_count}")
-        assert solid_count == 1, \
-            f"Expected 1 solid, got {solid_count}"
-    
-        # 10. After 180° rotation around Z the object is mostly in negative X territory.
-        # The small positive X contribution (~rect_width/2) is acceptable.
-        # xmax should be no larger than rect_width + TOL
-        assert bb.xmax < rect_width + TOL, \
-            f"After 180° rotation, X max should be <= rect_width ({rect_width:.4f}), got {bb.xmax:.6f}"
-    
-        # 11. After 180° rotation, Y should be mostly positive.
-        # ymin should be no more negative than outer_radius (the sector overhang)
-        assert bb.ymin > -(outer_radius + TOL), \
-            f"After 180° rotation, Y min should be > -{outer_radius:.4f}, got {bb.ymin:.6f}"
-    
-        # 12. Center of mass: Z should be between 0 and outer_radius
-        center = cq.Shape.centerOfMass(solid)
-        print(f"Center of mass: ({center.x:.4f}, {center.y:.4f}, {center.z:.4f})")
-        assert 0 < center.z < outer_radius, \
-            f"Z center of mass should be in (0, {outer_radius}), got {center.z:.4f}"
+        print(f"\n[Final verification] All assertions passed!")
+        print(f"  Final volume: {result.val().Volume():.6f}")
+        print(f"  Final bbox: x={bb.xlen:.4f}, y={bb.ylen:.4f}, z={bb.zlen:.4f}")
     
         return result
     
@@ -178,4 +185,4 @@ def create_cad()-> cq.Workplane:
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00684841/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00684841/gpt_generated.stl')

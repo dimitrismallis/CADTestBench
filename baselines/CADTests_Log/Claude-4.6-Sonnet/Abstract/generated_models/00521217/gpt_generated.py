@@ -10,119 +10,126 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        large_diameter = 40.0
-        large_radius   = large_diameter / 2      # 20 mm
-        large_height   = 20.0
+        large_radius = 10.0
+        large_height = 20.0
+        small_radius = large_radius / 2.0        # half diameter = 5.0
+        small_height = large_height * 5.0        # five times length = 100.0
     
-        small_diameter = large_diameter / 2      # 20 mm (half diameter)
-        small_radius   = small_diameter / 2      # 10 mm
-        small_height   = large_height * 5        # 100 mm (five times length)
+        print(f"[Params] Large cylinder: radius={large_radius}, height={large_height}")
+        print(f"[Params] Small cylinder: radius={small_radius}, height={small_height}")
     
-        # --- Step 1 & 2: Create and extrude the large cylinder ---
-        # Centered at origin in XY, extending from z=0 to z=large_height
-        large_cyl = (
-            cq.Workplane("XY")
-            .circle(large_radius)
-            .extrude(large_height)
-        )
+        # --- Step 1: Create the large cylinder (centered at origin) ---
+        # cylinder() centers by default: z from -large_height/2 to +large_height/2
+        large_cyl = cq.Workplane("XY").cylinder(large_height, large_radius)
     
-        # --- Step 3: Create the smaller, longer cylinder on the bottom ---
-        # It sits below the large cylinder: from z=0 downward to z=-small_height
-        # We build it going downward from z=0
+        # --- Debug: Step 1 ---
+        bb1 = large_cyl.val().BoundingBox()
+        vol1 = large_cyl.val().Volume()
+        expected_vol1 = math.pi * large_radius**2 * large_height
+        face_count1 = large_cyl.faces().size()
+        print(f"[Step 1 - Large Cylinder] BoundingBox: x={bb1.xlen:.3f}, y={bb1.ylen:.3f}, z={bb1.zlen:.3f}")
+        print(f"[Step 1 - Large Cylinder] Expected BBox: x={2*large_radius:.3f}, y={2*large_radius:.3f}, z={large_height:.3f}")
+        print(f"[Step 1 - Large Cylinder] Volume: {vol1:.3f}, Expected: {expected_vol1:.3f}")
+        print(f"[Step 1 - Large Cylinder] Faces: {face_count1} (expected 3: top, bottom, curved)")
+        print(f"[Step 1 - Large Cylinder] zmin={bb1.zmin:.3f}, zmax={bb1.zmax:.3f}")
+        print(f"[Step 1 - Large Cylinder] {'PASS' if abs(bb1.zlen - large_height) < 0.01 and abs(vol1 - expected_vol1) < 0.1 else 'MISMATCH'}")
+    
+        # --- Step 2: Create the small cylinder on the bottom of the large cylinder ---
+        # Large cylinder bottom is at z = -large_height/2 = -10
+        # Small cylinder should extend downward from z=-10 to z=-10-small_height = -110
+        # We place the small cylinder centered at z = -10 - small_height/2 = -60
+        small_cyl_center_z = -large_height / 2.0 - small_height / 2.0  # = -10 - 50 = -60
+    
         small_cyl = (
             cq.Workplane("XY")
-            .circle(small_radius)
-            .extrude(small_height, combine=False)
-            # extrude goes upward by default; we need it going downward
-            # So we mirror it about XY plane (z=0)
+            .workplane(offset=small_cyl_center_z)
+            .cylinder(small_height, small_radius)
         )
-        # Mirror the small cylinder about XY so it goes from z=0 to z=-small_height
-        small_cyl = small_cyl.mirror("XY", basePointVector=(0, 0, 0))
     
-        # --- Step 4: Union the two cylinders ---
+        # --- Debug: Step 2 ---
+        bb2 = small_cyl.val().BoundingBox()
+        vol2 = small_cyl.val().Volume()
+        expected_vol2 = math.pi * small_radius**2 * small_height
+        face_count2 = small_cyl.faces().size()
+        print(f"[Step 2 - Small Cylinder] BoundingBox: x={bb2.xlen:.3f}, y={bb2.ylen:.3f}, z={bb2.zlen:.3f}")
+        print(f"[Step 2 - Small Cylinder] Expected BBox: x={2*small_radius:.3f}, y={2*small_radius:.3f}, z={small_height:.3f}")
+        print(f"[Step 2 - Small Cylinder] Volume: {vol2:.3f}, Expected: {expected_vol2:.3f}")
+        print(f"[Step 2 - Small Cylinder] Faces: {face_count2} (expected 3: top, bottom, curved)")
+        print(f"[Step 2 - Small Cylinder] zmin={bb2.zmin:.3f}, zmax={bb2.zmax:.3f}")
+        expected_zmin = -large_height / 2.0 - small_height   # -110
+        expected_zmax = -large_height / 2.0                   # -10
+        print(f"[Step 2 - Small Cylinder] Expected zmin={expected_zmin:.3f}, zmax={expected_zmax:.3f}")
+        print(f"[Step 2 - Small Cylinder] {'PASS' if abs(bb2.zmin - expected_zmin) < 0.01 and abs(bb2.zmax - expected_zmax) < 0.01 else 'MISMATCH'}")
+    
+        # --- Step 3: Union the two cylinders ---
         result = large_cyl.union(small_cyl)
+    
+        # --- Debug: Step 3 ---
+        bb3 = result.val().BoundingBox()
+        vol3 = result.val().Volume()
+        expected_vol3 = expected_vol1 + expected_vol2  # no overlap since they share only a face
+        face_count3 = result.faces().size()
+        cyl_faces3 = result.faces("%Cylinder").size()
+        print(f"[Step 3 - Union] BoundingBox: x={bb3.xlen:.3f}, y={bb3.ylen:.3f}, z={bb3.zlen:.3f}")
+        print(f"[Step 3 - Union] Expected BBox: x={2*large_radius:.3f}, y={2*large_radius:.3f}, z={large_height + small_height:.3f}")
+        print(f"[Step 3 - Union] Volume: {vol3:.3f}, Expected: {expected_vol3:.3f}")
+        print(f"[Step 3 - Union] Total faces: {face_count3}")
+        print(f"[Step 3 - Union] Cylindrical faces: {cyl_faces3} (expected 2: one per cylinder)")
+        print(f"[Step 3 - Union] zmin={bb3.zmin:.3f} (expected {-large_height/2 - small_height:.3f})")
+        print(f"[Step 3 - Union] zmax={bb3.zmax:.3f} (expected {large_height/2:.3f})")
+        print(f"[Step 3 - Union] {'PASS' if abs(bb3.zlen - (large_height + small_height)) < 0.01 else 'MISMATCH: total height wrong'}")
     
         # --- Final object verification ---
         TOL = 0.1
-    
-        # Bounding box checks
         bb = result.val().BoundingBox()
     
-        # X and Y extents should be the large cylinder diameter (40 mm)
-        assert abs(bb.xlen - large_diameter) < TOL, \
-            f"X extent: expected {large_diameter}, got {bb.xlen}"
-        assert abs(bb.ylen - large_diameter) < TOL, \
-            f"Y extent: expected {large_diameter}, got {bb.ylen}"
+        # Overall bounding box
+        assert abs(bb.xlen - 2 * large_radius) < TOL, \
+            f"X extent: expected {2*large_radius}, got {bb.xlen}"
+        assert abs(bb.ylen - 2 * large_radius) < TOL, \
+            f"Y extent: expected {2*large_radius}, got {bb.ylen}"
+        assert abs(bb.zlen - (large_height + small_height)) < TOL, \
+            f"Total height: expected {large_height + small_height}, got {bb.zlen}"
     
-        # Z extent: large_height (20) + small_height (100) = 120 mm
-        total_height = large_height + small_height
-        assert abs(bb.zlen - total_height) < TOL, \
-            f"Z extent: expected {total_height}, got {bb.zlen}"
+        # Z extents: large cyl top at +10, small cyl bottom at -110
+        assert abs(bb.zmax - large_height / 2.0) < TOL, \
+            f"zmax: expected {large_height/2.0}, got {bb.zmax}"
+        assert abs(bb.zmin - (-large_height / 2.0 - small_height)) < TOL, \
+            f"zmin: expected {-large_height/2.0 - small_height}, got {bb.zmin}"
     
-        # Z min should be -small_height = -100
-        assert abs(bb.zmin - (-small_height)) < TOL, \
-            f"Z min: expected {-small_height}, got {bb.zmin}"
+        # Volume: sum of both cylinders (they share only a face, no volumetric overlap)
+        expected_total_vol = math.pi * large_radius**2 * large_height + math.pi * small_radius**2 * small_height
+        assert abs(result.val().Volume() - expected_total_vol) / expected_total_vol < 0.01, \
+            f"Volume: expected ~{expected_total_vol:.2f}, got {result.val().Volume():.2f}"
     
-        # Z max should be large_height = 20
-        assert abs(bb.zmax - large_height) < TOL, \
-            f"Z max: expected {large_height}, got {bb.zmax}"
+        # Cylindrical faces: 2 (one for each cylinder's lateral surface)
+        assert result.faces("%Cylinder").size() == 2, \
+            f"Cylindrical faces: expected 2, got {result.faces('%Cylinder').size()}"
     
-        # Volume check
-        vol_large = math.pi * large_radius**2 * large_height
-        vol_small = math.pi * small_radius**2 * small_height
-        expected_vol = vol_large + vol_small  # no overlap since they share only a face
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.2f}, got {actual_vol:.2f}"
+        # Small cylinder has half the diameter of large cylinder
+        # Check via bounding box of cylindrical faces
+        cyl_faces = result.faces("%Cylinder").vals()
+        cyl_face_xlen = [f.BoundingBox().xlen for f in cyl_faces]
+        cyl_face_xlen_sorted = sorted(cyl_face_xlen)
+        assert abs(cyl_face_xlen_sorted[0] - 2 * small_radius) < TOL, \
+            f"Small cyl diameter: expected {2*small_radius}, got {cyl_face_xlen_sorted[0]}"
+        assert abs(cyl_face_xlen_sorted[1] - 2 * large_radius) < TOL, \
+            f"Large cyl diameter: expected {2*large_radius}, got {cyl_face_xlen_sorted[1]}"
     
-        # Cylindrical faces: 2 cylinders → 2 curved faces
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 2, \
-            f"Cylindrical faces: expected 2, got {cyl_faces}"
+        # Diameter ratio: large is 2× small (half diameter)
+        assert abs(cyl_face_xlen_sorted[1] / cyl_face_xlen_sorted[0] - 2.0) < 0.01, \
+            f"Diameter ratio: expected 2.0, got {cyl_face_xlen_sorted[1] / cyl_face_xlen_sorted[0]}"
     
-        # Planar faces: top of large cyl (1) + bottom of small cyl (1) + annular ring at junction (1) = 3
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces == 3, \
-            f"Planar faces: expected 3, got {planar_faces}"
+        # Height ratio: small is 5× large
+        cyl_face_zlen = sorted([f.BoundingBox().zlen for f in cyl_faces])
+        assert abs(cyl_face_zlen[1] / cyl_face_zlen[0] - 5.0) < 0.01, \
+            f"Height ratio: expected 5.0, got {cyl_face_zlen[1] / cyl_face_zlen[0]}"
     
-        # Total faces: 2 cylindrical + 3 planar = 5
-        total_faces = result.faces().size()
-        assert total_faces == 5, \
-            f"Total faces: expected 5, got {total_faces}"
-    
-        # Center of mass check: should be on Z axis (x=0, y=0)
-        com = cq.Shape.centerOfMass(result.val())
-        assert abs(com.x) < TOL, f"CoM X: expected 0, got {com.x}"
-        assert abs(com.y) < TOL, f"CoM Y: expected 0, got {com.y}"
-    
-        # The small cylinder is half the diameter of the large one
-        assert abs(small_diameter - large_diameter / 2) < TOL, \
-            f"Small diameter should be half of large: {small_diameter} vs {large_diameter/2}"
-    
-        # The small cylinder is five times the length of the large one
-        assert abs(small_height - large_height * 5) < TOL, \
-            f"Small height should be 5x large: {small_height} vs {large_height*5}"
-    
-        # Point inside large cylinder (top region)
-        assert result.val().isInside((0, 0, 10)), \
-            "Point (0,0,10) should be inside the large cylinder"
-    
-        # Point inside small cylinder (bottom region)
-        assert result.val().isInside((0, 0, -50)), \
-            "Point (0,0,-50) should be inside the small cylinder"
-    
-        # Point outside (beyond large cylinder radius at mid-height of large cyl)
-        assert not result.val().isInside((25, 0, 10)), \
-            "Point (25,0,10) should be outside the model"
-    
-        # Point outside (beyond small cylinder radius at mid-height of small cyl)
-        assert not result.val().isInside((15, 0, -50)), \
-            "Point (15,0,-50) should be outside the small cylinder region"
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00521217/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00521217/gpt_generated.stl')

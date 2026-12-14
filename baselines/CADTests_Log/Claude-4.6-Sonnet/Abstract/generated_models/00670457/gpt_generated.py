@@ -11,42 +11,43 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        rect_length = 60.0   # long dimension of rectangle
-        rect_width  = 20.0   # short dimension of rectangle
-        trap_height = 15.0   # height (horizontal extent) of trapezium
-        trap_top    = 10.0   # top (shorter parallel side) of trapezium
-        extrude_h   = 10.0   # extrusion depth
+        rect_length = 60.0   # long side of rectangle (X direction)
+        rect_width  = 20.0   # short side of rectangle (Y direction)
+        trap_height = 15.0   # how far the trapezium extends beyond the rectangle (X direction)
+        trap_top    = 10.0   # length of the top (shorter parallel side) of the trapezium
+        extrude_depth = 10.0 # extrusion depth (Z direction)
     
-        # Half-widths for convenience
-        hw = rect_width / 2.0       # 10.0
-        trap_top_hw = trap_top / 2.0  # 5.0
+        # The trapezium is isosceles with:
+        #   base = rect_width = 20mm (attached to right short edge of rectangle)
+        #   top  = trap_top   = 10mm (centered on the base)
+        #   height = trap_height = 15mm (extending in +X direction)
+        #
+        # Combined profile vertices (CCW in XY plane):
+        #   (0, 0)                          -- bottom-left of rectangle
+        #   (rect_length, 0)                -- bottom-right of rectangle = bottom-left of trapezium base
+        #   (rect_length + trap_height, (rect_width - trap_top)/2)   -- bottom-right of trapezium top
+        #   (rect_length + trap_height, (rect_width + trap_top)/2)   -- top-right of trapezium top
+        #   (rect_length, rect_width)       -- top-right of rectangle = top-left of trapezium base
+        #   (0, rect_width)                 -- top-left of rectangle
     
-        # --- Step 1: Build the combined 2D profile as a closed wire ---
-        # The rectangle runs from x=0 to x=rect_length, centered on Y axis.
-        # The trapezium attaches to the right short edge (x=rect_length),
-        # base = rect_width (from y=-hw to y=+hw),
-        # top = trap_top (from y=-trap_top_hw to y=+trap_top_hw),
-        # apex at x = rect_length + trap_height.
-    
-        # Vertices of the combined profile (CCW when viewed from +Z):
-        # 1. Bottom-left of rectangle
-        # 2. Bottom-right of rectangle = bottom of trapezium base
-        # 3. Bottom of trapezium top
-        # 4. Top of trapezium top
-        # 5. Top of trapezium base = top-right of rectangle
-        # 6. Top-left of rectangle
+        trap_offset = (rect_width - trap_top) / 2.0  # = 5.0
     
         pts = [
-            (0.0,                        -hw),           # 1
-            (rect_length,                -hw),           # 2
-            (rect_length + trap_height,  -trap_top_hw),  # 3
-            (rect_length + trap_height,   trap_top_hw),  # 4
-            (rect_length,                 hw),           # 5
-            (0.0,                         hw),           # 6
+            (0,                          0),
+            (rect_length,                0),
+            (rect_length + trap_height,  trap_offset),
+            (rect_length + trap_height,  rect_width - trap_offset),
+            (rect_length,                rect_width),
+            (0,                          rect_width),
         ]
     
-        # Build the profile using lineTo and close()
-        result = (
+        print(f"[Params] rect_length={rect_length}, rect_width={rect_width}")
+        print(f"[Params] trap_height={trap_height}, trap_top={trap_top}, trap_offset={trap_offset}")
+        print(f"[Params] extrude_depth={extrude_depth}")
+        print(f"[Profile] Vertices: {pts}")
+    
+        # --- Step 1: Build the 2D profile as a closed wire using lineTo ---
+        profile = (
             cq.Workplane("XY")
             .moveTo(pts[0][0], pts[0][1])
             .lineTo(pts[1][0], pts[1][1])
@@ -55,85 +56,94 @@ def create_cad()-> cq.Workplane:
             .lineTo(pts[4][0], pts[4][1])
             .lineTo(pts[5][0], pts[5][1])
             .close()
-            .extrude(extrude_h)
         )
+    
+        # --- Debug: Step 1 ---
+        wire = profile.val()
+        print(f"[Step 1 - Profile Wire] Type: {type(wire)}")
+        bb_wire = wire.BoundingBox()
+        print(f"[Step 1 - Profile Wire] BoundingBox: x=[{bb_wire.xmin:.2f}, {bb_wire.xmax:.2f}] xlen={bb_wire.xlen:.2f}")
+        print(f"[Step 1 - Profile Wire] BoundingBox: y=[{bb_wire.ymin:.2f}, {bb_wire.ymax:.2f}] ylen={bb_wire.ylen:.2f}")
+        expected_xlen = rect_length + trap_height  # 75
+        expected_ylen = rect_width                 # 20
+        print(f"[Step 1 - Profile Wire] Expected xlen={expected_xlen}, ylen={expected_ylen}")
+        print(f"[Step 1 - Profile Wire] {'PASS' if abs(bb_wire.xlen - expected_xlen) < 0.01 and abs(bb_wire.ylen - expected_ylen) < 0.01 else 'MISMATCH: wire dimensions wrong'}")
+    
+        # --- Step 2: Extrude the profile ---
+        result = profile.extrude(extrude_depth)
+    
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        print(f"[Step 2 - Extrude] BoundingBox: x=[{bb.xmin:.2f}, {bb.xmax:.2f}] xlen={bb.xlen:.2f}")
+        print(f"[Step 2 - Extrude] BoundingBox: y=[{bb.ymin:.2f}, {bb.ymax:.2f}] ylen={bb.ylen:.2f}")
+        print(f"[Step 2 - Extrude] BoundingBox: z=[{bb.zmin:.2f}, {bb.zmax:.2f}] zlen={bb.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected xlen={rect_length + trap_height:.2f}, ylen={rect_width:.2f}, zlen={extrude_depth:.2f}")
+    
+        vol = result.val().Volume()
+        # Volume = (area of profile) * extrude_depth
+        # Profile area = rectangle area + trapezium area
+        rect_area = rect_length * rect_width
+        trap_area = 0.5 * (rect_width + trap_top) * trap_height
+        profile_area = rect_area + trap_area
+        expected_vol = profile_area * extrude_depth
+        print(f"[Step 2 - Extrude] Volume: {vol:.4f}")
+        print(f"[Step 2 - Extrude] Expected volume: {expected_vol:.4f} (rect_area={rect_area}, trap_area={trap_area})")
+        print(f"[Step 2 - Extrude] {'PASS' if abs(vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH: volume wrong'}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count}")
+        # Expected faces: 2 end caps + 6 side faces (one per edge of the hexagonal profile) = 8
+        print(f"[Step 2 - Extrude] Expected face count: 8 (2 caps + 6 sides)")
+        print(f"[Step 2 - Extrude] {'PASS' if face_count == 8 else 'MISMATCH: face count wrong'}")
     
         # --- Final object verification ---
         TOL = 0.01
-    
         bb = result.val().BoundingBox()
     
         # Bounding box checks
-        total_length = rect_length + trap_height   # 75.0
-        assert abs(bb.xlen - total_length) < TOL, \
-            f"X length: expected {total_length}, got {bb.xlen}"
+        assert abs(bb.xlen - (rect_length + trap_height)) < TOL, \
+            f"X extent: expected {rect_length + trap_height}, got {bb.xlen}"
         assert abs(bb.ylen - rect_width) < TOL, \
-            f"Y length: expected {rect_width}, got {bb.ylen}"
-        assert abs(bb.zlen - extrude_h) < TOL, \
-            f"Z length: expected {extrude_h}, got {bb.zlen}"
+            f"Y extent: expected {rect_width}, got {bb.ylen}"
+        assert abs(bb.zlen - extrude_depth) < TOL, \
+            f"Z extent: expected {extrude_depth}, got {bb.zlen}"
     
-        # Volume check:
-        # Rectangle area = rect_length * rect_width = 60 * 20 = 1200
-        # Trapezium area = 0.5 * (base + top) * height = 0.5 * (20 + 10) * 15 = 225
-        # Total 2D area = 1425
-        # Volume = 1425 * extrude_h = 14250
-        rect_area = rect_length * rect_width
-        trap_area = 0.5 * (rect_width + trap_top) * trap_height
-        expected_vol = (rect_area + trap_area) * extrude_h
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
+        # Volume check
+        vol = result.val().Volume()
+        assert abs(vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected ~{expected_vol:.2f}, got {vol:.2f}"
     
-        # Face count: 
-        # Bottom face (1), Top face (1), 
-        # Left face (1), Right-top face (1), Right-bottom face (1),
-        # Trapezium top-slant (1), Trapezium bottom-slant (1)
-        # = 8 faces total (6 sides + top + bottom)
-        face_count = result.faces().size()
-        assert face_count == 8, \
-            f"Face count: expected 8, got {face_count}"
+        # Face count check
+        assert result.faces().size() == 8, \
+            f"Face count: expected 8, got {result.faces().size()}"
     
-        # All faces should be planar
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 8, \
-            f"Planar face count: expected 8, got {planar_count}"
+        # Planar faces only (no cylinders in this shape)
+        assert result.faces("%Plane").size() == 8, \
+            f"Planar face count: expected 8, got {result.faces('%Plane').size()}"
     
-        # Check the solid is a single solid
-        solid_count = result.solids().size()
-        assert solid_count == 1, \
-            f"Solid count: expected 1, got {solid_count}"
+        # Check the trapezium tip is at x = rect_length + trap_height
+        assert abs(bb.xmax - (rect_length + trap_height)) < TOL, \
+            f"xmax: expected {rect_length + trap_height}, got {bb.xmax}"
     
-        # Check bounding box origin (xmin should be 0, ymin should be -hw)
-        assert abs(bb.xmin - 0.0) < TOL, \
-            f"xmin: expected 0.0, got {bb.xmin}"
-        assert abs(bb.ymin - (-hw)) < TOL, \
-            f"ymin: expected {-hw}, got {bb.ymin}"
-        assert abs(bb.zmin - 0.0) < TOL, \
-            f"zmin: expected 0.0, got {bb.zmin}"
+        # Check the rectangle starts at x=0
+        assert abs(bb.xmin - 0) < TOL, \
+            f"xmin: expected 0, got {bb.xmin}"
     
-        # Check center of mass is shifted toward the trapezium side (x > rect_length/2)
+        # Check symmetry in Y: profile is symmetric about y = rect_width/2
         com = cq.Shape.centerOfMass(result.val())
-        assert com.x > rect_length / 2.0, \
-            f"Center of mass X should be > {rect_length/2.0}, got {com.x}"
-        assert abs(com.y) < TOL, \
-            f"Center of mass Y should be ~0 (symmetric), got {com.y}"
+        print(f"[Final] Center of mass: ({com.x:.4f}, {com.y:.4f}, {com.z:.4f})")
+        assert abs(com.y - rect_width / 2.0) < TOL, \
+            f"Y center of mass: expected {rect_width/2.0}, got {com.y:.4f}"
     
-        # Check a point inside the rectangle region is inside the solid
-        assert result.val().isInside((30.0, 0.0, 5.0)), \
-            "Point (30, 0, 5) should be inside the solid (rectangle region)"
+        # Z center of mass should be at extrude_depth/2
+        assert abs(com.z - extrude_depth / 2.0) < TOL, \
+            f"Z center of mass: expected {extrude_depth/2.0}, got {com.z:.4f}"
     
-        # Check a point inside the trapezium region is inside the solid
-        assert result.val().isInside((65.0, 0.0, 5.0)), \
-            "Point (65, 0, 5) should be inside the solid (trapezium region)"
-    
-        # Check a point outside the trapezium (beyond the tip) is outside
-        assert not result.val().isInside((80.0, 0.0, 5.0)), \
-            "Point (80, 0, 5) should be outside the solid"
-    
+        print("[Final] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00670457/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00670457/gpt_generated.stl')

@@ -10,109 +10,148 @@ def create_cad()-> cq.Workplane:
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Step 1: Create the square base plate 1.5 x 1.5 x 0.0255 ---
-        result = cq.Workplane("XY").box(1.5, 1.5, 0.0255)
+        # --- Parameters ---
+        sq_len   = 1.5      # square length (X)
+        sq_wid   = 1.5      # square width  (Y)
+        sq_h     = 0.0255   # square height (Z)
+        rect_len = 0.12     # cutout length (X)
+        rect_wid = 0.24     # cutout width  (Y)
     
-        # --- Step 2: Cut a rectangular hole in the center 0.12 x 0.24 x 0.0255 ---
-        # The hole is centered on the plate (default box is centered at origin)
+        # --- Step 1: Base square plate 1.5 x 1.5 x 0.0255 ---
+        # box() is centered by default → spans Z from -sq_h/2 to +sq_h/2
+        result = cq.Workplane("XY").box(sq_len, sq_wid, sq_h)
+    
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = sq_len * sq_wid * sq_h
+        face_count = result.faces().size()
+        print(f"[Step 1 - Base plate] BoundingBox: x={bb.xlen:.6f}, y={bb.ylen:.6f}, z={bb.zlen:.6f}")
+        print(f"[Step 1 - Base plate] Expected:    x={sq_len:.6f}, y={sq_wid:.6f}, z={sq_h:.6f}")
+        print(f"[Step 1 - Base plate] Volume: {vol:.8f} (expected: {expected_vol:.8f})")
+        print(f"[Step 1 - Base plate] Faces: {face_count} (expected: 6 for a box)")
+        print(f"[Step 1 - Base plate] Z range: [{bb.zmin:.6f}, {bb.zmax:.6f}] (expected: [{-sq_h/2:.6f}, {sq_h/2:.6f}])")
+        print(f"[Step 1 - Base plate] {'PASS' if abs(bb.xlen - sq_len) < 1e-4 and abs(bb.ylen - sq_wid) < 1e-4 and abs(bb.zlen - sq_h) < 1e-4 else 'MISMATCH: dimensions wrong'}")
+    
+        # --- Step 2: Cut central rectangular hole 0.12 x 0.24 x through ---
+        # Select top face, create workplane, draw rectangle at center, cut through all
         result = (
             result
             .faces(">Z").workplane()
-            .rect(0.12, 0.24)
+            .rect(rect_len, rect_wid)
             .cutThruAll()
         )
     
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        cutout_vol = rect_len * rect_wid * sq_h
+        expected_vol2 = expected_vol - cutout_vol
+        face_count2 = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        plane_faces = result.faces("%Plane").size()
+        print(f"\n[Step 2 - Cutout] BoundingBox: x={bb2.xlen:.6f}, y={bb2.ylen:.6f}, z={bb2.zlen:.6f}")
+        print(f"[Step 2 - Cutout] Expected:    x={sq_len:.6f}, y={sq_wid:.6f}, z={sq_h:.6f}")
+        print(f"[Step 2 - Cutout] Volume: {vol2:.8f} (expected: {expected_vol2:.8f})")
+        print(f"[Step 2 - Cutout] Total faces: {face_count2} (expected: 10)")
+        print(f"[Step 2 - Cutout] Planar faces: {plane_faces} (expected: 10)")
+        print(f"[Step 2 - Cutout] Cylindrical faces: {cyl_faces} (expected: 0)")
+        print(f"[Step 2 - Cutout] BBox check: {'PASS' if abs(bb2.xlen - sq_len) < 1e-4 and abs(bb2.ylen - sq_wid) < 1e-4 and abs(bb2.zlen - sq_h) < 1e-4 else 'MISMATCH: bounding box wrong'}")
+        print(f"[Step 2 - Cutout] Volume check: {'PASS' if abs(vol2 - expected_vol2) < 1e-6 else 'MISMATCH: volume wrong'}")
+    
+        # --- Debug: Check center of mass ---
+        # Box is centered at origin → CoM should be at (0, 0, 0)
+        com = cq.Shape.centerOfMass(result.val())
+        print(f"\n[Step 2 - Center of Mass] CoM: ({com.x:.8f}, {com.y:.8f}, {com.z:.8f})")
+        print(f"[Step 2 - Center of Mass] Expected: (0.0, 0.0, 0.0) — box centered at origin, symmetric cutout")
+        print(f"[Step 2 - Center of Mass] {'PASS' if abs(com.x) < 1e-6 and abs(com.y) < 1e-6 and abs(com.z) < 1e-6 else 'MISMATCH: center of mass off'}")
+    
+        # --- Debug: Verify hole exists — center point should NOT be inside solid ---
+        center_point = (0.0, 0.0, 0.0)
+        inside = result.val().isInside(center_point)
+        print(f"\n[Step 2 - Hole check] Point at center {center_point} isInside solid: {inside}")
+        print(f"[Step 2 - Hole check] Expected: False (should be empty — inside the cutout)")
+        print(f"[Step 2 - Hole check] {'PASS' if not inside else 'MISMATCH: center point should be outside solid'}")
+    
+        # --- Debug: Verify a point in the plate material IS inside ---
+        solid_point = (0.6, 0.6, 0.0)
+        inside_solid = result.val().isInside(solid_point)
+        print(f"\n[Step 2 - Solid check] Point at {solid_point} isInside solid: {inside_solid}")
+        print(f"[Step 2 - Solid check] Expected: True (should be inside the plate material)")
+        print(f"[Step 2 - Solid check] {'PASS' if inside_solid else 'MISMATCH: point should be inside solid'}")
+    
+        # --- Debug: Verify cutout dimensions via face intersection ---
+        # A vertical line through the cutout center should intersect 2 faces (top and bottom)
+        faces_hit = result.val().facesIntersectedByLine((0.0, 0.0, -1.0), (0, 0, 1))
+        print(f"\n[Step 2 - Line through cutout] Faces intersected by vertical line at (0,0): {len(faces_hit)}")
+        print(f"[Step 2 - Line through cutout] Expected: 0 (line passes through the hole, no solid faces hit)")
+    
+        # A vertical line through the solid part should intersect 2 faces (top and bottom)
+        faces_hit_solid = result.val().facesIntersectedByLine((0.6, 0.6, -1.0), (0, 0, 1))
+        print(f"[Step 2 - Line through solid] Faces intersected by vertical line at (0.6,0.6): {len(faces_hit_solid)}")
+        print(f"[Step 2 - Line through solid] Expected: 2 (top and bottom faces)")
+    
         # --- Final object verification ---
         TOL = 1e-4
+        bb_f = result.val().BoundingBox()
+        vol_f = result.val().Volume()
+        cutout_vol_f = rect_len * rect_wid * sq_h
+        expected_vol_f = sq_len * sq_wid * sq_h - cutout_vol_f
     
-        # Check overall bounding box
-        # box() is centered at origin by default: Z from -0.01275 to +0.01275
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - 1.5) < TOL, f"X length: expected 1.5, got {bb.xlen}"
-        assert abs(bb.ylen - 1.5) < TOL, f"Y length: expected 1.5, got {bb.ylen}"
-        assert abs(bb.zlen - 0.0255) < TOL, f"Z height: expected 0.0255, got {bb.zlen}"
+        # Bounding box must match the outer square plate
+        assert abs(bb_f.xlen - sq_len) < TOL, \
+            f"X length: expected {sq_len}, got {bb_f.xlen}"
+        assert abs(bb_f.ylen - sq_wid) < TOL, \
+            f"Y width: expected {sq_wid}, got {bb_f.ylen}"
+        assert abs(bb_f.zlen - sq_h) < TOL, \
+            f"Z height: expected {sq_h}, got {bb_f.zlen}"
     
-        # Bounding box extents: centered at origin
-        assert abs(bb.zmin - (-0.0255 / 2)) < TOL, f"Z min: expected {-0.0255/2}, got {bb.zmin}"
-        assert abs(bb.zmax - ( 0.0255 / 2)) < TOL, f"Z max: expected { 0.0255/2}, got {bb.zmax}"
+        # Z range: box centered at origin → -sq_h/2 to +sq_h/2
+        assert abs(bb_f.zmin - (-sq_h / 2)) < TOL, \
+            f"Z min: expected {-sq_h/2}, got {bb_f.zmin}"
+        assert abs(bb_f.zmax - (sq_h / 2)) < TOL, \
+            f"Z max: expected {sq_h/2}, got {bb_f.zmax}"
     
-        # Check volume: base box minus rectangular cutout
-        base_vol = 1.5 * 1.5 * 0.0255
-        hole_vol = 0.12 * 0.24 * 0.0255
-        expected_vol = base_vol - hole_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume: plate minus rectangular cutout
+        assert abs(vol_f - expected_vol_f) < 1e-6, \
+            f"Volume: expected {expected_vol_f:.8f}, got {vol_f:.8f}"
     
-        # Check symmetry: center of bounding box should be at (0, 0, 0)
-        cob = result.val().CenterOfBoundBox()
-        assert abs(cob.x) < TOL, f"BBox Center X: expected 0, got {cob.x}"
-        assert abs(cob.y) < TOL, f"BBox Center Y: expected 0, got {cob.y}"
-        assert abs(cob.z) < TOL, f"BBox Center Z: expected 0, got {cob.z}"
+        # No cylindrical faces (rectangular cutout, not circular)
+        assert result.faces("%Cylinder").size() == 0, \
+            f"Cylindrical faces: expected 0, got {result.faces('%Cylinder').size()}"
     
-        # The midplane of the box is at z=0
-        mid_z = 0.0
+        # All faces should be planar
+        total_faces = result.faces().size()
+        planar_faces = result.faces("%Plane").size()
+        assert planar_faces == total_faces, \
+            f"All faces should be planar: total={total_faces}, planar={planar_faces}"
     
-        # Check that the rectangular hole exists: point at center (0,0,0) is NOT inside the solid
-        center_point = (0.0, 0.0, mid_z)
-        assert not result.val().isInside(center_point), \
-            f"Center point should be inside the hole (not inside solid), but isInside returned True"
+        # Face count: top(1) + bottom(1) + 4 outer sides + 4 inner cutout walls = 10
+        assert total_faces == 10, \
+            f"Face count: expected 10, got {total_faces}"
     
-        # Check that a point away from the hole IS inside the solid
-        off_center_point = (0.5, 0.5, mid_z)
-        assert result.val().isInside(off_center_point), \
-            f"Off-center point should be inside the solid, but isInside returned False"
+        # Center of mass: box centered at origin, symmetric cutout → CoM at (0, 0, 0)
+        com_f = cq.Shape.centerOfMass(result.val())
+        assert abs(com_f.x) < TOL, \
+            f"CoM X: expected 0.0, got {com_f.x}"
+        assert abs(com_f.y) < TOL, \
+            f"CoM Y: expected 0.0, got {com_f.y}"
+        assert abs(com_f.z) < TOL, \
+            f"CoM Z: expected 0.0 (box centered at origin), got {com_f.z}"
     
-        # Check that there are no cylindrical faces (all planar — rectangular geometry only)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces == 0, f"Expected 0 cylindrical faces, got {cyl_faces}"
+        # The center of the cutout should NOT be inside the solid
+        assert not result.val().isInside((0.0, 0.0, 0.0)), \
+            "Center point (0,0,0) should be outside solid (inside the cutout)"
     
-        # Check face count:
-        # OCCT represents top and bottom as single faces with inner hole wires (not split):
-        # 1 top face + 1 bottom face + 4 outer side faces + 4 inner hole wall faces = 10
-        face_count = result.faces().size()
-        assert face_count == 10, f"Expected 10 planar faces, got {face_count}"
+        # A point in the plate material should be inside the solid
+        assert result.val().isInside((0.6, 0.6, 0.0)), \
+            "Point (0.6, 0.6, 0.0) should be inside the solid plate"
     
-        # |Z selects faces whose normal is parallel to Z (top and bottom faces) = 2
-        z_normal_faces = result.faces("|Z").size()
-        assert z_normal_faces == 2, \
-            f"Expected 2 faces with normal parallel to Z (top + bottom), got {z_normal_faces}"
-    
-        # #Z selects faces whose normal is perpendicular to Z (vertical side walls)
-        # 4 outer side faces + 4 inner hole wall faces = 8
-        z_perp_faces = result.faces("#Z").size()
-        assert z_perp_faces == 8, \
-            f"Expected 8 faces perpendicular to Z (4 outer + 4 inner), got {z_perp_faces}"
-    
-        # Verify the hole: a vertical line through the center should intersect 0 solid faces
-        # (the line passes through the hole, not through material)
-        intersected = result.val().facesIntersectedByLine((0, 0, -1), (0, 0, 1))
-        assert len(intersected) == 0, \
-            f"Line through center (hole) should intersect 0 faces, got {len(intersected)}"
-    
-        # Verify hole dimensions via isInside checks at mid_z
-        # Hole is 0.12 wide (X) x 0.24 tall (Y), centered at origin
-        # Point at (0.05, 0.0, mid_z) — inside the hole (half-width in X = 0.06)
-        inside_hole = (0.05, 0.0, mid_z)
-        assert not result.val().isInside(inside_hole), \
-            f"Point inside hole should not be in solid, but isInside returned True"
-    
-        # Point just outside the hole boundary in X IS in the solid
-        # hole half-width in X = 0.06, so x=0.07 should be in solid
-        outside_hole_x = (0.07, 0.0, mid_z)
-        assert result.val().isInside(outside_hole_x), \
-            f"Point just outside hole (x=0.07) should be in solid, but isInside returned False"
-    
-        # Point just outside the hole boundary in Y IS in the solid
-        # hole half-width in Y = 0.12, so y=0.13 should be in solid
-        outside_hole_y = (0.0, 0.13, mid_z)
-        assert result.val().isInside(outside_hole_y), \
-            f"Point just outside hole (y=0.13) should be in solid, but isInside returned False"
-    
+        print("\n[Final verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00037161/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00037161/gpt_generated.stl')

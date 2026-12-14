@@ -4,153 +4,177 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
-    import math
     import cadquery as cq
+    import math
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
         # Large cylinder
-        h1 = 0.75
-        d1 = 0.470339
-        r1 = d1 / 2  # 0.235170
+        large_h = 0.75
+        large_d = 0.470339
+        large_r = large_d / 2.0  # 0.235169
     
         # Second cylinder
-        h2 = 0.082627
-        d2 = 0.152542
-        r2 = d2 / 2  # 0.076271
+        small_h = 0.082627
+        small_d = 0.152542
+        small_r = small_d / 2.0  # 0.076271
     
         # Third cylinder
-        h3 = 0.190678
-        d3 = 0.075981
-        r3 = d3 / 2  # 0.037991
+        third_h = 0.190678
+        third_d = 0.075981
+        third_r = third_d / 2.0  # 0.037990
     
-        # Padding from edge of first cylinder
+        # Padding from edge of large cylinder
         padding = 0.247881
     
-        # Offset of small cylinders from center of large cylinder
-        # "slightly below center" with padding from edge
-        offset = r1 - padding  # 0.235170 - 0.247881 = -0.012711
-        # magnitude = abs(offset) = 0.012711, direction = -Y (below center)
-        cy_offset = offset  # negative value → below center in Y
+        # Offset for second/third cylinders: "slightly below center"
+        # offset = large_r - padding (negative = below center in Y)
+        offset_y = large_r - padding  # 0.235169 - 0.247881 = -0.012712
+    
+        print(f"[Params] large_r={large_r:.6f}, small_r={small_r:.6f}, third_r={third_r:.6f}")
+        print(f"[Params] offset_y={offset_y:.6f}")
     
         # --- Step 1: Large cylinder centered at origin, axis along Z ---
-        large_cyl = cq.Workplane("XY").cylinder(h1, r1)
-        # large cylinder spans z from -h1/2 to h1/2
+        # height=0.75, so it spans z=-0.375 to z=+0.375
+        large_cyl = cq.Workplane("XY").cylinder(large_h, large_r)
     
-        # --- Step 2: Second cylinder on top face of large cylinder, offset in Y ---
-        # Top face of large cylinder is at z = h1/2 = 0.375
-        # Second cylinder protrudes upward from top face
-        # Center of second cylinder base at (0, cy_offset, h1/2)
-        second_cyl = (
+        # --- Debug: Step 1 ---
+        bb1 = large_cyl.val().BoundingBox()
+        vol1 = large_cyl.val().Volume()
+        expected_vol1 = math.pi * large_r**2 * large_h
+        print(f"[Step 1 - Large Cyl] BBox: x={bb1.xlen:.4f}, y={bb1.ylen:.4f}, z={bb1.zlen:.4f}")
+        print(f"[Step 1 - Large Cyl] Expected: x={large_d:.4f}, y={large_d:.4f}, z={large_h:.4f}")
+        print(f"[Step 1 - Large Cyl] Volume: {vol1:.6f}, Expected: {expected_vol1:.6f}")
+        print(f"[Step 1 - Large Cyl] Faces: {large_cyl.faces().size()} (expected 3: top, bottom, side)")
+        print(f"[Step 1 - Large Cyl] {'PASS' if abs(bb1.zlen - large_h) < 0.01 else 'MISMATCH: z height wrong'}")
+    
+        # --- Step 2: Second cylinder protruding from bottom face (z=-0.375) ---
+        # Center of second cylinder: (0, offset_y, -0.375 - small_h/2)
+        # It protrudes downward from the bottom face
+        bottom_z = -large_h / 2.0  # -0.375
+        small_cyl_center_z = bottom_z - small_h / 2.0
+    
+        print(f"[Params] bottom_z={bottom_z:.6f}, small_cyl_center_z={small_cyl_center_z:.6f}")
+    
+        # Create second cylinder and union with large
+        small_cyl = (
             cq.Workplane("XY")
-            .workplane(offset=h1 / 2)  # at z = 0.375
-            .center(0, cy_offset)
-            .cylinder(h2, r2)
-        )
-        # The cylinder() is centered, so it spans from h1/2 - h2/2 to h1/2 + h2/2
-        # We want it to protrude outward (above top face), so we need to shift it up by h2/2
-        # Let's use a different approach: place the base at z=h1/2 and extrude upward
-    
-        # --- Step 2 (revised): Build second cylinder with base at z=h1/2 ---
-        second_cyl = (
-            cq.Workplane("XY")
-            .workplane(offset=h1 / 2)
-            .center(0, cy_offset)
-            .circle(r2)
-            .extrude(h2)
+            .workplane(offset=small_cyl_center_z)
+            .center(0, offset_y)
+            .cylinder(small_h, small_r)
         )
     
-        # --- Step 3: Third cylinder concentric with second, protruding outward ---
-        # Base at z = h1/2 + h2 (top of second cylinder), protruding further up
-        # Wait - "protrudes outward" from the second cylinder - concentric means same axis
-        # Third cylinder base at z = h1/2, same position, protrudes outward (upward)
-        # But it's taller (h3 = 0.190678 > h2 = 0.082627)
-        # "concentric with the second cylinder and protrudes outward" - likely stacked on top of second
-        # OR it could mean it starts at the same base as the second cylinder
-        # Given h3 > h2, if they share the same base, third extends beyond second
-        # Let's place third cylinder with base at z=h1/2, same as second cylinder
+        # --- Debug: Step 2 ---
+        bb2 = small_cyl.val().BoundingBox()
+        vol2 = small_cyl.val().Volume()
+        expected_vol2 = math.pi * small_r**2 * small_h
+        print(f"[Step 2 - Small Cyl] BBox: x={bb2.xlen:.4f}, y={bb2.ylen:.4f}, z={bb2.zlen:.4f}")
+        print(f"[Step 2 - Small Cyl] Volume: {vol2:.6f}, Expected: {expected_vol2:.6f}")
+        print(f"[Step 2 - Small Cyl] zmin={bb2.zmin:.4f}, zmax={bb2.zmax:.4f}")
+        print(f"[Step 2 - Small Cyl] Expected zmin={bottom_z - small_h:.4f}, zmax={bottom_z:.4f}")
+        print(f"[Step 2 - Small Cyl] {'PASS' if abs(bb2.zlen - small_h) < 0.01 else 'MISMATCH: z height wrong'}")
+    
+        # --- Step 3: Third cylinder concentric with second, protrudes further outward ---
+        # "protrudes outward" = further in -Z direction from end of second cylinder
+        third_cyl_bottom_z = bottom_z - small_h  # bottom of second cylinder
+        third_cyl_center_z = third_cyl_bottom_z - third_h / 2.0
+    
+        print(f"[Params] third_cyl_center_z={third_cyl_center_z:.6f}")
+    
         third_cyl = (
             cq.Workplane("XY")
-            .workplane(offset=h1 / 2)
-            .center(0, cy_offset)
-            .circle(r3)
-            .extrude(h3)
+            .workplane(offset=third_cyl_center_z)
+            .center(0, offset_y)
+            .cylinder(third_h, third_r)
         )
     
-        # --- Step 4: Union all three cylinders ---
-        assembly = large_cyl.union(second_cyl).union(third_cyl)
+        # --- Debug: Step 3 ---
+        bb3 = third_cyl.val().BoundingBox()
+        vol3 = third_cyl.val().Volume()
+        expected_vol3 = math.pi * third_r**2 * third_h
+        print(f"[Step 3 - Third Cyl] BBox: x={bb3.xlen:.4f}, y={bb3.ylen:.4f}, z={bb3.zlen:.4f}")
+        print(f"[Step 3 - Third Cyl] Volume: {vol3:.6f}, Expected: {expected_vol3:.6f}")
+        print(f"[Step 3 - Third Cyl] zmin={bb3.zmin:.4f}, zmax={bb3.zmax:.4f}")
+        print(f"[Step 3 - Third Cyl] Expected zmin={third_cyl_bottom_z - third_h:.4f}, zmax={third_cyl_bottom_z:.4f}")
+        print(f"[Step 3 - Third Cyl] {'PASS' if abs(bb3.zlen - third_h) < 0.01 else 'MISMATCH: z height wrong'}")
     
-        # --- Step 5: Rotate entire assembly by -90 degrees around Y-axis ---
-        assembly = assembly.rotate((0, 0, 0), (0, 1, 0), -90)
+        # --- Step 4: Union all three cylinders ---
+        # Use CadQuery union operations
+        assembly = large_cyl.union(small_cyl).union(third_cyl)
+    
+        # --- Debug: Step 4 ---
+        bb4 = assembly.val().BoundingBox()
+        vol4 = assembly.val().Volume()
+        total_expected_vol = expected_vol1 + expected_vol2 + expected_vol3
+        print(f"[Step 4 - Union] BBox: x={bb4.xlen:.4f}, y={bb4.ylen:.4f}, z={bb4.zlen:.4f}")
+        print(f"[Step 4 - Union] Volume: {vol4:.6f}, Expected ~{total_expected_vol:.6f}")
+        print(f"[Step 4 - Union] Faces: {assembly.faces().size()}")
+        # Expected z span: from third_cyl bottom to large_cyl top
+        expected_zmin = third_cyl_bottom_z - third_h
+        expected_zmax = large_h / 2.0
+        print(f"[Step 4 - Union] zmin={bb4.zmin:.4f} (expected {expected_zmin:.4f}), zmax={bb4.zmax:.4f} (expected {expected_zmax:.4f})")
+        print(f"[Step 4 - Union] {'PASS' if abs(bb4.zmax - expected_zmax) < 0.01 else 'MISMATCH: zmax wrong'}")
+    
+        # --- Step 5: Rotate entire assembly -90 degrees around Y-axis ---
+        # rotate(axisStartPoint, axisEndPoint, angleDegrees)
+        result = assembly.rotate((0, 0, 0), (0, 1, 0), -90)
+    
+        # --- Debug: Step 5 ---
+        bb5 = result.val().BoundingBox()
+        vol5 = result.val().Volume()
+        print(f"[Step 5 - Rotated] BBox: x={bb5.xlen:.4f}, y={bb5.ylen:.4f}, z={bb5.zlen:.4f}")
+        print(f"[Step 5 - Rotated] Volume: {vol5:.6f} (should be same as before rotation: {vol4:.6f})")
+        print(f"[Step 5 - Rotated] xmin={bb5.xmin:.4f}, xmax={bb5.xmax:.4f}")
+        print(f"[Step 5 - Rotated] ymin={bb5.ymin:.4f}, ymax={bb5.ymax:.4f}")
+        print(f"[Step 5 - Rotated] zmin={bb5.zmin:.4f}, zmax={bb5.zmax:.4f}")
+        # After -90° Y rotation: Z->X, X->-Z
+        # Original z extent was [expected_zmin, expected_zmax]
+        # After rotation: x extent should be [expected_zmin, expected_zmax] (approx)
+        # Original x extent was [-large_r, large_r] -> after rotation: z extent
+        print(f"[Step 5 - Rotated] Faces: {result.faces().size()}")
+        print(f"[Step 5 - Rotated] {'PASS' if abs(vol5 - vol4) < 0.001 else 'MISMATCH: volume changed after rotation'}")
     
         # --- Final object verification ---
         TOL = 0.01
     
-        solid = assembly.val()
-        bb = solid.BoundingBox()
+        # Volume should be preserved after rotation
+        assert abs(vol5 - vol4) < 0.001, f"Volume changed after rotation: {vol5:.6f} vs {vol4:.6f}"
     
-        # After -90° rotation around Y-axis:
-        # Original X → -Z (new Z = -old X)
-        # Original Y → Y (unchanged)
-        # Original Z → X (new X = old Z)
-        #
-        # Before rotation:
-        # Large cylinder: x in [-r1, r1], y in [-r1, r1], z in [-h1/2, h1/2]
-        # Second cylinder: x in [-r2, r2], y in [cy_offset-r2, cy_offset+r2], z in [h1/2, h1/2+h2]
-        # Third cylinder: x in [-r3, r3], y in [cy_offset-r3, cy_offset+r3], z in [h1/2, h1/2+h3]
-        #
-        # After rotation (X_new = Z_old, Y_new = Y_old, Z_new = -X_old):
-        # Large cylinder: x_new in [-h1/2, h1/2], y_new in [-r1, r1], z_new in [-r1, r1]
-        # Third cylinder extends to z_old = h1/2 + h3 → x_new = h1/2 + h3
-        # So total x_new range: [-h1/2, h1/2 + h3]
+        # Volume should be approximately sum of three cylinders (they don't overlap significantly)
+        assert abs(vol5 - total_expected_vol) / total_expected_vol < 0.05, \
+            f"Total volume: expected ~{total_expected_vol:.6f}, got {vol5:.6f}"
     
-        expected_xlen = h1 / 2 + h3 + h1 / 2  # = h1 + h3
-        expected_ylen = 2 * r1  # diameter of large cylinder
-        expected_zlen = 2 * r1  # diameter of large cylinder
+        # After -90° Y rotation, the original Z axis maps to X axis
+        # Original total Z span = large_h + small_h + third_h = 0.75 + 0.082627 + 0.190678 = 1.023305
+        # But the cylinders are stacked, so total z span before rotation:
+        total_z_span = large_h / 2.0 - (third_cyl_bottom_z - third_h)
+        print(f"[Final] total_z_span before rotation = {total_z_span:.6f}")
+        # After -90° Y rotation, Z->X, so xlen should equal total_z_span
+        assert abs(bb5.xlen - total_z_span) < TOL, \
+            f"X length after rotation: expected {total_z_span:.4f}, got {bb5.xlen:.4f}"
     
-        print(f"BoundingBox: xlen={bb.xlen:.6f}, ylen={bb.ylen:.6f}, zlen={bb.zlen:.6f}")
-        print(f"Expected: xlen≈{expected_xlen:.6f}, ylen≈{expected_ylen:.6f}, zlen≈{expected_zlen:.6f}")
-        print(f"Volume: {solid.Volume():.6f}")
-        print(f"cy_offset: {cy_offset:.6f}")
+        # Y extent should be the diameter of the large cylinder (largest)
+        assert abs(bb5.ylen - large_d) < TOL, \
+            f"Y length after rotation: expected {large_d:.4f}, got {bb5.ylen:.4f}"
     
-        # X extent: from -h1/2 to h1/2 + h3 (large cyl center at 0, extends ±h1/2 in old Z → new X)
-        # Plus third cylinder adds from h1/2 to h1/2+h3
-        assert abs(bb.xlen - (h1 + h3)) < TOL, f"X length expected {h1+h3:.4f}, got {bb.xlen:.4f}"
+        # Z extent after rotation: original X extent = large_d (largest cylinder dominates)
+        assert abs(bb5.zlen - large_d) < TOL, \
+            f"Z length after rotation: expected {large_d:.4f}, got {bb5.zlen:.4f}"
     
-        # Y extent: dominated by large cylinder diameter
-        assert abs(bb.ylen - d1) < TOL, f"Y length expected {d1:.4f}, got {bb.ylen:.4f}"
-    
-        # Z extent: dominated by large cylinder diameter (after rotation, old X → new Z)
-        assert abs(bb.zlen - d1) < TOL, f"Z length expected {d1:.4f}, got {bb.zlen:.4f}"
-    
-        # Volume check: sum of three cylinders minus overlaps
-        # Large cylinder volume
-        vol_large = math.pi * r1**2 * h1
-        # Second cylinder volume (fully outside large cyl top face)
-        vol_second = math.pi * r2**2 * h2
-        # Third cylinder volume (fully outside large cyl top face, inside second for h2 portion)
-        vol_third = math.pi * r3**2 * h3
-        # Overlap: third cylinder overlaps with second cylinder for height h2
-        vol_overlap_23 = math.pi * r3**2 * h2  # third is inside second for h2 height
-        expected_vol = vol_large + vol_second + vol_third - vol_overlap_23
-        print(f"Expected volume: {expected_vol:.6f}")
-        assert abs(solid.Volume() - expected_vol) / expected_vol < 0.05, \
-            f"Volume expected ~{expected_vol:.4f}, got {solid.Volume():.4f}"
-    
-        # Check cylindrical faces exist (at least 3 for the three cylinders)
-        cyl_faces = assembly.faces("%Cylinder").size()
-        print(f"Cylindrical faces: {cyl_faces}")
+        # Check cylindrical faces exist (at least 3 for 3 cylinders)
+        cyl_faces = result.faces("%Cylinder").size()
+        print(f"[Final] Cylindrical faces: {cyl_faces}")
         assert cyl_faces >= 3, f"Expected at least 3 cylindrical faces, got {cyl_faces}"
     
-        # Check the assembly has exactly 1 solid
-        n_solids = assembly.solids().size()
-        assert n_solids == 1, f"Expected 1 solid, got {n_solids}"
+        # Check the assembly has reasonable face count (union of 3 cylinders)
+        total_faces = result.faces().size()
+        print(f"[Final] Total faces: {total_faces}")
+        assert total_faces >= 7, f"Expected at least 7 faces, got {total_faces}"
     
-        return assembly
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00670268/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00670268/gpt_generated.stl')

@@ -11,91 +11,104 @@ def create_cad()-> cq.Workplane:
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        diameter = 1.27949
-        radius = diameter / 2.0          # 0.639745
+        cyl_diameter = 1.27949
+        cyl_radius = cyl_diameter / 2.0  # 0.639745
+        cyl_height = 0.1  # thin disc; no height specified in prompt
         rect_length = 0.787604
         rect_width = 0.506095
-        height = 0.5                     # reasonable height for the cylinder
     
-        # --- Step 1: Create the base cylinder ---
-        result = cq.Workplane("XY").cylinder(height, radius)
+        # --- Step 1: Create the cylinder ---
+        result = cq.Workplane("XY").cylinder(cyl_height, cyl_radius)
     
-        # --- Step 2: Cut a rectangular slot through the center of the cylinder ---
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+        expected_vol = math.pi * cyl_radius**2 * cyl_height
+        face_count = result.faces().size()
+        print(f"[Step 1 - Cylinder] BoundingBox: x={bb.xlen:.5f}, y={bb.ylen:.5f}, z={bb.zlen:.5f}")
+        print(f"[Step 1 - Cylinder] Expected BBox: x={cyl_diameter:.5f}, y={cyl_diameter:.5f}, z={cyl_height:.5f}")
+        print(f"[Step 1 - Cylinder] Volume: {vol:.6f}, Expected: {expected_vol:.6f}")
+        print(f"[Step 1 - Cylinder] Face count: {face_count} (expected 3: top, bottom, curved)")
+        print(f"[Step 1 - Cylinder] {'PASS' if abs(bb.xlen - cyl_diameter) < 0.001 and abs(bb.ylen - cyl_diameter) < 0.001 and abs(bb.zlen - cyl_height) < 0.001 else 'MISMATCH: cylinder dimensions wrong'}")
+    
+        # --- Step 2: Cut rectangular hole through the center ---
         result = (
             result
-            .faces(">Z")
-            .workplane()
+            .faces(">Z").workplane()
             .rect(rect_length, rect_width)
             .cutThruAll()
         )
     
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        vol2 = result.val().Volume()
+        rect_vol = rect_length * rect_width * cyl_height
+        expected_vol2 = expected_vol - rect_vol
+        face_count2 = result.faces().size()
+        cyl_faces = result.faces("%Cylinder").size()
+        plane_faces = result.faces("%Plane").size()
+        print(f"[Step 2 - Rect Cut] BoundingBox: x={bb2.xlen:.5f}, y={bb2.ylen:.5f}, z={bb2.zlen:.5f}")
+        print(f"[Step 2 - Rect Cut] Volume: {vol2:.6f}, Expected ~{expected_vol2:.6f}")
+        print(f"[Step 2 - Rect Cut] Total faces: {face_count2}")
+        print(f"[Step 2 - Rect Cut] Cylindrical faces: {cyl_faces} (expected 1)")
+        print(f"[Step 2 - Rect Cut] Planar faces: {plane_faces} (expected: 2 top/bottom + 4 rect walls = 6)")
+        # Check bounding box unchanged (cut doesn't change outer bounds)
+        print(f"[Step 2 - Rect Cut] BBox X: {'PASS' if abs(bb2.xlen - cyl_diameter) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Rect Cut] BBox Y: {'PASS' if abs(bb2.ylen - cyl_diameter) < 0.001 else 'MISMATCH'}")
+        print(f"[Step 2 - Rect Cut] BBox Z: {'PASS' if abs(bb2.zlen - cyl_height) < 0.001 else 'MISMATCH'}")
+    
         # --- Final object verification ---
         TOL = 0.001
     
-        # Check bounding box
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - diameter) < TOL, f"X bounding box: expected {diameter}, got {bb.xlen}"
-        assert abs(bb.ylen - diameter) < TOL, f"Y bounding box: expected {diameter}, got {bb.ylen}"
-        assert abs(bb.zlen - height) < TOL, f"Z bounding box: expected {height}, got {bb.zlen}"
+        # Bounding box should still match cylinder outer dimensions
+        bb_final = result.val().BoundingBox()
+        assert abs(bb_final.xlen - cyl_diameter) < TOL, \
+            f"BBox X: expected {cyl_diameter:.5f}, got {bb_final.xlen:.5f}"
+        assert abs(bb_final.ylen - cyl_diameter) < TOL, \
+            f"BBox Y: expected {cyl_diameter:.5f}, got {bb_final.ylen:.5f}"
+        assert abs(bb_final.zlen - cyl_height) < TOL, \
+            f"BBox Z: expected {cyl_height:.5f}, got {bb_final.zlen:.5f}"
     
-        # Check volume: cylinder volume minus rectangular prism volume
-        cyl_vol = math.pi * radius**2 * height
-        rect_vol = rect_length * rect_width * height
-        expected_vol = cyl_vol - rect_vol
-        actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
-            f"Volume: expected ~{expected_vol:.6f}, got {actual_vol:.6f}"
+        # Volume: cylinder minus rectangle cutout
+        vol_final = result.val().Volume()
+        expected_vol_final = math.pi * cyl_radius**2 * cyl_height - rect_length * rect_width * cyl_height
+        assert abs(vol_final - expected_vol_final) / expected_vol_final < 0.02, \
+            f"Volume: expected ~{expected_vol_final:.6f}, got {vol_final:.6f}"
     
-        # Check that the rectangular cutout exists by verifying interior points are outside the solid
-        solid = result.val()
-        # Center of the solid should be empty (inside the rectangular cut)
-        center_point = (0, 0, 0)
-        assert not solid.isInside(center_point), \
-            f"Center point should be outside (inside the rectangular cut), but isInside returned True"
+        # Should have exactly 1 cylindrical face (outer curved surface)
+        assert result.faces("%Cylinder").size() == 1, \
+            f"Cylindrical faces: expected 1, got {result.faces('%Cylinder').size()}"
     
-        # A point inside the cylinder but outside the rectangle should be inside the solid
-        # Point near the edge of cylinder, away from rectangle
-        test_point = (radius * 0.8, 0, 0)  # along X axis, inside cylinder but outside rect (rect_width/2 = 0.253)
-        # rect_width/2 = 0.253, so y=0 and x=0.511 is outside the rect (rect_length/2 = 0.394)
-        # Actually x=0.511 > rect_length/2=0.394, so this point IS outside the rectangle
-        assert solid.isInside(test_point), \
-            f"Point {test_point} should be inside the solid (cylinder minus rectangle)"
+        # Should have planar faces: 2 annular top/bottom + 4 rectangle walls = 6
+        assert result.faces("%Plane").size() == 6, \
+            f"Planar faces: expected 6, got {result.faces('%Plane').size()}"
     
-        # Check face counts: cylinder has top, bottom (2 planar faces split by rectangle),
-        # curved cylindrical face, and rectangular cut walls (2 long + 2 short sides)
-        # The rectangular cut creates additional faces
-        num_faces = result.faces().size()
-        assert num_faces >= 6, f"Expected at least 6 faces, got {num_faces}"
+        # Rectangle fits inside cylinder: rect half-diagonal < cylinder radius
+        rect_half_diag = math.sqrt((rect_length/2)**2 + (rect_width/2)**2)
+        assert rect_half_diag < cyl_radius, \
+            f"Rectangle half-diagonal {rect_half_diag:.5f} exceeds cylinder radius {cyl_radius:.5f}"
     
-        # Check cylindrical faces exist (the curved surface of the cylinder)
-        cyl_faces = result.faces("%Cylinder").size()
-        assert cyl_faces >= 1, f"Expected at least 1 cylindrical face, got {cyl_faces}"
+        # Center of mass should be at origin (symmetric cut)
+        com = cq.Shape.centerOfMass(result.val())
+        assert abs(com.x) < TOL, f"Center of mass X: expected 0, got {com.x:.5f}"
+        assert abs(com.y) < TOL, f"Center of mass Y: expected 0, got {com.y:.5f}"
+        assert abs(com.z) < TOL, f"Center of mass Z: expected 0, got {com.z:.5f}"
     
-        # Check planar faces exist
-        planar_faces = result.faces("%Plane").size()
-        assert planar_faces >= 4, f"Expected at least 4 planar faces, got {planar_faces}"
+        # Verify the rectangular hole exists: a point at center should be outside the solid
+        center_point = (0.0, 0.0, 0.0)
+        assert not result.val().isInside(center_point), \
+            f"Center point should be outside (inside the rectangular hole), but isInside returned True"
     
-        # Verify the rectangular cut dimensions by checking faces intersected by a vertical line
-        # A line through the center should intersect the top and bottom faces (not blocked by solid)
-        faces_hit = solid.facesIntersectedByLine((0, 0, -1), (0, 0, 1))
-        # Since center is cut out, the line through center hits the cut walls or nothing
-        # Let's check a line through a solid region
-        faces_hit_solid = solid.facesIntersectedByLine((radius * 0.8, 0, -1), (0, 0, 1))
-        assert len(faces_hit_solid) >= 2, \
-            f"Line through solid region should hit at least 2 faces (top and bottom), got {len(faces_hit_solid)}"
+        # A point on the cylinder body (outside rect, inside cylinder) should be inside
+        body_point = (cyl_radius * 0.8, 0.0, 0.0)  # along X, outside rect width/2
+        assert result.val().isInside(body_point), \
+            f"Body point {body_point} should be inside the solid, but isInside returned False"
     
-        print(f"All assertions passed!")
-        print(f"Cylinder diameter: {diameter}, radius: {radius}")
-        print(f"Rectangle: {rect_length} x {rect_width}")
-        print(f"Height: {height}")
-        print(f"Volume: {actual_vol:.6f} (expected: {expected_vol:.6f})")
-        print(f"Number of faces: {num_faces}")
-        print(f"Cylindrical faces: {cyl_faces}, Planar faces: {planar_faces}")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_detailed_2/generation_20260227_130041/generated_models/00039227/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_detailed_22/generation_20260226_181347/generated_models/00039227/gpt_generated.stl')

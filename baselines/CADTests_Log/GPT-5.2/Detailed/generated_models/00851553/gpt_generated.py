@@ -4,89 +4,124 @@ import numpy as np
 import cadquery as cq
 
 def create_cad()-> cq.Workplane:
-    import sys, os
     import math
-    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
-        # --- Parameters (units as provided) ---
-        top_L = 1.05974
-        top_W = 0.362338
-        top_H = top_W  # extrude depth equal to width
+        # --- Parameters (from prompt) ---
+        L_top = 1.05974
+        W_top = 0.362338
+        H_top = W_top
     
-        pocket_L = 0.954546
-        pocket_W = 0.261039
-        pocket_D = 0.314632
+        L_cut = 0.954546
+        W_cut = 0.261039
+        D_cut = 0.314632
     
-        leg_L = 0.041039   # along X (length direction)
-        leg_W = 0.136796   # along Y (width direction)
-        leg_H = 0.314632   # along Z (height downward from underside)
+        L_leg = 0.041039
+        W_leg = 0.136796
+        H_leg = 0.314632
     
-        rod_D = 0.108522
-        rod_R = rod_D / 2.0
+        D_rod = 0.108522
+        R_rod = D_rod / 2.0
     
-        # Place rod near the bottom of legs (a bit above the very bottom)
-        rod_z_from_leg_bottom = rod_R + 0.01  # small clearance
-        rod_center_z = -(top_H / 2.0 + leg_H) + rod_z_from_leg_bottom
+        # Derived placements
+        x_leg_center_offset = (L_top / 2.0) - (L_leg / 2.0)
+        rod_len = (L_top - 2.0 * L_leg)
     
-        # Leg centers in X: near left/right ends, centered in Y
-        leg_center_x_offset = (top_L / 2.0) - (leg_L / 2.0)
-        left_leg_center = (-leg_center_x_offset, 0.0)
-        right_leg_center = (leg_center_x_offset, 0.0)
+        z_leg_bottom = -H_top / 2.0 - H_leg
+        rod_z = z_leg_bottom + 0.25 * H_leg  # near bottom end
     
-        # Rod length equals distance between inner faces of legs (span between legs)
-        inner_face_span = (right_leg_center[0] - leg_L / 2.0) - (left_leg_center[0] + leg_L / 2.0)
-        rod_length = inner_face_span
+        # --- Step 1: Upper part (bench top) ---
+        result = cq.Workplane("XY").box(L_top, W_top, H_top, centered=True)
     
-        # Rod center X is midway between inner faces (which is 0 with symmetric placement)
-        rod_center_x = 0.0
+        # --- Debug: Step 1 ---
+        bb = result.val().BoundingBox()
+        print("[Step 1 - Top] BoundingBox (x,y,z): "
+              f"{bb.xlen:.6f}, {bb.ylen:.6f}, {bb.zlen:.6f} | expected: {L_top}, {W_top}, {H_top}")
+        print(f"[Step 1 - Top] Volume: {result.val().Volume():.9f} | expected: {L_top*W_top*H_top:.9f}")
+        print(f"[Step 1 - Top] Faces: {result.faces().size()} | expected: 6")
+        print(f"[Step 1 - Top] "
+              f"{'PASS' if abs(bb.xlen-L_top)<1e-6 and abs(bb.ylen-W_top)<1e-6 and abs(bb.zlen-H_top)<1e-6 else 'MISMATCH: top dims'}")
     
-        # --- Build benchtop ---
-        top = cq.Workplane("XY").box(top_L, top_W, top_H, centered=True)
-    
-        # Hollow pocket from the top face downward
-        top = (
-            top.faces(">Z")
-            .workplane(centerOption="CenterOfMass")
-            .rect(pocket_L, pocket_W)
-            .cutBlind(-pocket_D)
+        # --- Step 2: Pocket cut (hollow inside) ---
+        result = (
+            result
+            .faces(">Z").workplane(centerOption="CenterOfMass")
+            .rect(L_cut, W_cut)
+            .cutBlind(-D_cut)
         )
     
-        # --- Build legs (as separate solids, then union) ---
-        # Legs extend downward from underside of top: center at z = -(top_H/2 + leg_H/2)
-        leg_center_z = -(top_H / 2.0 + leg_H / 2.0)
+        # --- Debug: Step 2 ---
+        bb = result.val().BoundingBox()
+        expected_vol_step2 = L_top * W_top * H_top - (L_cut * W_cut * D_cut)
+        print("[Step 2 - Pocket] BoundingBox (x,y,z): "
+              f"{bb.xlen:.6f}, {bb.ylen:.6f}, {bb.zlen:.6f} | expected unchanged outer: {L_top}, {W_top}, {H_top}")
+        print(f"[Step 2 - Pocket] Volume: {result.val().Volume():.9f} | expected: {expected_vol_step2:.9f}")
+        print(f"[Step 2 - Pocket] Faces: {result.faces().size()} | (should be > 6 due to interior faces)")
+        print(f"[Step 2 - Pocket] Cylindrical faces: {result.faces('%Cylinder').size()} | expected: 0")
+        print(f"[Step 2 - Pocket] "
+              f"{'PASS' if abs(result.val().Volume()-expected_vol_step2)/expected_vol_step2 < 1e-3 else 'MISMATCH: pocket volume'}")
     
-        left_leg = (
-            cq.Workplane("XY")
-            .center(left_leg_center[0], left_leg_center[1])
-            .box(leg_L, leg_W, leg_H, centered=True)
-            .translate((0, 0, leg_center_z))
-        )
+        # --- Step 3: Add legs ---
+        z_leg_center = -H_top/2.0 - H_leg/2.0
+        left_leg = cq.Workplane("XY").box(L_leg, W_leg, H_leg, centered=True).translate((-x_leg_center_offset, 0, z_leg_center))
+        right_leg = cq.Workplane("XY").box(L_leg, W_leg, H_leg, centered=True).translate((x_leg_center_offset, 0, z_leg_center))
+        result = result.union(left_leg).union(right_leg)
     
-        right_leg = (
-            cq.Workplane("XY")
-            .center(right_leg_center[0], right_leg_center[1])
-            .box(leg_L, leg_W, leg_H, centered=True)
-            .translate((0, 0, leg_center_z))
-        )
+        # --- Debug: Step 3 ---
+        bb = result.val().BoundingBox()
+        expected_z = H_top + H_leg
+        expected_vol_step3 = expected_vol_step2 + 2.0 * (L_leg * W_leg * H_leg)
+        print("[Step 3 - Legs] BoundingBox (x,y,z): "
+              f"{bb.xlen:.6f}, {bb.ylen:.6f}, {bb.zlen:.6f} | expected z ~= {expected_z}")
+        print(f"[Step 3 - Legs] Volume: {result.val().Volume():.9f} | expected approx: {expected_vol_step3:.9f}")
+        print(f"[Step 3 - Legs] Faces: {result.faces().size()} | (increases from Step 2)")
+        print(f"[Step 3 - Legs] "
+              f"{'PASS' if abs(bb.zlen-expected_z)<1e-6 else 'MISMATCH: overall height after legs'}")
     
-        bench = top.union(left_leg).union(right_leg)
-    
-        # --- Rod connecting legs near their bottom ends ---
-        # Cylinder axis along X (length direction)
+        # --- Step 4: Rod connecting legs ---
+        # Build rod explicitly along global X axis so Y extent is only the diameter.
         rod = (
-            cq.Workplane("YZ", origin=(rod_center_x, 0, rod_center_z))
-            .circle(rod_R)
-            .extrude(rod_length, both=True)  # symmetric about origin along +X/-X
+            cq.Workplane("XY")
+            .cylinder(rod_len, R_rod, direct=(1, 0, 0))
+            .translate((0, 0, rod_z))
         )
+        result = result.union(rod)
     
-        bench = bench.union(rod)
+        # --- Debug: Step 4 ---
+        bb = result.val().BoundingBox()
+        cyl_faces = result.faces("%Cylinder").size()
+        print("[Step 4 - Rod] BoundingBox (x,y,z): "
+              f"{bb.xlen:.6f}, {bb.ylen:.6f}, {bb.zlen:.6f} | expected y ~= {W_top} (top dominates)")
+        print(f"[Step 4 - Rod] Cylindrical faces: {cyl_faces} | expected: >= 1")
+        print(f"[Step 4 - Rod] Volume: {result.val().Volume():.9f}")
+        print(f"[Step 4 - Rod] "
+              f"{'PASS' if (cyl_faces >= 1 and bb.ylen <= W_top + 1e-6) else 'MISMATCH: rod orientation/overall Y'}")
     
-        return bench
+        # --- Final object verification ---
+        bb = result.val().BoundingBox()
+        vol = result.val().Volume()
+    
+        assert abs(bb.xlen - L_top) < 1e-5, f"Overall X length expected {L_top}, got {bb.xlen}"
+        assert abs(bb.ylen - W_top) < 1e-5, f"Overall Y width expected {W_top}, got {bb.ylen}"
+        assert abs(bb.zlen - (H_top + H_leg)) < 1e-5, f"Overall Z height expected {H_top + H_leg}, got {bb.zlen}"
+    
+        rod_vol = math.pi * (R_rod ** 2) * rod_len
+        expected_total = expected_vol_step3 + rod_vol
+    
+        rel_err = abs(vol - expected_total) / expected_total
+        assert rel_err < 0.02, f"Total volume expected ~{expected_total}, got {vol} (rel err {rel_err:.4f})"
+    
+        cyl_faces = result.faces("%Cylinder").size()
+        assert cyl_faces >= 1, f"Expected >=1 cylindrical face from rod, got {cyl_faces}"
+    
+        solid_count = result.solids().size()
+        assert solid_count == 1, f"Expected 1 solid, got {solid_count}"
+    
+        return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/gpt52_react_cad_detailed/generation_20260225_155749/generated_models/00851553/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/gpt_print_detailed_22/generation_20260226_181709/generated_models/00851553/gpt_generated.stl')

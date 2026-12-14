@@ -6,119 +6,183 @@ import cadquery as cq
 def create_cad()-> cq.Workplane:
     import sys, os
     import math
+    import numpy as np
     import cadquery as cq
     
     def create_cad() -> cq.Workplane:
         # --- Parameters ---
-        base_width  = 100.0   # total width of base step
-        base_height = 30.0    # height of base step
-        top_width   = 60.0    # width of top step (centered on base)
-        top_height  = 40.0    # height of top step
-        depth       = 80.0    # extrusion depth (Y direction)
+        # Base rectangle (bottom step): width x height
+        base_w = 80.0   # width in X
+        base_h = 20.0   # height in Z
+        # Top rectangle (second step): width x height
+        top_w  = 50.0   # width in X (centered on base)
+        top_h  = 20.0   # height in Z
+        # Extrusion depth (Y direction)
+        depth  = 60.0
     
-        # Derived
-        top_left_x  = (base_width - top_width) / 2.0   # = 20
-        top_right_x = top_left_x + top_width            # = 80
-        total_height = base_height + top_height          # = 70
+        # The profile is drawn in the XZ plane (using XZ workplane)
+        # Profile shape (viewed from the side):
+        #
+        #   |<-- top_w=50 -->|
+        #   +----------------+   <- z = base_h + top_h = 40
+        #   |                |
+        #   |   top step     |   height = top_h = 20
+        #   |                |
+        #   +----+      +----+   <- z = base_h = 20
+        #        |      |
+        #   +----+------+----+   <- z = 0
+        #   |                |
+        #   |   base step    |   height = base_h = 20
+        #   |                |
+        #   +----------------+   <- z = 0
+        #   |<--- base_w=80 -->|
+        #
+        # The top step is centered on the base.
+        # Coordinates (X, Z):
+        #   Start at bottom-left of base: (-base_w/2, 0)
+        #   Go clockwise around the profile.
     
-        # --- Step 1: Draw the two-step side profile in XY plane ---
-        # Profile vertices (counter-clockwise):
-        # (0,0) -> (100,0) -> (100,30) -> (80,30) -> (80,70) -> (20,70) -> (20,30) -> (0,30) -> close
+        bx = base_w / 2   # 40
+        tx = top_w  / 2   # 25
+    
+        # Profile vertices (X, Z) going counter-clockwise (for correct normal):
+        # Bottom-left -> bottom-right -> step-right-bottom -> step-right-top ->
+        # top-right -> top-left -> step-left-top -> step-left-bottom -> back to start
+        profile_pts = [
+            (-bx,  0),           # 0: bottom-left of base
+            ( bx,  0),           # 1: bottom-right of base
+            ( bx,  base_h),      # 2: right side, top of base / bottom of step notch
+            ( tx,  base_h),      # 3: right inner corner (step)
+            ( tx,  base_h + top_h),  # 4: top-right of top step
+            (-tx,  base_h + top_h),  # 5: top-left of top step
+            (-tx,  base_h),      # 6: left inner corner (step)
+            (-bx,  base_h),      # 7: left side, top of base / bottom of step notch
+        ]
+    
+        # --- Step 1: Build the 2D profile as a closed wire in the XZ plane ---
+        # We use the XZ workplane so X stays X and Z becomes the "up" direction
+        # In XZ workplane: horizontal = X, vertical = Z (mapped to Y in sketch coords)
+        # We'll draw in XY of the workplane (which maps to XZ in 3D)
+    
         profile = (
-            cq.Workplane("XY")
-            .moveTo(0, 0)
-            .lineTo(base_width, 0)
-            .lineTo(base_width, base_height)
-            .lineTo(top_right_x, base_height)
-            .lineTo(top_right_x, total_height)
-            .lineTo(top_left_x, total_height)
-            .lineTo(top_left_x, base_height)
-            .lineTo(0, base_height)
+            cq.Workplane("XZ")
+            .moveTo(profile_pts[0][0], profile_pts[0][1])
+            .lineTo(profile_pts[1][0], profile_pts[1][1])
+            .lineTo(profile_pts[2][0], profile_pts[2][1])
+            .lineTo(profile_pts[3][0], profile_pts[3][1])
+            .lineTo(profile_pts[4][0], profile_pts[4][1])
+            .lineTo(profile_pts[5][0], profile_pts[5][1])
+            .lineTo(profile_pts[6][0], profile_pts[6][1])
+            .lineTo(profile_pts[7][0], profile_pts[7][1])
             .close()
         )
     
-        # --- Step 2: Extrude the profile in Z direction ---
+        # --- Debug: Step 1 ---
+        wire = profile.val()
+        bb1 = wire.BoundingBox()
+        print(f"[Step 1 - Profile Wire] BoundingBox: x={bb1.xlen:.2f}, y={bb1.ylen:.2f}, z={bb1.zlen:.2f}")
+        print(f"[Step 1 - Profile Wire] Expected: xlen={base_w:.1f}, ylen~0, zlen={base_h+top_h:.1f}")
+        print(f"[Step 1 - Profile Wire] xlen PASS={abs(bb1.xlen - base_w) < 0.1}, zlen PASS={abs(bb1.zlen - (base_h+top_h)) < 0.1}")
+        edge_count = profile.edges().size()
+        print(f"[Step 1 - Profile Wire] Edge count: {edge_count} (expected 8)")
+        print(f"[Step 1 - Profile Wire] {'PASS' if edge_count == 8 else 'MISMATCH: edge count wrong'}")
+    
+        # --- Step 2: Extrude the profile along Y axis ---
         result = profile.extrude(depth)
     
+        # --- Debug: Step 2 ---
+        bb2 = result.val().BoundingBox()
+        print(f"\n[Step 2 - Extrude] BoundingBox: x={bb2.xlen:.2f}, y={bb2.ylen:.2f}, z={bb2.zlen:.2f}")
+        print(f"[Step 2 - Extrude] Expected: xlen={base_w:.1f}, ylen={depth:.1f}, zlen={base_h+top_h:.1f}")
+        print(f"[Step 2 - Extrude] xlen {'PASS' if abs(bb2.xlen - base_w) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] ylen {'PASS' if abs(bb2.ylen - depth) < 0.1 else 'MISMATCH'}")
+        print(f"[Step 2 - Extrude] zlen {'PASS' if abs(bb2.zlen - (base_h+top_h)) < 0.1 else 'MISMATCH'}")
+    
+        # Volume: profile area * depth
+        # Profile area = base rectangle + top rectangle
+        base_area = base_w * base_h
+        top_area  = top_w  * top_h
+        profile_area = base_area + top_area
+        expected_vol = profile_area * depth
+        actual_vol = result.val().Volume()
+        print(f"[Step 2 - Extrude] Volume: {actual_vol:.2f} (expected {expected_vol:.2f})")
+        print(f"[Step 2 - Extrude] Volume {'PASS' if abs(actual_vol - expected_vol) / expected_vol < 0.01 else 'MISMATCH'}")
+    
+        face_count = result.faces().size()
+        print(f"[Step 2 - Extrude] Face count: {face_count}")
+        # The L-shaped profile extruded gives:
+        # 2 end faces (front/back) + perimeter faces
+        # Perimeter has 8 edges -> 8 side faces + 2 end faces = 10 total
+        print(f"[Step 2 - Extrude] Expected ~10 faces (8 sides + 2 ends)")
+        print(f"[Step 2 - Extrude] {'PASS' if face_count == 10 else 'MISMATCH: face count'}")
+    
         # --- Final object verification ---
-        TOL = 0.01
+        TOL = 0.1
+        bb = result.val().BoundingBox()
     
         # Bounding box checks
-        bb = result.val().BoundingBox()
-        assert abs(bb.xlen - base_width) < TOL, \
-            f"X length: expected {base_width}, got {bb.xlen}"
-        assert abs(bb.ylen - total_height) < TOL, \
-            f"Y length (height): expected {total_height}, got {bb.ylen}"
-        assert abs(bb.zlen - depth) < TOL, \
-            f"Z length (depth): expected {depth}, got {bb.zlen}"
+        assert abs(bb.xlen - base_w) < TOL, \
+            f"X extent: expected {base_w}, got {bb.xlen:.4f}"
+        assert abs(bb.ylen - depth) < TOL, \
+            f"Y extent (depth): expected {depth}, got {bb.ylen:.4f}"
+        assert abs(bb.zlen - (base_h + top_h)) < TOL, \
+            f"Z extent (total height): expected {base_h+top_h}, got {bb.zlen:.4f}"
     
-        # Bounding box origin checks
-        assert abs(bb.xmin - 0) < TOL, f"xmin: expected 0, got {bb.xmin}"
-        assert abs(bb.ymin - 0) < TOL, f"ymin: expected 0, got {bb.ymin}"
-        assert abs(bb.zmin - 0) < TOL, f"zmin: expected 0, got {bb.zmin}"
+        # Symmetry: centered on X=0
+        assert abs(bb.xmin + bb.xmax) < TOL, \
+            f"X symmetry: xmin+xmax should be ~0, got {bb.xmin+bb.xmax:.4f}"
     
-        # Volume check:
-        # Base block: 100 x 30 x 80 = 240000
-        # Top block:   60 x 40 x 80 = 192000
-        # Total = 432000
-        base_vol = base_width * base_height * depth
-        top_vol  = top_width  * top_height  * depth
-        expected_vol = base_vol + top_vol
+        # Bottom at Z=0
+        assert abs(bb.zmin) < TOL, \
+            f"Z bottom: expected 0, got {bb.zmin:.4f}"
+    
+        # Volume check
+        expected_vol = (base_w * base_h + top_w * top_h) * depth
         actual_vol = result.val().Volume()
-        assert abs(actual_vol - expected_vol) / expected_vol < 0.001, \
-            f"Volume: expected {expected_vol:.1f}, got {actual_vol:.1f}"
+        assert abs(actual_vol - expected_vol) / expected_vol < 0.01, \
+            f"Volume: expected {expected_vol:.2f}, got {actual_vol:.2f}"
     
-        # Face count check:
-        # The two-step pedestal extruded from an 8-vertex polygon should have:
-        # 2 end faces (front/back) + 8 side faces = 10 planar faces total
-        face_count = result.faces().size()
-        assert face_count == 10, \
-            f"Face count: expected 10, got {face_count}"
+        # Face count: 10 faces for an L-shaped extrusion
+        fc = result.faces().size()
+        assert fc == 10, f"Face count: expected 10, got {fc}"
     
-        # All faces should be planar (no cylinders)
-        planar_count = result.faces("%Plane").size()
-        assert planar_count == 10, \
-            f"Planar face count: expected 10, got {planar_count}"
+        # Two planar end faces (front and back, perpendicular to Y)
+        y_faces = result.faces("|Y").size()
+        assert y_faces == 2, f"Y-parallel faces (end caps): expected 2, got {y_faces}"
     
-        # Check the bottom face is at y=0 (min Y)
-        bottom_faces = result.faces("<Y").size()
-        assert bottom_faces >= 1, f"Expected at least 1 bottom face, got {bottom_faces}"
+        # Check that the top step is narrower than the base
+        # The top face (at max Z) should have width = top_w
+        top_face_bb = result.faces(">Z").val().BoundingBox()
+        assert abs(top_face_bb.xlen - top_w) < TOL, \
+            f"Top face width: expected {top_w}, got {top_face_bb.xlen:.4f}"
     
-        # Check top face is at y = total_height = 70
-        top_faces = result.faces(">Y").size()
-        assert top_faces >= 1, f"Expected at least 1 top face, got {top_faces}"
+        # Check that the bottom face (at min Z) has width = base_w
+        bot_face_bb = result.faces("<Z").val().BoundingBox()
+        assert abs(bot_face_bb.xlen - base_w) < TOL, \
+            f"Bottom face width: expected {base_w}, got {bot_face_bb.xlen:.4f}"
     
-        # Verify the step geometry: a point inside the base but outside the top step
-        # should be inside the solid
-        # Point in base region (outside top step X range) at mid-depth
-        base_only_point = (5, 15, depth / 2)   # x=5 is in base but not top step
-        assert result.val().isInside(base_only_point), \
-            f"Point {base_only_point} should be inside the base region"
+        # The step faces (horizontal ledges) should be at Z = base_h
+        # These are faces with normal in +Z or -Z direction at intermediate Z
+        # Check there are planar faces at z = base_h (the step ledges)
+        solid = result.val()
+        step_z = base_h
+        # A point on the left ledge (between base and top step)
+        left_ledge_pt  = cq.Vector(-(bx + tx)/2, 0, step_z)
+        right_ledge_pt = cq.Vector( (bx + tx)/2, 0, step_z)
+        # These points should be on the surface (inside or on boundary)
+        # Check that the solid contains points just below the ledge
+        pt_below_left  = (-(bx + tx)/2, 0, step_z - 1)
+        pt_above_left  = (-(bx + tx)/2, 0, step_z + 1)
+        assert solid.isInside(pt_below_left), \
+            f"Point below left ledge should be inside solid: {pt_below_left}"
+        assert not solid.isInside(pt_above_left), \
+            f"Point above left ledge (outside top step) should NOT be inside solid: {pt_above_left}"
     
-        # Point in top step region should also be inside
-        top_step_point = (50, base_height + 20, depth / 2)  # center of top step
-        assert result.val().isInside(top_step_point), \
-            f"Point {top_step_point} should be inside the top step region"
-    
-        # Point above the top step should be outside
-        above_point = (50, total_height + 10, depth / 2)
-        assert not result.val().isInside(above_point), \
-            f"Point {above_point} should be outside (above top step)"
-    
-        # Point in the "notch" region (beside top step, above base) should be outside
-        notch_point = (5, base_height + 10, depth / 2)  # x=5 is beside top step, above base
-        assert not result.val().isInside(notch_point), \
-            f"Point {notch_point} should be outside (notch region beside top step)"
-    
-        print(f"All assertions passed!")
-        print(f"  Bounding box: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
-        print(f"  Volume: {actual_vol:.1f} mm³ (expected {expected_vol:.1f})")
-        print(f"  Face count: {face_count}")
-    
+        print("\n[Final Verification] All assertions PASSED.")
         return result
     
     final_result = create_cad()
     return final_result
 
 final_result = create_cad()
-cq.exporters.export(final_result, 'experiments/claude_react_cadtests_final_abstract_2/generation_20260227_130157/generated_models/00671873/gpt_generated.stl')
+cq.exporters.export(final_result, 'experiments/claude_react_cadtests_print_abstract_22/generation_20260226_181424/generated_models/00671873/gpt_generated.stl')
