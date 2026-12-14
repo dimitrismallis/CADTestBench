@@ -22,7 +22,6 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
-- **[Dec 2026]** CADTestBench **v1.0**, the version reported in the paper, is tagged on GitHub and on Hugging Face. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
 
 ## CADTestBench
@@ -52,18 +51,13 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 
 ### Versions
 
-CADTestBench is versioned, so a result can name the exact tests it was computed on. Each version is a tag on this repository and on the [Hugging Face dataset](https://huggingface.co/datasets/dimitrismallis/CADTestBench), with the same name in both. Later fixes to tests or prompts get a new version, and earlier versions stay available under their tags.
+Each version is a tag with the same name on this repository and on the [Hugging Face dataset](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Later fixes to tests or prompts get a new version; earlier versions stay available under their tags.
 
 | Version | Code | Dataset | Notes |
 |---|---|---|---|
 | **v1.0** | [`v1.0`](https://github.com/dimitrismallis/CADTestBench/tree/v1.0) | [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0) | The version reported in the paper. |
 
-`cadtestbench evaluate` uses the latest version on Hugging Face, currently v1.0. To load a specific version yourself, pass its tag as `revision`:
-
-```python
-from datasets import load_dataset
-cadtests = load_dataset("dimitrismallis/CADTestBench", "cadtests", split="detailed", revision="v1.0")
-```
+`cadtestbench evaluate` uses the latest version, currently v1.0. To load a specific version, pass its tag as `revision` to `load_dataset`.
 
 ## Installation
 
