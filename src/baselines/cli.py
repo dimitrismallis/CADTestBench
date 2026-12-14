@@ -1,4 +1,4 @@
-"""`cadtestbench-generate`: run a code-generating baseline on the CADTestBench prompts."""
+"""`cadtestbench generate`: run a code-generating baseline on the CADTestBench prompts."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ DEFAULT_DATASET = "dimitrismallis/CADTestBench"
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cadtestbench-generate",
+        prog="cadtestbench generate",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Generate CadQuery code for every prompt of a split with one of the paper's\n"
@@ -28,9 +28,9 @@ Models in the paper: gpt-5.2, claude-sonnet-4-6, deepseek-ai/DeepSeek-V3-0324 an
 Qwen/Qwen3-Coder-480B-A35B-Instruct (the last two through Nebius).
 
 Examples:
-  cadtestbench-generate React gpt-5.2 --partition abstract --limit 3
+  cadtestbench generate React gpt-5.2 --partition abstract --limit 3
   cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
-  cadtestbench-generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
+  cadtestbench generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
         """,
     )
     parser.add_argument("method", choices=METHODS, metavar="METHOD", help="Baseline method, e.g. React.")

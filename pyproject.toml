@@ -37,7 +37,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Regenerate the paper baselines (src/baselines, `cadtestbench-generate`).
+# Regenerate the paper baselines (src/baselines, `cadtestbench generate`).
 baselines = [
     "langchain-core>=1.0",
     "langchain-openai>=1.0",
@@ -52,7 +52,6 @@ dev = [
 
 [project.scripts]
 cadtestbench = "cadtestbench.cli:main"
-cadtestbench-generate = "baselines.cli:main"
 
 [project.urls]
 # TODO: replace YOUR_ORG with the published GitHub org/user before release.

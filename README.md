@@ -22,6 +22,7 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
+- **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
 - **[Dec 2026]** Dataset **v1.1** fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2). `cadtestbench evaluate` now uses v1.1, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
 
@@ -131,23 +132,28 @@ Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 h
 
 ### Regenerate the baselines
 
-[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines of the table: 5-shots, Skilled, ReAct, CADTests and CADTests + Log, with the paper's system prompts and skill files. It reads the prompts from the dataset and writes the same layout as `results/paper_baselines/`, so the output goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and are not included.
+[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines of the table, with the paper's prompts. It reads the prompts from the dataset and writes the same layout as `results/paper_baselines/`, so the output goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and are not included.
 
 ```bash
 pip install -e '.[baselines]'
-export OPENAI_API_KEY=...        # gpt-*
-export ANTHROPIC_API_KEY=...     # claude-*
-export NEBIUS_API_KEY=...        # org/model names, e.g. deepseek-ai/DeepSeek-V3-0324
+cadtestbench generate METHOD MODEL --partition {abstract,detailed}
+```
 
+- `METHOD`: `5-shots`, `Skilled`, `React`, `CADTests` or `CADTests_Log`.
+- `MODEL`: any model name the provider accepts. Names starting with `gpt-` use OpenAI (`OPENAI_API_KEY`), `claude-` uses Anthropic (`ANTHROPIC_API_KEY`), and `org/model` names use Nebius (`NEBIUS_API_KEY`); `--provider` overrides this.
+- Output goes to `runs/<METHOD>/<MODEL>/<Abstract|Detailed>` unless you pass `--out`.
+
+```bash
 # try 3 samples, then score them
-cadtestbench-generate React gpt-5.2 --partition abstract --limit 3
+export OPENAI_API_KEY=...
+cadtestbench generate React gpt-5.2 --partition abstract --limit 3
 cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
 
 # a full split, 4 samples at a time
-cadtestbench-generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
+cadtestbench generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
 ```
 
-Methods are `5-shots`, `Skilled`, `React`, `CADTests` and `CADTests_Log`. The model is any name the provider accepts; the provider is taken from the name, or set with `--provider`. The models of the table:
+The models of the table:
 
 | Planner | Model |
 |---|---|
