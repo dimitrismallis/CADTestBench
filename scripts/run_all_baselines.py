@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate every baseline in baselines/ and print the results table.
+"""Evaluate every baseline in results/paper_baselines/ and print the results table.
 
 Runs ``cadtestbench evaluate`` on the Detailed and Abstract split of each
 baseline, with the command's default settings, and prints IR / RS / PR in the
@@ -23,11 +23,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-BASELINES_ROOT = Path(__file__).resolve().parents[1] / "baselines"
+BASELINES_ROOT = Path(__file__).resolve().parents[1] / "results" / "paper_baselines"
 
 SPLITS = ("Detailed", "Abstract")
 
-# (section, [(method, planner, folder under baselines/)]), in README order.
+# (section, [(method, planner, folder under results/paper_baselines/)]), in README order.
 SECTIONS = [
     ("Train-free baselines", [
         ("CadCodeVerify", "GPT-4.1", "CADCodeVerify"),
@@ -116,7 +116,7 @@ def main() -> int:
     jobs = [(folder, split) for _, rows in SECTIONS for _, _, folder in rows for split in SPLITS]
     missing = [f"{f}/{s}" for f, s in jobs if not (BASELINES_ROOT / f / s / "generated_models").is_dir()]
     if missing:
-        print("Missing baseline folders under baselines/: " + ", ".join(missing), file=sys.stderr)
+        print("Missing baseline folders under results/paper_baselines/: " + ", ".join(missing), file=sys.stderr)
         return 1
 
     print(f"Evaluating {len(jobs)} baseline splits, {args.jobs} at a time …", flush=True)

@@ -41,7 +41,6 @@ NO_CODE_OBSERVATION = (
 
 class ReactMethod:
     name: str = ""
-    default_max_tokens: int = 4096
     # Characters of error (or debug) output passed back to the model.
     observation_limit: int = 2000
 
@@ -58,12 +57,14 @@ class ReactMethod:
         self.provider = provider
         self.model = model
         self.temperature = temperature
-        self.max_tokens = max_tokens if max_tokens is not None else self.default_max_tokens
+        self.max_tokens = max_tokens
         self.timeout = timeout
         self.max_iterations = max_iterations
-        self.client = get_model(
-            provider, model, api_key=api_key, temperature=temperature, max_tokens=self.max_tokens
-        )
+        kwargs: dict[str, Any] = {"api_key": api_key, "temperature": temperature}
+        # Unset: the model's own maximum reply length.
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        self.client = get_model(provider, model, **kwargs)
 
     # What the model is told: defined by each method.
 
@@ -174,7 +175,7 @@ class ReactMethod:
             "provider": self.provider,
             "model": self.model,
             "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.max_tokens or getattr(self.client, "max_tokens", None),
             "timeout": self.timeout,
             "max_iterations": self.max_iterations,
         }

@@ -6,7 +6,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-# Per-sample files. gpt_generated.py and prompt.txt are what baselines/ holds.
+# Per-sample files. gpt_generated.py and prompt.txt are what results/paper_baselines/ holds.
 OUTPUT_PYTHON_FILENAME = "gpt_generated.py"
 OUTPUT_STL_FILENAME = "gpt_generated.stl"
 PROMPT_FILENAME = "prompt.txt"
@@ -30,4 +30,4 @@ class Interrupted(Exception):
 @cache
 def read_skill(name: str) -> str:
     """Read a skill file shipped with the package (``cadquery_skills.md``, ``assert_skill.md``)."""
-    return files("cadtestbench_generation").joinpath("skills", name).read_text(encoding="utf-8")
+    return files("baselines").joinpath("skills", name).read_text(encoding="utf-8")

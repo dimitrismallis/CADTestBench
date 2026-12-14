@@ -41,7 +41,7 @@ class SingleShotMethod:
         self.timeout = timeout
         self.max_tokens = max_tokens
         kwargs: dict[str, Any] = {"api_key": api_key, "temperature": temperature}
-        # Not set for the GPT-5.2 paper runs, which used the provider's default.
+        # Unset: the model's own maximum reply length.
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
         self.client = get_model(provider, model, **kwargs)
@@ -108,7 +108,7 @@ class SingleShotMethod:
             "provider": self.provider,
             "model": self.model,
             "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.max_tokens or getattr(self.client, "max_tokens", None),
             "timeout": self.timeout,
         }
 

@@ -60,7 +60,6 @@ Thought: TERMINATE
 
 class React(ReactMethod):
     name = "React"
-    default_max_tokens = 2000
     observation_limit = 1200
 
     def build_messages(self, prompt: str) -> list[tuple[str, str]]:

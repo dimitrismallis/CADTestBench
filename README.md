@@ -90,11 +90,11 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Paper Baselines
 
-[`baselines/`](baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
+[`results/paper_baselines/`](results/paper_baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `results/paper_baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
 
 ```bash
 # one baseline, one split
-cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
+cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Abstract --partition abstract
 
 # every baseline, both splits; prints the table below
 python scripts/run_all_baselines.py
@@ -131,16 +131,16 @@ Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 h
 
 ### Regenerate the baselines
 
-[`generation/`](generation) holds the code that produced the text-only baselines above (10-shots, Skilled, ReAct, CADTests, CADTests + Log), with the paper's prompts and settings. It writes the same layout as `baselines/`:
+[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines above (10-shots, Skilled, ReAct, CADTests, CADTests + Log), with the paper's prompts and settings. It writes the same layout as `results/paper_baselines/`:
 
 ```bash
-pip install -e . -e ./generation
+pip install -e '.[baselines]'
 export OPENAI_API_KEY=...
-cadtestbench-generate React GPT-5.2 --partition abstract --limit 3
-cadtestbench evaluate runs/React/GPT-5.2/Abstract --partition abstract
+cadtestbench-generate React gpt-5.2 --partition abstract --limit 3
+cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
 ```
 
-See [`generation/README.md`](generation/README.md) for the methods, settings and caveats.
+See [`src/baselines/README.md`](src/baselines/README.md) for the methods, settings and caveats.
 
 ## Evaluate Your Generated Models with CADTestBench
 

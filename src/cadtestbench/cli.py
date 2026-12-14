@@ -103,9 +103,9 @@ def _create_argument_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  cadtestbench evaluate baselines/.../Abstract --partition abstract
+  cadtestbench evaluate results/paper_baselines/.../Abstract --partition abstract
   cadtestbench evaluate /path/to/run/Detailed --partition detailed --dataset data/hf
-  cadtestbench evaluate baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
+  cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
         """,
     )
 

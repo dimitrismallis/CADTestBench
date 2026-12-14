@@ -113,7 +113,6 @@ When an assertion fails, reason about whether the **CAD code** produced wrong ge
 
 class CADTests(ReactMethod):
     name = "CADTests"
-    default_max_tokens = 4096
     observation_limit = 2000
 
     system_prompt = SYSTEM_PROMPT

@@ -37,6 +37,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Regenerate the paper baselines (src/baselines, `cadtestbench-generate`).
+baselines = [
+    "langchain-core>=1.0",
+    "langchain-openai>=1.0",
+    # From 1.0 an unset max_tokens means each Claude model's own maximum (0.3 capped at 1024).
+    "langchain-anthropic>=1.0",
+    "langchain-nebius>=0.1",
+]
 dev = [
     "ruff>=0.5",
     "pytest>=8",
@@ -44,6 +52,7 @@ dev = [
 
 [project.scripts]
 cadtestbench = "cadtestbench.cli:main"
+cadtestbench-generate = "baselines.cli:main"
 
 [project.urls]
 # TODO: replace YOUR_ORG with the published GitHub org/user before release.
@@ -55,6 +64,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 cadtestbench = ["py.typed"]
+baselines = ["skills/*.md"]
 
 [tool.ruff]
 line-length = 100

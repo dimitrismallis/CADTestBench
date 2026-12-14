@@ -23,6 +23,19 @@ API_KEY_ENV = {
 RETRY_DELAYS = (2, 4, 8, 16, 32, 60, 60, 60)
 
 
+def provider_for(model: str) -> str | None:
+    """Guess the provider from the model name: gpt-* and o<digit>* are OpenAI,
+    claude-* is Anthropic, and org/model names (as on Hugging Face) are Nebius."""
+    name = model.lower()
+    if name.startswith("gpt") or (name[:1] == "o" and name[1:2].isdigit()):
+        return "openai"
+    if name.startswith("claude"):
+        return "claude"
+    if "/" in name:
+        return "nebius"
+    return None
+
+
 class FatalAPIError(Exception):
     """The provider rejected the key or the model: no sample can succeed, so the run stops."""
 
@@ -37,19 +50,24 @@ def get_model(provider: str, model_name: str, **kwargs: Any):
     Providers: ``openai`` (GPT-5.2), ``claude`` (Claude Sonnet 4.6), ``nebius``
     (DeepSeek-V3, Qwen3-Coder on Nebius AI Studio).
     """
-    if provider == "openai":
-        from langchain_openai import ChatOpenAI
+    try:
+        if provider == "openai":
+            from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=model_name, **kwargs)
-    if provider == "claude":
-        from langchain_anthropic import ChatAnthropic
+            return ChatOpenAI(model=model_name, **kwargs)
+        if provider == "claude":
+            from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=model_name, **kwargs)
-    if provider == "nebius":
-        from langchain_nebius import ChatNebius
+            return ChatAnthropic(model=model_name, **kwargs)
+        if provider == "nebius":
+            from langchain_nebius import ChatNebius
 
-        api_key = kwargs.pop("api_key", None) or os.getenv(API_KEY_ENV["nebius"])
-        return ChatNebius(model=model_name, api_key=api_key, **kwargs)
+            api_key = kwargs.pop("api_key", None) or os.getenv(API_KEY_ENV["nebius"])
+            return ChatNebius(model=model_name, api_key=api_key, **kwargs)
+    except ImportError as e:
+        raise ImportError(
+            f"{e.name} is not installed. Install the baselines extra: pip install -e '.[baselines]'"
+        ) from None
     raise ValueError(f"Unknown provider {provider!r}; expected one of {PROVIDERS}")
 
 
