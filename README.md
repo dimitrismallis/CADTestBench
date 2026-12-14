@@ -51,7 +51,7 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 
 ## Installation
 
-Use a **dedicated virtual environment** for this repo so CadQuery and its dependencies.
+Use a **dedicated virtual environment** for this repo, so that the pinned CadQuery and its dependencies don't conflict with packages from your other projects.
 
 Requires **Python 3.11+**. From the repository root:
 
