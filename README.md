@@ -129,6 +129,34 @@ Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` 
 
 Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 higher for four baselines, and abstract RS and PR are lower by up to 0.002 and 0.015. The v1.0 table is in the [README of the `v1.0` tag](https://github.com/dimitrismallis/CADTestBench/tree/v1.0#paper-baselines).
 
+### Regenerate the baselines
+
+`cadtestbench generate` reruns the text-only baselines of the table (10-shots, Skilled, ReAct, CADTests, CADTests + Log) with the prompts, skill files and settings of the paper runs. It writes the same layout as `baselines/`, so the output goes straight into `cadtestbench evaluate`.
+
+```bash
+pip install -e '.[generation]'
+export OPENAI_API_KEY=...        # GPT-5.2
+export ANTHROPIC_API_KEY=...     # Claude-4.6-Sonnet
+export NEBIUS_API_KEY=...        # DeepSeek-V3, Qwen3-Coder-480B
+
+# try 3 samples, then score them
+cadtestbench generate React GPT-5.2 --partition abstract --limit 3
+cadtestbench evaluate runs/React/GPT-5.2/Abstract --partition abstract
+
+# a full split, 4 samples at a time; rerunning the command resumes
+cadtestbench generate CADTests Claude-4.6-Sonnet --partition detailed --workers 4
+
+# list the paper runs and their settings
+cadtestbench generate --list
+```
+
+Methods are `10-shots`, `Skilled`, `React`, `CADTests` and `CADTests_Log`; planners are named as in the table. To try another model, give any planner name with `--provider` (`openai`, `claude` or `nebius`) and `--model`. Each sample folder gets `gpt_generated.py`, `prompt.txt` and a `generation.json` with the outcome; ReAct methods also keep every attempt and a `react_trace.json`. When a ReAct run ends without working code, its last attempt is kept as `gpt_generated.py`, as in `baselines/`.
+
+- LLM outputs vary between calls, so regenerated scores will be close to the table but not identical.
+- Prompts come from the current dataset version. The paper runs used v1.0, in which three detailed prompts are worded differently (see [Versions](#versions)).
+- The generated code is executed on your machine. Run it in a container or a sandbox.
+- ReAct + Image and CadCodeVerify need an extra rendering setup and are not included.
+
 ## Evaluate Your Generated Models with CADTestBench
 
 To evaluate a Text-to-CAD method with CADTestBench, load the benchmark prompts from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)), then produce your method’s outputs in the directory layout described below.

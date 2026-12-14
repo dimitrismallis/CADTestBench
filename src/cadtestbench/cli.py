@@ -185,7 +185,87 @@ Examples:
         ),
     )
 
+    gen_parser = subparsers.add_parser(
+        "generate",
+        help="Regenerate a paper baseline (needs the 'generation' extra)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Generate CadQuery code for every prompt of a split with one of the paper's\n"
+            "code-generating baselines, then score it with `cadtestbench evaluate`."
+        ),
+        epilog="""
+Methods : 10-shots, Skilled, React, CADTests, CADTests_Log
+Planners: GPT-5.2, Claude-4.6-Sonnet (all methods); DeepSeek-V3, Qwen3-Coder-480B (React).
+          Any other planner name works with --provider and --model.
+
+Examples:
+  cadtestbench generate React GPT-5.2 --partition abstract --limit 3
+  cadtestbench evaluate runs/React/GPT-5.2/Abstract --partition abstract
+  cadtestbench generate Skilled my-model --provider openai --model gpt-4.1 --partition detailed
+  cadtestbench generate --list
+        """,
+    )
+    gen_parser.add_argument("method", nargs="?", help="Baseline method, e.g. React")
+    gen_parser.add_argument("planner", nargs="?", help="Planner (LLM), e.g. GPT-5.2")
+    gen_parser.add_argument(
+        "--partition", choices=("abstract", "detailed"), default=None,
+        metavar="{abstract,detailed}", help="Prompt split to generate for (required).",
+    )
+    gen_parser.add_argument(
+        "--out", type=Path, default=None,
+        help="Output run folder. Default: runs/<method>/<planner>/<Abstract|Detailed>.",
+    )
+    gen_parser.add_argument(
+        "--dataset", type=str, default=_DEFAULT_HUB_DATASET,
+        help=f"Dataset source for the prompts (Hub id or local Parquet root). Default: {_DEFAULT_HUB_DATASET}.",
+    )
+    gen_parser.add_argument("--limit", type=int, help="Generate only the first N samples.")
+    gen_parser.add_argument("--sample-ids", nargs="+", help="Specific sample IDs to generate.")
+    gen_parser.add_argument(
+        "--workers", type=int, default=1, help="Samples generated in parallel. Default: 1.",
+    )
+    gen_parser.add_argument(
+        "--retry-failed", action="store_true",
+        help="Run again the samples that failed in an earlier run into the same folder.",
+    )
+    gen_parser.add_argument("--provider", choices=("openai", "claude", "nebius"), help="Override the provider.")
+    gen_parser.add_argument("--model", help="Override the model name.")
+    gen_parser.add_argument("--list", action="store_true", help="List the paper runs and their settings.")
+
     return parser
+
+
+def _run_generate(args: argparse.Namespace) -> int:
+    from .generation.paper_configs import METHODS, PAPER_RUNS, PLANNERS, resolve_settings
+
+    if args.list:
+        for (method, planner), cfg in PAPER_RUNS.items():
+            model = PLANNERS[planner]["model"]
+            print(f"{method:13s} {planner:18s} {model:38s} {cfg}")
+        return 0
+
+    if not args.method or not args.planner or not args.partition:
+        print("Error: METHOD, PLANNER and --partition are required (see --help).", file=sys.stderr)
+        print(f"       Methods: {', '.join(METHODS)}", file=sys.stderr)
+        return 1
+
+    from .generation.runner import run_generation
+
+    settings = resolve_settings(
+        args.method, args.planner, args.partition, provider=args.provider, model=args.model
+    )
+    out = args.out or Path("runs") / settings["method"] / settings["planner"] / args.partition.capitalize()
+    run_generation(
+        settings,
+        out_dir=out,
+        dataset=_resolve_dataset_source(args.dataset),
+        sample_ids=args.sample_ids,
+        limit=args.limit,
+        workers=args.workers,
+        retry_failed=args.retry_failed,
+    )
+    print(f"Score it with: cadtestbench evaluate {out} --partition {args.partition}")
+    return 0
 
 
 def _sanitize_stringify_config(cfg: argparse.Namespace) -> Dict[str, Any]:
@@ -348,6 +428,16 @@ def main(argv: List[str] | None = None) -> int:
             print("\nOperation cancelled by user.")
             return 1
         except Exception as e:
+            print(f"Error: {e}")
+            return 1
+
+    if args.mode == "generate":
+        try:
+            return _run_generate(args)
+        except KeyboardInterrupt:
+            print("\nOperation cancelled by user.")
+            return 1
+        except (ImportError, ValueError) as e:
             print(f"Error: {e}")
             return 1
 

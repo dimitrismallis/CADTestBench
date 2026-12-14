@@ -37,6 +37,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Regenerate the paper's code-generating baselines (`cadtestbench generate`).
+generation = [
+    "langchain-core>=0.3",
+    "langchain-openai>=0.3",
+    "langchain-anthropic>=0.3",
+    "langchain-nebius>=0.1",
+]
 dev = [
     "ruff>=0.5",
     "pytest>=8",
@@ -54,7 +61,7 @@ Issues = "https://github.com/YOUR_ORG/CADTestBench/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cadtestbench = ["py.typed"]
+cadtestbench = ["py.typed", "generation/skills/*.md"]
 
 [tool.ruff]
 line-length = 100
