@@ -49,6 +49,16 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 - A suite of CADTests per prompt, synthesized and refined through mutation analysis
 - Per-test metadata: requirement linkage, test type, classification rationale
 
+### Versions
+
+Each version is a tag with the same name on this repository and on the [Hugging Face dataset](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Later fixes to tests or prompts get a new version; earlier versions stay available under their tags.
+
+| Version | Code | Dataset | Notes |
+|---|---|---|---|
+| **v1.0** | [`v1.0`](https://github.com/dimitrismallis/CADTestBench/tree/v1.0) | [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0) | The version reported in the paper. |
+
+`cadtestbench evaluate` uses the latest version, currently v1.0. To load a specific version, pass its tag as `revision` to `load_dataset`.
+
 ## Installation
 
 Use a **dedicated virtual environment** for this repo, so that the pinned CadQuery and its dependencies don't conflict with packages from your other projects.
