@@ -103,9 +103,9 @@ def _create_argument_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  cadtestbench evaluate baselines/.../Abstract --partition abstract
+  cadtestbench evaluate results/paper_baselines/.../Abstract --partition abstract
   cadtestbench evaluate /path/to/run/Detailed --partition detailed --dataset data/hf
-  cadtestbench evaluate baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
+  cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
         """,
     )
 
@@ -183,6 +183,13 @@ Examples:
             "sample over the limit is scored as invalid. Default: %(default)g. "
             "Use 0 to disable."
         ),
+    )
+
+    # Handled by baselines.cli (see main); listed here for --help.
+    subparsers.add_parser(
+        "generate",
+        help="Generate models with a paper baseline (needs: pip install -e '.[baselines]')",
+        add_help=False,
     )
 
     return parser
@@ -332,6 +339,12 @@ def _print_run_summary(summary: Dict[str, Any], runner: EvaluationRunner) -> Non
 
 
 def main(argv: List[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["generate"]:
+        from baselines.cli import main as generate_main
+
+        return generate_main(argv[1:])
+
     parser = _create_argument_parser()
     args = parser.parse_args(argv)
 

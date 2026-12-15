@@ -22,6 +22,7 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
+- **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
 - **[Dec 2026]** Dataset **v1.1** fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2). `cadtestbench evaluate` now uses v1.1, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
 
@@ -90,11 +91,11 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Paper Baselines
 
-[`baselines/`](baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
+[`results/paper_baselines/`](results/paper_baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `results/paper_baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
 
 ```bash
 # one baseline, one split
-cadtestbench evaluate baselines/React/GPT-5.2/Abstract --partition abstract
+cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Abstract --partition abstract
 
 # every baseline, both splits; prints the table below
 python scripts/run_all_baselines.py
@@ -108,13 +109,13 @@ python scripts/run_all_baselines.py
 <tbody>
 <tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
 <tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.794</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.635</td></tr>
-<tr><td>10-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
+<tr><td>5-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
 <tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.767</td><td align="center">0.605</td></tr>
 <tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.817</td><td align="center">0.395</td></tr>
 <tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.882</td><td align="center">0.610</td></tr>
 <tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.834</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.922</td><td align="center">0.705</td></tr>
 <tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.821</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.917</td><td align="center">0.700</td></tr>
-<tr><td>10-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
+<tr><td>5-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
 <tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.645</td></tr>
 <tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.720</td></tr>
 <tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
@@ -128,6 +129,40 @@ python scripts/run_all_baselines.py
 Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
 Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 higher for four baselines, and abstract RS and PR are lower by up to 0.002 and 0.015. The v1.0 table is in the [README of the `v1.0` tag](https://github.com/dimitrismallis/CADTestBench/tree/v1.0#paper-baselines).
+
+### Regenerate the baselines
+
+`cadtestbench generate` reruns the baselines reported in the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
+
+```bash
+pip install -e '.[baselines]'
+cadtestbench generate METHOD --provider PROVIDER --model MODEL --partition {abstract,detailed}
+```
+
+- `METHOD`: `5-shots`, `Skilled`, `React`, `CADTests` or `CADTests_Log`.
+- `PROVIDER`: `openai`, `anthropic` or `nebius`.
+- `MODEL`: the model name as the provider gives it, from the provider's model list below.
+- Output goes to `runs/<METHOD>/<MODEL>/<Abstract|Detailed>` unless you pass `--out`.
+
+| `PROVIDER` | API key | Models |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | [OpenAI models](https://developers.openai.com/api/docs/models) |
+| `anthropic` | `ANTHROPIC_API_KEY` | [Claude models](https://platform.claude.com/docs/en/models/overview) |
+| `nebius` | `NEBIUS_API_KEY` | [Nebius Token Factory models](https://docs.tokenfactory.nebius.com/ai-models-inference/overview#available-models) |
+
+Nebius serves open-source models (DeepSeek, Qwen, Llama and others) through an API, so it is a quick way to try them without hosting them yourself.
+
+The table used `gpt-5.2`, `claude-sonnet-4-6`, `deepseek-ai/DeepSeek-V3-0324` and `Qwen/Qwen3-Coder-480B-A35B-Instruct`.
+
+```bash
+# try 3 samples, then score them
+export OPENAI_API_KEY=...
+cadtestbench generate React --provider openai --model gpt-5.2 --partition abstract --limit 3
+cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
+
+# a full split, 4 samples at a time
+cadtestbench generate CADTests --provider anthropic --model claude-sonnet-4-6 --partition detailed --workers 4
+```
 
 ## Evaluate Your Generated Models with CADTestBench
 
@@ -150,8 +185,8 @@ Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benc
 import cadquery as cq
 
 def create_cad() -> cq.Workplane:
-    result = cq.Workplane("XY").circle(10).extrude(20)
-    return result
+    # ... model code goes here ...
+    return result  # the finished CadQuery model
 
 final_result = create_cad()
 ```
