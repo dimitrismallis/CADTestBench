@@ -69,8 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     if provider is None:
         print(f"Error: can't tell the provider of {args.model!r}; pass --provider.", file=sys.stderr)
         return 1
-    if not os.environ.get(API_KEY_ENV[provider]):
-        print(f"Error: set {API_KEY_ENV[provider]} to run {args.model}.", file=sys.stderr)
+    # Claude also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
+    key_vars = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "claude" else [])
+    if not any(os.environ.get(var) for var in key_vars):
+        print(f"Error: set {' or '.join(key_vars)} to run {args.model}.", file=sys.stderr)
         return 1
 
     from .runner import run_generation
