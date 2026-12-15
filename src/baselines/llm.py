@@ -10,30 +10,17 @@ import random
 import time
 from typing import Any
 
-PROVIDERS = ("openai", "claude", "nebius")
+PROVIDERS = ("openai", "anthropic", "nebius")
 
 # Environment variable read for each provider's API key when none is passed.
 API_KEY_ENV = {
     "openai": "OPENAI_API_KEY",
-    "claude": "ANTHROPIC_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
     "nebius": "NEBIUS_API_KEY",
 }
 
 # Seconds to wait before each retry of a rate-limited or failed call.
 RETRY_DELAYS = (2, 4, 8, 16, 32, 60, 60, 60)
-
-
-def provider_for(model: str) -> str | None:
-    """Guess the provider from the model name: gpt-* and o<digit>* are OpenAI,
-    claude-* is Anthropic, and org/model names (as on Hugging Face) are Nebius."""
-    name = model.lower()
-    if name.startswith("gpt") or (name[:1] == "o" and name[1:2].isdigit()):
-        return "openai"
-    if name.startswith("claude"):
-        return "claude"
-    if "/" in name:
-        return "nebius"
-    return None
 
 
 class FatalAPIError(Exception):
@@ -47,7 +34,7 @@ class APIError(Exception):
 def get_model(provider: str, model_name: str, **kwargs: Any):
     """Return a LangChain chat model; ``kwargs`` (api_key, temperature, max_tokens) pass through.
 
-    Providers: ``openai`` (GPT-5.2), ``claude`` (Claude Sonnet 4.6), ``nebius``
+    Providers: ``openai`` (GPT-5.2), ``anthropic`` (Claude Sonnet 4.6), ``nebius``
     (DeepSeek-V3, Qwen3-Coder on Nebius AI Studio).
     """
     try:
@@ -55,7 +42,7 @@ def get_model(provider: str, model_name: str, **kwargs: Any):
             from langchain_openai import ChatOpenAI
 
             return ChatOpenAI(model=model_name, **kwargs)
-        if provider == "claude":
+        if provider == "anthropic":
             from langchain_anthropic import ChatAnthropic
 
             return ChatAnthropic(model=model_name, **kwargs)

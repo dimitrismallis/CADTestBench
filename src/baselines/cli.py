@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .common import Interrupted
-from .llm import API_KEY_ENV, PROVIDERS, FatalAPIError, provider_for
+from .llm import API_KEY_ENV, PROVIDERS, FatalAPIError
 from .methods import METHODS
 from .react_loop import ReactMethod
 
@@ -24,22 +24,20 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=f"""
 Methods: {", ".join(METHODS)}
-Models in the paper: gpt-5.2, claude-sonnet-4-6, deepseek-ai/DeepSeek-V3-0324 and
-Qwen/Qwen3-Coder-480B-A35B-Instruct (the last two through Nebius).
+Models in the paper: gpt-5.2 (openai), claude-sonnet-4-6 (anthropic),
+deepseek-ai/DeepSeek-V3-0324 and Qwen/Qwen3-Coder-480B-A35B-Instruct (nebius).
 
 Examples:
-  cadtestbench generate React gpt-5.2 --partition abstract --limit 3
+  cadtestbench generate React --provider openai --model gpt-5.2 --partition abstract --limit 3
   cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
-  cadtestbench generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
+  cadtestbench generate CADTests --provider anthropic --model claude-sonnet-4-6 \\
+      --partition detailed --workers 4
         """,
     )
     parser.add_argument("method", choices=METHODS, metavar="METHOD", help="Baseline method, e.g. React.")
-    parser.add_argument("model", metavar="MODEL", help="Model name, e.g. gpt-5.2.")
+    parser.add_argument("--provider", required=True, choices=PROVIDERS, help="Who serves the model.")
+    parser.add_argument("--model", required=True, help="Model name as the provider gives it, e.g. gpt-5.2.")
     parser.add_argument("--partition", required=True, choices=("abstract", "detailed"), help="Prompt split.")
-    parser.add_argument(
-        "--provider", choices=PROVIDERS,
-        help="openai, claude or nebius. Default: guessed from the model name.",
-    )
     parser.add_argument(
         "--max-tokens", type=int,
         help="Longest reply allowed, in tokens. Default: the model's own maximum.",
@@ -65,12 +63,9 @@ Examples:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    provider = args.provider or provider_for(args.model)
-    if provider is None:
-        print(f"Error: can't tell the provider of {args.model!r}; pass --provider.", file=sys.stderr)
-        return 1
-    # Claude also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
-    key_vars = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "claude" else [])
+    provider = args.provider
+    # Anthropic also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
+    key_vars = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "anthropic" else [])
     if not any(os.environ.get(var) for var in key_vars):
         print(f"Error: set {' or '.join(key_vars)} to run {args.model}.", file=sys.stderr)
         return 1

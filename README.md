@@ -132,35 +132,37 @@ Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 h
 
 ### Regenerate the baselines
 
-[`src/baselines/`](src/baselines) holds the code that produced the text-only baselines of the table, with the paper's prompts. It reads the prompts from the dataset and writes the same layout as `results/paper_baselines/`, so the output goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and are not included.
+`cadtestbench generate` reruns the baselines reported ont the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
 
 ```bash
 pip install -e '.[baselines]'
-cadtestbench generate METHOD MODEL --partition {abstract,detailed}
+cadtestbench generate METHOD --provider PROVIDER --model MODEL --partition {abstract,detailed}
 ```
 
 - `METHOD`: `5-shots`, `Skilled`, `React`, `CADTests` or `CADTests_Log`.
-- `MODEL`: any model name the provider accepts. Names starting with `gpt-` use OpenAI (`OPENAI_API_KEY`), `claude-` uses Anthropic (`ANTHROPIC_API_KEY`), and `org/model` names use Nebius (`NEBIUS_API_KEY`); `--provider` overrides this.
+- `PROVIDER`: `openai`, `anthropic` or `nebius`.
+- `MODEL`: the model name as the provider gives it, from the provider's model list below.
 - Output goes to `runs/<METHOD>/<MODEL>/<Abstract|Detailed>` unless you pass `--out`.
+
+| `PROVIDER` | API key | Models |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | [OpenAI models](https://developers.openai.com/api/docs/models) |
+| `anthropic` | `ANTHROPIC_API_KEY` | [Claude models](https://platform.claude.com/docs/en/models/overview) |
+| `nebius` | `NEBIUS_API_KEY` | [Nebius Token Factory models](https://docs.tokenfactory.nebius.com/ai-models-inference/overview#available-models) |
+
+Nebius serves open-source models (DeepSeek, Qwen, Llama and others) through an API, so it is a quick way to try them without hosting them yourself.
+
+The table used `gpt-5.2`, `claude-sonnet-4-6`, `deepseek-ai/DeepSeek-V3-0324` and `Qwen/Qwen3-Coder-480B-A35B-Instruct`.
 
 ```bash
 # try 3 samples, then score them
 export OPENAI_API_KEY=...
-cadtestbench generate React gpt-5.2 --partition abstract --limit 3
+cadtestbench generate React --provider openai --model gpt-5.2 --partition abstract --limit 3
 cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
 
 # a full split, 4 samples at a time
-cadtestbench generate CADTests claude-sonnet-4-6 --partition detailed --workers 4
+cadtestbench generate CADTests --provider anthropic --model claude-sonnet-4-6 --partition detailed --workers 4
 ```
-
-The models of the table:
-
-| Planner | Model |
-|---|---|
-| GPT-5.2 | `gpt-5.2` |
-| Claude-4.6-Sonnet | `claude-sonnet-4-6` |
-| DeepSeek-V3 | `deepseek-ai/DeepSeek-V3-0324` |
-| Qwen3-Coder-480B | `Qwen/Qwen3-Coder-480B-A35B-Instruct` |
 
 ## Evaluate Your Generated Models with CADTestBench
 
@@ -183,8 +185,8 @@ Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benc
 import cadquery as cq
 
 def create_cad() -> cq.Workplane:
-    result = cq.Workplane("XY").circle(10).extrude(20)
-    return result
+    # ... model code goes here ...
+    return result  # the finished CadQuery model
 
 final_result = create_cad()
 ```
