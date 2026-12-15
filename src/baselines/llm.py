@@ -34,8 +34,7 @@ class APIError(Exception):
 def get_model(provider: str, model_name: str, **kwargs: Any):
     """Return a LangChain chat model; ``kwargs`` (api_key, temperature, max_tokens) pass through.
 
-    Providers: ``openai`` (GPT-5.2), ``anthropic`` (Claude Sonnet 4.6), ``nebius``
-    (DeepSeek-V3, Qwen3-Coder on Nebius AI Studio).
+    Providers: ``openai``, ``anthropic`` and ``nebius``.
     """
     try:
         if provider == "openai":
