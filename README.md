@@ -132,7 +132,7 @@ Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 h
 
 ### Regenerate the baselines
 
-`cadtestbench generate` reruns the baselines reported ont the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
+`cadtestbench generate` reruns the baselines reported in the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
 
 ```bash
 pip install -e '.[baselines]'
