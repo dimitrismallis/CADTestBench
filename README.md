@@ -22,6 +22,7 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
+- **[Dec 2026]** We release the mutation generation code: `cadtestbench mutate` asks an LLM for mutations of reference CAD programs, the first step of writing CADTests. See [Generate Mutations](#generate-mutations).
 - **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
 - **[Dec 2026]** Dataset **v1.1** fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2). `cadtestbench evaluate` now uses v1.1, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
@@ -236,6 +237,46 @@ For each sample, the generated model is run and each of the sample's cadtests is
 - **IR — invalid ratio (lower is better).** The share of samples whose model fails to run: it raises an error, produces no model, or exceeds the per-sample time or memory limit. All cadtests of such a sample count as failed.
 - **RS — requirement score (higher is better).** Cadtests are grouped by the requirement of the prompt they check, and a requirement is met only if all of its cadtests pass. A sample scores the fraction of its requirements that are met; RS is the average over all samples, with a sample whose model fails to run scoring 0.
 - **PR — pass rate (higher is better).** The share of samples that pass every one of their cadtests.
+
+## Generate Mutations
+
+CADTests are written to pass on a reference model and fail on its *mutations*: variants that each break a requirement of the prompt. `cadtestbench mutate` is the first step of building them: it asks an LLM for mutations of reference CadQuery programs. The code that writes the CADTests from the mutations will be released later. The code is in [`src/mutations/`](src/mutations).
+
+```bash
+pip install -e '.[baselines]'
+cadtestbench mutate --provider PROVIDER --model MODEL
+```
+
+`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `gpt-4.1` with the abstract prompts.
+
+**Input.** By default, the reference programs of the paper: the ground truth of [CADPrompt](https://github.com/Kamel773/CAD_Code_Generation), downloaded once at a fixed commit into `~/.cache/cadtestbench/`, with the CADTestBench prompts (`--partition abstract` unless you pass `detailed`). `--cadprompt PATH` reads a local copy of CADPrompt instead. To mutate your own programs, pass `--input FILE.jsonl`, with one sample per line:
+
+```json
+{"sample_id": "bracket_01", "prompt": "An L-shaped bracket ...", "code": "import cadquery as cq\n\ndef create_cad() -> cq.Workplane:\n    ...\n    return result\n\nfinal_result = create_cad()\n"}
+```
+
+The code must define `create_cad()` and set `final_result = create_cad()`, as in [Generated models layout](#generated-models-layout). Each program is run before any LLM call: one that fails, or builds no solid, is skipped, with the reason in its `generation.json`.
+
+**Generation.** One LLM call returns 5 to 15 mutations, each with a description and the requirement it breaks. Every mutation is run; those that fail are sent back to the LLM to be fixed, for up to 3 rounds, and those that still fail are dropped.
+
+**Output.** `runs/mutations/<MODEL>/generated_models/<sample_id>/mutations/` (or under `--out`) holds:
+
+- `generated_mutations.json`: the kept mutations;
+- `mutation_stls/` and `mutation_codes/`: the shape of each, and its code as a script;
+- the conversation with the LLM and the history of the fix rounds.
+
+**Review.** Every kept mutation starts with `"human_eval": true`. A mutation can run and still not break the prompt, for example when it changes a detail the prompt leaves open. Set `"human_eval": false` on those, and the next steps ignore them.
+
+```bash
+# try 3 samples
+export OPENAI_API_KEY=...
+cadtestbench mutate --provider openai --model gpt-4.1 --limit 3
+
+# your own programs, 4 samples at a time
+cadtestbench mutate --provider anthropic --model claude-sonnet-4-6 --input my_programs.jsonl --workers 4
+```
+
+Running the same command again skips the samples already done. The mutations are LLM-written code that runs on your machine: use a container if that is a concern.
 
 ## License
 

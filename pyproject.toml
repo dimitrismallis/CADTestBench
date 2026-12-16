@@ -40,7 +40,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Regenerate the paper baselines (src/baselines, `cadtestbench generate`).
+# Regenerate the paper baselines (src/baselines, `cadtestbench generate`) and
+# generate mutations (src/mutations, `cadtestbench mutate`).
 baselines = [
     "langchain-core>=1.0",
     "langchain-openai>=1.0",

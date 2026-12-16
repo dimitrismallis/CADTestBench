@@ -19,6 +19,19 @@ API_KEY_ENV = {
     "nebius": "NEBIUS_API_KEY",
 }
 
+
+
+def missing_api_key(provider: str) -> str | None:
+    """None if a key for ``provider`` is set, otherwise what to set.
+
+    Anthropic also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
+    """
+    names = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "anthropic" else [])
+    if any(os.environ.get(name) for name in names):
+        return None
+    return " or ".join(names)
+
+
 # Seconds to wait before each retry of a rate-limited or failed call.
 RETRY_DELAYS = (2, 4, 8, 16, 32, 60, 60, 60)
 

@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
-from .common import Interrupted
-from .llm import API_KEY_ENV, PROVIDERS, FatalAPIError
+from cadtestbench.constants import default_dataset
+from cadtestbench.data_source import resolve_dataset_source
+from cadtestbench.generation.llm import PROVIDERS, FatalAPIError, missing_api_key
+from cadtestbench.generation.runner import Interrupted
+
 from .methods import METHODS
 from .react_loop import ReactMethod
-
-DEFAULT_DATASET = "dimitrismallis/CADTestBench"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,8 +47,8 @@ Examples:
     )
     parser.add_argument("--out", type=Path, help="Output folder. Default: runs/<method>/<model>/<Split>.")
     parser.add_argument(
-        "--dataset", default=DEFAULT_DATASET,
-        help=f"Hub id or local Parquet root to read the prompts from. Default: {DEFAULT_DATASET}.",
+        "--dataset", default=default_dataset,
+        help=f"Hub id or local Parquet root to read the prompts from. Default: {default_dataset}.",
     )
     parser.add_argument("--limit", type=int, help="Generate only the first N samples.")
     parser.add_argument("--sample-ids", nargs="+", help="Specific sample IDs to generate.")
@@ -64,10 +64,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     provider = args.provider
-    # Anthropic also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
-    key_vars = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "anthropic" else [])
-    if not any(os.environ.get(var) for var in key_vars):
-        print(f"Error: set {' or '.join(key_vars)} to run {args.model}.", file=sys.stderr)
+    missing = missing_api_key(provider)
+    if missing:
+        print(f"Error: set {missing} to run {args.model}.", file=sys.stderr)
         return 1
 
     from .runner import run_generation
@@ -82,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             gen,
             args.partition,
             out_dir=out,
-            dataset=_dataset_source(args.dataset),
+            dataset=resolve_dataset_source(args.dataset),
             sample_ids=args.sample_ids,
             limit=args.limit,
             workers=args.workers,
@@ -95,12 +94,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"Score it with: cadtestbench evaluate {out} --partition {args.partition}")
     return 0
-
-
-def _dataset_source(raw: str) -> str:
-    """Local folders are made absolute; Hub ids pass through."""
-    p = Path(raw).expanduser()
-    return str(p.resolve()) if p.is_dir() else raw
 
 
 if __name__ == "__main__":

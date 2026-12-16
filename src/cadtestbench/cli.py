@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .constants import default_sample_max_memory_mb, default_sample_timeout_s
+from .constants import default_dataset, default_sample_max_memory_mb, default_sample_timeout_s
+from .data_source import resolve_dataset_source
 from .loaders import CADTestBenchLoader
 from .runner import EvaluationRunner
 
@@ -19,7 +20,6 @@ _CADTEST_TOPLEVEL_KWARGS = (
     "sample_max_memory_mb",
 )
 
-_DEFAULT_HUB_DATASET = "dimitrismallis/CADTestBench"
 
 
 def _finalize_evaluate_paths(args: argparse.Namespace) -> argparse.Namespace:
@@ -48,25 +48,12 @@ def _resolve_local_path(raw: Any) -> Path:
     return (Path.cwd() / p).resolve()
 
 
-def _resolve_dataset_source(raw: Any) -> str:
-    """Resolve a dataset source string; relative local paths use ``cwd``; Hub ids pass through."""
-    if isinstance(raw, Path):
-        return str(raw.expanduser().resolve())
-    s = str(raw)
-    p = Path(s).expanduser()
-    if p.is_absolute():
-        return str(p.resolve())
-    candidate = (Path.cwd() / p).resolve()
-    if candidate.is_dir():
-        return str(candidate)
-    return s
-
 
 def _normalize_evaluate_config(args: argparse.Namespace) -> argparse.Namespace:
     """Expand shorthand: ``dataset`` + ``partition`` -> default cadtest metric."""
     metrics = getattr(args, "metrics", None)
-    dataset_raw = getattr(args, "dataset", None) or _DEFAULT_HUB_DATASET
-    dataset = _resolve_dataset_source(dataset_raw)
+    dataset_raw = getattr(args, "dataset", None) or default_dataset
+    dataset = resolve_dataset_source(dataset_raw)
     partition = getattr(args, "partition", None)
 
     if not metrics and dataset and partition:
@@ -128,7 +115,7 @@ Examples:
         help=(
             "CADTestBench dataset source: local Parquet root (e.g. data/hf) "
             "or Hugging Face Hub repo id. Default when omitted: "
-            f"{_DEFAULT_HUB_DATASET}."
+            f"{default_dataset}."
         ),
     )
     eval_parser.add_argument(
@@ -185,10 +172,15 @@ Examples:
         ),
     )
 
-    # Handled by baselines.cli (see main); listed here for --help.
+    # Handled by baselines.cli and mutations.cli (see main); listed here for --help.
     subparsers.add_parser(
         "generate",
         help="Generate models with a paper baseline (needs: pip install -e '.[baselines]')",
+        add_help=False,
+    )
+    subparsers.add_parser(
+        "mutate",
+        help="Write mutations of reference CAD programs (needs: pip install -e '.[baselines]')",
         add_help=False,
     )
 
@@ -344,6 +336,10 @@ def main(argv: List[str] | None = None) -> int:
         from baselines.cli import main as generate_main
 
         return generate_main(argv[1:])
+    if argv[:1] == ["mutate"]:
+        from mutations.cli import main as mutate_main
+
+        return mutate_main(argv[1:])
 
     parser = _create_argument_parser()
     args = parser.parse_args(argv)
