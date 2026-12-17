@@ -288,7 +288,7 @@ pip install -e '.[baselines]'
 cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUTATIONS_DIR
 ```
 
-`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `claude-sonnet-4-6`. `MUTATIONS_DIR` is the output folder of `generate_mutations` (for example `runs/mutations/gpt-4.1`); only mutations with `"human_eval": true` are used. The input options are those of [Generate Mutations](#generate-mutations): the paper's references by default, or `--input FILE.jsonl`. Use the same input for both steps, so that the sample ids match.
+`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `claude-sonnet-4-6`. `MUTATIONS_DIR` is the output folder of `generate_mutations` (for example `runs/mutations/gpt-4.1`), the one that holds `generated_models/`; only mutations with `"human_eval": true` are used. A sample with no mutations file there fails before any LLM call, for example one where `generate_mutations` kept no mutation. If no sample has one, the command stops: check the folder. The input options are those of [Generate Mutations](#generate-mutations): the paper's references by default, or `--input FILE.jsonl`. Use the same input for both steps, so that the sample ids match.
 
 **Generation.** For each sample:
 
@@ -298,7 +298,9 @@ cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUT
 4. For up to 4 rounds, the LLM is shown the tests that fail on the reference or a copy, and the mutations no test catches, and adds, updates or deletes tests. The tests are run again after each round.
 5. The tests kept are those that pass on the reference after the last round.
 
-A sample with no reviewed mutations gets the tests of step 1 that pass on the reference, with no refinement.
+A sample whose mutations were all set to `"human_eval": false` gets the tests of step 1 that pass on the reference, with no refinement.
+
+**Without mutations.** `--no-mutations` replaces `--mutations` and skips steps 3 and 4 for every sample: the tests kept are those of step 1 that pass on the reference. The output goes to `runs/cadtests/<MODEL>_no_mutations/`, and `results.json` has no mutation results.
 
 **Output.** `runs/cadtests/<MODEL>/<Abstract|Detailed>/generated_models/<sample_id>/` (or under `--out`) holds:
 
@@ -316,6 +318,9 @@ cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --
 
 # your own programs, 4 samples at a time
 cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --mutations runs/mutations/claude-sonnet-4-6 --input my_programs.jsonl --workers 4
+
+# without mutations
+cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --no-mutations --limit 3
 ```
 
 Running the same command again skips the samples already done. Like the mutations, the tests are LLM-written code that runs on your machine.

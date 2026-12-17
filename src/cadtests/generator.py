@@ -14,6 +14,10 @@ the released tests used it:
    Each round is run again as in steps 2 and 3.
 5. The kept tests are those that pass on the reference after the last round.
 
+Without mutations (``mutations_dir=None``, ``--no-mutations``), steps 3 and 4
+are skipped: the kept tests are those of step 1 that pass on the reference. This
+is what the paper's generator did when it was given no mutations.
+
 Per sample, under ``generated_models/<sample_id>/``::
 
     prompt.txt, reference_code.py        # the input
@@ -68,8 +72,9 @@ class CADTestGenerator:
     """Writes tests for one sample at a time; see the module docstring for the steps.
 
     ``mutations_dir`` is the output of ``generate_mutations`` (or any folder with
-    ``<sample_id>/mutations/generated_mutations.json``). The paper's settings
-    are the defaults; ``scale_augmentations`` was on for the abstract split and
+    ``<sample_id>/mutations/generated_mutations.json``); a sample with no
+    mutations file there fails. ``None`` writes tests without mutations. The
+    paper's settings are the defaults; ``scale_augmentations`` was on for the abstract split and
     off for the detailed one.
     """
 
@@ -79,7 +84,7 @@ class CADTestGenerator:
         self,
         provider: str,
         model: str,
-        mutations_dir: Path,
+        mutations_dir: Path | None,
         api_key: str | None = None,
         max_tokens: int | None = None,
         timeout: float = 900,
@@ -90,7 +95,7 @@ class CADTestGenerator:
     ):
         self.provider = provider
         self.model = model
-        self.mutations_dir = Path(mutations_dir)
+        self.mutations_dir = Path(mutations_dir) if mutations_dir is not None else None
         self.max_tokens = max_tokens
         self.timeout = timeout
         self.max_refinement_rounds = max_refinement_rounds
@@ -111,7 +116,7 @@ class CADTestGenerator:
             "model": self.model,
             "max_tokens": self.max_tokens or getattr(self.client, "max_tokens", None),
             "timeout": self.timeout,
-            "mutations_dir": str(self.mutations_dir),
+            "mutations_dir": str(self.mutations_dir) if self.mutations_dir is not None else None,
             "max_refinement_rounds": self.max_refinement_rounds,
             "reference_augmentations": self.reference_augmentations,
             "mutation_augmentations": self.mutation_augmentations,
@@ -149,6 +154,14 @@ class CADTestGenerator:
         problem = check_reference(reference_code, run_dir / "ground_truth.stl", self.timeout)
         if problem:
             return result(False, f"Reference code rejected: {problem}")
+        # Before any LLM call: a sample whose mutations are missing fails here,
+        # rather than getting tests that were never refined.
+        mutations: list[dict[str, Any]] = []
+        if self.mutations_dir is not None:
+            try:
+                mutations = load_mutations(self.mutations_dir, sample.sample_id)
+            except FileNotFoundError as e:
+                return result(False, str(e))
         _check_stop(stop)
 
         # 1. The LLM writes the tests from the prompt.
@@ -180,7 +193,6 @@ class CADTestGenerator:
         passed = filter_passed_assertions(tests, set(gt_results.get("failed_assertion_ids", [])))
 
         # 3. Run the passing tests on the reviewed mutations.
-        mutations = load_mutations(self.mutations_dir, sample.sample_id)
         mutation_dir = run_dir / "mutations"
         mutation_results = None
         if mutations:
@@ -500,11 +512,9 @@ class CADTestGenerator:
         return results
 
 
-def load_mutations(mutations_dir: Path, sample_id: str) -> list[dict[str, Any]]:
-    """The reviewed mutations (``human_eval: true``) of one sample, or [] if it has none.
-
-    Looks where ``generate_mutations`` writes them, and in a few simpler layouts.
-    """
+def mutations_file(mutations_dir: Path, sample_id: str) -> Path | None:
+    """The mutations file of one sample: where ``generate_mutations`` writes it,
+    or one of a few simpler layouts. None if there is none."""
     base = Path(mutations_dir)
     candidates = [
         base / sample_id / "generated_mutations.json",
@@ -512,9 +522,22 @@ def load_mutations(mutations_dir: Path, sample_id: str) -> list[dict[str, Any]]:
         base / "generated_models" / sample_id / "generated_mutations.json",
         base / "generated_models" / sample_id / "mutations" / "generated_mutations.json",
     ]
-    path = next((p for p in candidates if p.exists()), None)
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def load_mutations(mutations_dir: Path, sample_id: str) -> list[dict[str, Any]]:
+    """The reviewed mutations (``human_eval: true``) of one sample.
+
+    Raises FileNotFoundError if the sample has no mutations file, for example
+    because ``generate_mutations`` kept none of its mutations.
+    """
+    path = mutations_file(mutations_dir, sample_id)
     if path is None:
-        return []
+        expected = Path(mutations_dir) / "generated_models" / sample_id / "mutations" / "generated_mutations.json"
+        raise FileNotFoundError(
+            f"No mutations for {sample_id}: expected {expected}. If generate_mutations failed on this "
+            "sample, its generation.json says why. To write tests without mutations, use --no-mutations."
+        )
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         raise ValueError(f"{path}: expected a JSON list of mutations")
