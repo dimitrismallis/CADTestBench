@@ -27,9 +27,12 @@ classifiers = [
 # CadQuery and its OpenCascade bindings are pinned: different OCP releases build
 # some models differently and so change benchmark scores. These versions are
 # the reference environment for the benchmark's reported results.
+# pyparsing is pinned too: CadQuery parses selector strings with it, and
+# pyparsing 3.3.4 rejects selectors such as "|Z and not >X".
 dependencies = [
     "cadquery==2.8.0",
     "cadquery-ocp==7.9.3.1.1",
+    "pyparsing==3.3.3",
     "numpy>=1.24",
     "trimesh>=4.0",
     "datasets>=2.14",

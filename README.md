@@ -81,7 +81,7 @@ pip install --upgrade pip setuptools wheel
 pip install -e . --timeout 120 --retries 10
 ```
 
-CadQuery is pinned to **`cadquery==2.8.0`** with **`cadquery-ocp==7.9.3.1.1`**. Scores depend on the OpenCascade version: other releases build a few models differently, which changes some baselines' scores by a sample or two. Install into a fresh environment so these exact versions are used.
+CadQuery is pinned to **`cadquery==2.8.0`** with **`cadquery-ocp==7.9.3.1.1`**. Scores depend on the OpenCascade version: other releases build a few models differently, which changes some baselines' scores by a sample or two. **`pyparsing==3.3.3`** is pinned as well: CadQuery reads selector strings such as `"|Z and not >X"` with it, and `pyparsing` 3.3.4 rejects some of them. Install into a fresh environment so these exact versions are used.
 
 
 ## Quick Start in Browser
