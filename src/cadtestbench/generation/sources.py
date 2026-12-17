@@ -1,4 +1,7 @@
-"""Where the reference programs to mutate come from, and the check each must pass.
+"""Where the reference programs come from, and the check each must pass.
+
+Used by ``generate_mutations`` and ``generate_cadtests``, which take the same
+inputs (:func:`add_input_arguments`, :func:`load_samples`).
 
 Every source gives :class:`Sample` records: an id, the design prompt and the
 reference CadQuery code. The code must be in the benchmark's form: a
@@ -12,6 +15,7 @@ reference CadQuery code. The code must be in the benchmark's form: a
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import io
 import json
@@ -22,7 +26,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from cadtestbench.generation.execution import run_process
+from ..constants import default_dataset
+from .execution import run_process
 
 # CADPrompt (Alrashedy et al.) at the commit used for the paper. Its files are
 # fetched at run time, not redistributed: the repository has no license.
@@ -212,3 +217,65 @@ _cq.exporters.export(_shape, {str(stl_path)!r})
 def _cache_root() -> Path:
     xdg = os.environ.get("XDG_CACHE_HOME")
     return (Path(xdg) if xdg else Path.home() / ".cache") / "cadtestbench"
+
+
+INPUT_HELP = """
+Input (default): the CADPrompt ground truth with the CADTestBench prompts, as in the
+paper. It is downloaded once from GitHub, or read from --cadprompt.
+With --input: a JSONL file, one {"sample_id", "prompt", "code"} per line. The code
+must define create_cad() and set final_result = create_cad().
+"""
+
+
+def add_input_arguments(parser: argparse.ArgumentParser) -> None:
+    """The options that choose the samples: --input or --cadprompt, --partition,
+    --dataset, --sample-ids and --limit."""
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--input", type=Path, help="JSONL file of your own samples.")
+    source.add_argument(
+        "--cadprompt", type=Path,
+        help="Local CADPrompt folder (<id>/Python_Code.py) instead of the download.",
+    )
+    parser.add_argument(
+        "--partition", default="abstract", choices=("abstract", "detailed"),
+        help="Which CADTestBench prompt goes with each CADPrompt program. Default: abstract.",
+    )
+    parser.add_argument(
+        "--dataset", default=default_dataset,
+        help=f"Hub id or local Parquet root to read the prompts from. Default: {default_dataset}.",
+    )
+    parser.add_argument("--limit", type=int, help="Use only the first N samples.")
+    parser.add_argument("--sample-ids", nargs="+", help="Specific sample IDs to use.")
+
+
+def load_samples(args: argparse.Namespace) -> tuple[list[Sample], dict]:
+    """The samples the options of :func:`add_input_arguments` choose, after
+    --sample-ids and --limit, and how to record their source in config.json."""
+    if args.input:
+        by_id = {s.sample_id: s for s in load_jsonl(args.input)}
+        ids = _select(list(by_id), args.sample_ids, args.limit, f"{args.input}")
+        return [by_id[sid] for sid in ids], {"input": str(args.input)}
+
+    from ..data_source import HFDatasetSource, resolve_dataset_source
+
+    dataset = resolve_dataset_source(args.dataset)
+    source = HFDatasetSource(dataset, args.partition)
+    ids = _select(source.sample_ids(), args.sample_ids, args.limit, f"the {args.partition} split")
+    samples = load_cadprompt({sid: source.prompt_for(sid) for sid in ids}, args.cadprompt)
+    return samples, {
+        "input": "cadprompt",
+        "cadprompt": str(args.cadprompt) if args.cadprompt else f"github@{CADPROMPT_COMMIT}",
+        "dataset": dataset,
+        "partition": args.partition,
+    }
+
+
+def _select(ids: list[str], wanted: list[str] | None, limit: int | None, where: str) -> list[str]:
+    """``wanted`` (in its order) if given, otherwise all ``ids``; then the first ``limit``."""
+    if wanted:
+        known = set(ids)
+        unknown = [sid for sid in wanted if sid not in known]
+        if unknown:
+            raise ValueError(f"Sample ids not in {where}: {unknown}")
+        ids = list(wanted)
+    return ids if limit is None else ids[:limit]

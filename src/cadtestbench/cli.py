@@ -11,6 +11,20 @@ from .data_source import resolve_dataset_source
 from .loaders import CADTestBenchLoader
 from .runner import EvaluationRunner
 
+# Generation commands and the module whose main() runs each. "generate" is the
+# first name of generate_baselines, kept so earlier commands still work.
+_GENERATION_COMMANDS = {
+    "generate_baselines": "baselines.cli",
+    "generate_mutations": "mutations.cli",
+    "generate_cadtests": "cadtests.cli",
+    "generate": "baselines.cli",
+}
+_GENERATION_HELP = {
+    "generate_baselines": "Generate models with a paper baseline",
+    "generate_mutations": "Generate mutations of reference CAD programs",
+    "generate_cadtests": "Generate CADTests for reference CAD programs",
+}
+
 _CADTEST_TOPLEVEL_KWARGS = (
     "code_filename_prefix",
     "legacy_code_filename",
@@ -172,17 +186,11 @@ Examples:
         ),
     )
 
-    # Handled by baselines.cli and mutations.cli (see main); listed here for --help.
-    subparsers.add_parser(
-        "generate",
-        help="Generate models with a paper baseline (needs: pip install -e '.[baselines]')",
-        add_help=False,
-    )
-    subparsers.add_parser(
-        "mutate",
-        help="Write mutations of reference CAD programs (needs: pip install -e '.[baselines]')",
-        add_help=False,
-    )
+    # Handled by their own packages (see main); listed here for --help.
+    for name, help_text in _GENERATION_HELP.items():
+        subparsers.add_parser(
+            name, help=f"{help_text} (needs: pip install -e '.[baselines]')", add_help=False
+        )
 
     return parser
 
@@ -332,14 +340,10 @@ def _print_run_summary(summary: Dict[str, Any], runner: EvaluationRunner) -> Non
 
 def main(argv: List[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["generate"]:
-        from baselines.cli import main as generate_main
+    if argv[:1] and argv[0] in _GENERATION_COMMANDS:
+        from importlib import import_module
 
-        return generate_main(argv[1:])
-    if argv[:1] == ["mutate"]:
-        from mutations.cli import main as mutate_main
-
-        return mutate_main(argv[1:])
+        return import_module(_GENERATION_COMMANDS[argv[0]]).main(argv[1:])
 
     parser = _create_argument_parser()
     args = parser.parse_args(argv)

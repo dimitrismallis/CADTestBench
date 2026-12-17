@@ -22,8 +22,9 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
-- **[Dec 2026]** We release the mutation generation code: `cadtestbench mutate` asks an LLM for mutations of reference CAD programs, the first step of writing CADTests. See [Generate Mutations](#generate-mutations).
-- **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
+- **[Dec 2026]** We release the CADTests generation code: `cadtestbench generate_cadtests` writes CADTests for reference CAD programs from their prompt and reviewed mutations, with the paper's prompts and settings. See [Generate CADTests](#generate-cadtests).
+- **[Dec 2026]** We release the mutation generation code: `cadtestbench generate_mutations` asks an LLM for mutations of reference CAD programs, the first step of writing CADTests. See [Generate Mutations](#generate-mutations).
+- **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate_baselines` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
 - **[Dec 2026]** Dataset **v1.1** fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2). `cadtestbench evaluate` now uses v1.1, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
 
@@ -134,11 +135,11 @@ Scores are on dataset v1.2. The paper reports v1.0, where detailed RS and PR are
 
 ### Regenerate the baselines
 
-`cadtestbench generate` reruns the baselines reported in the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
+`cadtestbench generate_baselines` reruns the baselines reported in the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
 
 ```bash
 pip install -e '.[baselines]'
-cadtestbench generate METHOD --provider PROVIDER --model MODEL --partition {abstract,detailed}
+cadtestbench generate_baselines METHOD --provider PROVIDER --model MODEL --partition {abstract,detailed}
 ```
 
 - `METHOD`: `5-shots`, `Skilled`, `React`, `CADTests` or `CADTests_Log`.
@@ -159,11 +160,11 @@ The table used `gpt-5.2`, `claude-sonnet-4-6`, `deepseek-ai/DeepSeek-V3-0324` an
 ```bash
 # try 3 samples, then score them
 export OPENAI_API_KEY=...
-cadtestbench generate React --provider openai --model gpt-5.2 --partition abstract --limit 3
+cadtestbench generate_baselines React --provider openai --model gpt-5.2 --partition abstract --limit 3
 cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
 
 # a full split, 4 samples at a time
-cadtestbench generate CADTests --provider anthropic --model claude-sonnet-4-6 --partition detailed --workers 4
+cadtestbench generate_baselines CADTests --provider anthropic --model claude-sonnet-4-6 --partition detailed --workers 4
 ```
 
 ## Evaluate Your Generated Models with CADTestBench
@@ -240,11 +241,11 @@ For each sample, the generated model is run and each of the sample's cadtests is
 
 ## Generate Mutations
 
-CADTests are written to pass on a reference model and fail on its *mutations*: variants that each break a requirement of the prompt. `cadtestbench mutate` is the first step of building them: it asks an LLM for mutations of reference CadQuery programs. The code that writes the CADTests from the mutations will be released later. The code is in [`src/mutations/`](src/mutations).
+CADTests are written to pass on a reference model and fail on its *mutations*: variants that each break a requirement of the prompt. `cadtestbench generate_mutations` is the first step of building them: it asks an LLM for mutations of reference CadQuery programs. The second step is [Generate CADTests](#generate-cadtests). The code is in [`src/mutations/`](src/mutations).
 
 ```bash
 pip install -e '.[baselines]'
-cadtestbench mutate --provider PROVIDER --model MODEL
+cadtestbench generate_mutations --provider PROVIDER --model MODEL
 ```
 
 `PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `gpt-4.1` with the abstract prompts.
@@ -262,21 +263,62 @@ The code must define `create_cad()` and set `final_result = create_cad()`, as in
 **Output.** `runs/mutations/<MODEL>/generated_models/<sample_id>/mutations/` (or under `--out`) holds:
 
 - `generated_mutations.json`: the kept mutations;
-- `mutation_stls/` and `mutation_codes/`: the shape of each, and its code as a script;
-- the conversation with the LLM and the history of the fix rounds.
+- `mutation_stls/`: the shape of each, to look at when reviewing;
+- `mutation_conversation_history.json`: the conversation with the LLM, fix rounds included.
 
 **Review.** Every kept mutation starts with `"human_eval": true`. A mutation can run and still not break the prompt, for example when it changes a detail the prompt leaves open. Set `"human_eval": false` on those, and the next steps ignore them.
 
 ```bash
 # try 3 samples
 export OPENAI_API_KEY=...
-cadtestbench mutate --provider openai --model gpt-4.1 --limit 3
+cadtestbench generate_mutations --provider openai --model gpt-4.1 --limit 3
 
 # your own programs, 4 samples at a time
-cadtestbench mutate --provider anthropic --model claude-sonnet-4-6 --input my_programs.jsonl --workers 4
+cadtestbench generate_mutations --provider anthropic --model claude-sonnet-4-6 --input my_programs.jsonl --workers 4
 ```
 
 Running the same command again skips the samples already done. The mutations are LLM-written code that runs on your machine: use a container if that is a concern.
+
+## Generate CADTests
+
+`cadtestbench generate_cadtests` is the second step: it asks an LLM for CADTests of each reference program, keeps those that pass on the reference, and refines them until they catch the reviewed mutations. It uses the prompts and settings of the run behind the released tests. The code is in [`src/cadtests/`](src/cadtests).
+
+```bash
+pip install -e '.[baselines]'
+cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUTATIONS_DIR
+```
+
+`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `claude-sonnet-4-6`. `MUTATIONS_DIR` is the output folder of `generate_mutations` (for example `runs/mutations/gpt-4.1`); only mutations with `"human_eval": true` are used. The input options are those of [Generate Mutations](#generate-mutations): the paper's references by default, or `--input FILE.jsonl`. Use the same input for both steps, so that the sample ids match.
+
+**Generation.** For each sample:
+
+1. The LLM reads the prompt (not the reference code) and writes tests, each a few lines of CadQuery ending in `check(condition, pass_msg, fail_msg)`.
+2. The tests run on the reference and on 5 rotated and moved copies of it. With the abstract prompts the copies are also scaled, since those prompts give no sizes (`--scale-augmentations` / `--no-scale-augmentations` to choose).
+3. The tests that pass on the reference run on each mutation and on 3 moved copies of it. A mutation is caught when any test fails on it.
+4. For up to 4 rounds, the LLM is shown the tests that fail on the reference or a copy, and the mutations no test catches, and adds, updates or deletes tests. The tests are run again after each round.
+5. The tests kept are those that pass on the reference after the last round.
+
+A sample with no reviewed mutations gets the tests of step 1 that pass on the reference, with no refinement.
+
+**Output.** `runs/cadtests/<MODEL>/<Abstract|Detailed>/generated_models/<sample_id>/` (or under `--out`) holds:
+
+- `generated_assertions.json`: the kept tests, each with an `assertion_id`, a description, the prompt text it checks and its code;
+- `code_with_assertions_final.py`: the reference followed by the kept tests, ready to run;
+- `results.json`: each test's result on the reference and its copies (with the tests that failed there), and for each mutation, whether it was caught and by which tests;
+- `conversation.json`: the conversation with the LLM, and what each refinement round added, updated or deleted.
+
+The released benchmark adds a step that is not part of this command: each test was labelled with the requirement it checks and its type (`cadtest_type`, `requirement_id`). Later fixes to the tests are listed under [Versions](#versions).
+
+```bash
+# try 3 samples, with the mutations of the previous step
+export ANTHROPIC_API_KEY=...
+cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --mutations runs/mutations/gpt-4.1 --limit 3
+
+# your own programs, 4 samples at a time
+cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --mutations runs/mutations/claude-sonnet-4-6 --input my_programs.jsonl --workers 4
+```
+
+Running the same command again skips the samples already done. Like the mutations, the tests are LLM-written code that runs on your machine.
 
 ## License
 

@@ -32,8 +32,7 @@ def run_process(code: str, timeout: float = 60) -> dict[str, object]:
     try:
         output = queue.get(timeout=10)
     except queue_module.Empty:
-        # The child died without reporting (e.g. a crash in OpenCascade). The
-        # original code waited here forever.
+        # The child died without reporting (e.g. a crash in OpenCascade).
         return {
             "exit_code": 1,
             "output": f"An exception occurred:\nProcess crashed (exit code {process.exitcode}).",

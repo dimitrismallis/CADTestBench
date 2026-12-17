@@ -1,4 +1,4 @@
-"""``cadtestbench mutate``: write mutations of a reference CadQuery program.
+"""``cadtestbench generate_mutations``: write mutations of a reference CadQuery program.
 
 Same procedure as the paper (stage 1 of building the CADTests): the LLM gets
 the design prompt and the reference code and returns 5-15 mutated programs,
@@ -9,14 +9,11 @@ that does not really break the prompt, and later stages ignore it.
 
 Per sample, under ``generated_models/<sample_id>/``::
 
-    prompt.txt, reference_code.py, ground_truth.stl     # the input, and its shape
-    generation.json                                     # outcome, tokens
+    prompt.txt, reference_code.py                       # the input
+    generation.json                                     # outcome, tokens, fix rounds
     mutations/generated_mutations.json                  # the kept mutations
-    mutations/mutation_stls/mutation_<id>.stl
-    mutations/mutation_codes/mutation_<id>_only.py      # each mutation as a script
-    mutations/mutation_validation_history.json
-    mutations/mutation_conversation_history.json
-    mutations/mutations_metadata.json
+    mutations/mutation_stls/mutation_<id>.stl           # their shapes, for review
+    mutations/mutation_conversation_history.json        # the LLM conversation, fix rounds included
 
 The prompts below are the paper's, word for word.
 """
@@ -32,8 +29,7 @@ from typing import Any
 from cadtestbench.generation.execution import run_process
 from cadtestbench.generation.llm import APIError, FatalAPIError, get_model, invoke
 from cadtestbench.generation.runner import GenerationResult, Interrupted
-
-from .sources import Sample, check_reference
+from cadtestbench.generation.sources import Sample, check_reference
 
 #: Fields every mutation must have.
 REQUIRED_FIELDS = (
@@ -203,7 +199,9 @@ class MutationGenerator:
         (output_dir / "prompt.txt").write_text(sample.prompt, encoding="utf-8")
         (output_dir / "reference_code.py").write_text(sample.code, encoding="utf-8")
 
-        problem = check_reference(sample.code, output_dir / "ground_truth.stl", self.timeout)
+        gt_stl = output_dir / "ground_truth.stl"
+        problem = check_reference(sample.code, gt_stl, self.timeout)
+        gt_stl.unlink(missing_ok=True)  # only needed to check the reference builds
         if problem:
             return GenerationResult(
                 success=False,
@@ -235,7 +233,6 @@ class MutationGenerator:
         stop: threading.Event | None,
     ) -> dict[str, Any]:
         """Ask for mutations, run and fix them, and write the kept ones."""
-        start_time = time.time()
         output_dir.mkdir(parents=True, exist_ok=True)
 
         messages = [
@@ -256,12 +253,17 @@ class MutationGenerator:
             return {"success": False, "error": f"Failed to parse mutations JSON: {e}"}
 
         kept, history = self._validate_and_fix(mutations, messages, output_dir, calls, stop)
-        _save_json(output_dir / "mutation_validation_history.json", history)
         _save_json(output_dir / "mutation_conversation_history.json", messages)
-        counts = {"mutations": len(kept), "validation_rounds": len(history)}
+        counts = {
+            "mutations": len(kept),
+            "validation_rounds": [
+                {"iteration": h["iteration"], "valid": h["valid_count"], "invalid": h["invalid_count"]}
+                for h in history
+            ],
+        }
         if not kept:
             return {"success": False, "error": "No mutation ran without errors.", "metadata": counts}
-        self._write_mutations(output_dir, sample, kept, history, content, start_time)
+        self._write_mutations(output_dir, kept)
         return {"success": True, "metadata": counts}
 
     def _validate_and_fix(
@@ -353,44 +355,11 @@ class MutationGenerator:
                 })
         return valid, invalid
 
-    def _write_mutations(
-        self,
-        output_dir: Path,
-        sample: Sample,
-        mutations: list[dict[str, Any]],
-        history: list[dict[str, Any]],
-        first_reply: str,
-        start_time: float,
-    ) -> None:
-        """generated_mutations.json, each mutation as a script, and mutations_metadata.json."""
+    def _write_mutations(self, output_dir: Path, mutations: list[dict[str, Any]]) -> None:
+        """generated_mutations.json, each mutation marked for review."""
         for mutation in mutations:
             mutation.setdefault("human_eval", True)
         _save_json(output_dir / "generated_mutations.json", mutations)
-
-        code_dir = output_dir / "mutation_codes"
-        code_dir.mkdir(exist_ok=True)
-        for mutation in mutations:
-            mutation_id = mutation["mutation_id"]
-            code = mutation["modified_code"]
-            if "cq.exporters.export" not in code:
-                # Relative, so the script runs from its own folder on any machine.
-                code += f"\n\n# Export to STL\ncq.exporters.export(final_result, 'mutation_{mutation_id}.stl')\n"
-            (code_dir / f"mutation_{mutation_id}_only.py").write_text(code, encoding="utf-8")
-
-        _save_json(output_dir / "mutations_metadata.json", {
-            "prompt": sample.prompt,
-            "reference_code": sample.code,
-            "generation_time": time.time() - start_time,
-            "model": self.model,
-            "temperature": self.fix_temperature,
-            "valid_mutation_count": len(mutations),
-            "validation_iterations": len(history),
-            "validation_history_summary": [
-                {"iteration": h["iteration"], "valid": h["valid_count"], "invalid": h["invalid_count"]}
-                for h in history
-            ],
-            "llm_raw_response": first_reply,
-        })
 
 
 def _parse_mutations(content: str) -> list[dict[str, Any]]:
