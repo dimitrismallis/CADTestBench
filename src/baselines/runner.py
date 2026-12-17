@@ -4,7 +4,7 @@ Writes the layout that ``cadtestbench evaluate`` reads::
 
     <out>/config.json
     <out>/generation_summary.json
-    <out>/generated_models/<sample_id>/gpt_generated.py   # the model's code
+    <out>/generated_models/<sample_id>/model.py           # the model's code
     <out>/generated_models/<sample_id>/prompt.txt
     <out>/generated_models/<sample_id>/generation.json    # outcome, time, tokens
     <out>/generated_models/<sample_id>/trace.json         # raw replies, per-call usage
@@ -117,7 +117,7 @@ def run_generation(
         if not result.success:
             fallback = _use_last_attempt(sample_dir)
             if fallback:
-                status["gpt_generated_from"] = fallback
+                status["model_from"] = fallback
         return _write_status(sample_dir, status)
 
     start = time.time()
@@ -177,7 +177,7 @@ def _usage(calls: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _use_last_attempt(sample_dir: Path) -> str | None:
-    """If a ReAct run never succeeded, keep its last attempt as gpt_generated.py.
+    """If a ReAct run never succeeded, keep its last attempt as model.py.
 
     The released results/paper_baselines/ folder does the same, so a failed sample is scored
     on the model's last code instead of counting as missing.

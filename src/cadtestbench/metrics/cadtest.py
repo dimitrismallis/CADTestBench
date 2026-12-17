@@ -265,6 +265,9 @@ def _compute_rs_scoring(
     }
 
 
+_OLD_CODE_PREFIX = "gpt_generated"
+
+
 def _resolve_model_code_path(
     sample_data: SampleData,
     generated_code_subdir: str,
@@ -298,6 +301,12 @@ def _resolve_model_code_path(
 
     if not strict_generated_code:
         candidates.extend(sorted(sample_dir.glob(f"**/{code_filename_prefix}*.py")))
+
+    # Earlier outputs named the file gpt_generated.py; still accept it.
+    if code_filename_prefix != _OLD_CODE_PREFIX:
+        for folder in (sample_dir, code_dir):
+            candidates.append(folder / f"{_OLD_CODE_PREFIX}.py")
+            candidates.extend(sorted(folder.glob(f"{_OLD_CODE_PREFIX}_*.py")))
 
     seen: Set[Path] = set()
     for path in candidates:
@@ -626,8 +635,8 @@ class CADTestMetric(EvaluationMetric):
         dataset: Optional[str] = None,
         partition: Optional[str] = None,
         generated_code_subdir: str = "generated_code",
-        code_filename_prefix: str = "gpt_generated",
-        legacy_code_filename: str = "gpt_generated.py",
+        code_filename_prefix: str = "model",
+        legacy_code_filename: str = "model.py",
         strict_generated_code: bool = False,
         sample_timeout: Optional[float] = default_sample_timeout_s,
         sample_max_memory_mb: Optional[float] = default_sample_max_memory_mb,

@@ -191,7 +191,8 @@ class EvaluationRunner:
             return None
 
         for stl_file in sample_dir.glob("*.stl"):
-            if stl_file.stat().st_size > 0 and "generated" in stl_file.name.lower():
+            name = stl_file.name.lower()
+            if stl_file.stat().st_size > 0 and (name == "model.stl" or "generated" in name):
                 return stl_file
         return None
 

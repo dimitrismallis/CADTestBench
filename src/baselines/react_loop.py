@@ -21,6 +21,7 @@ from .common import (
     TRACE_FILENAME,
     GenerationResult,
     Interrupted,
+    without_export,
 )
 from .execution import codestring_refine, run_process
 from .llm import get_model, invoke
@@ -142,7 +143,7 @@ class ReactMethod:
                 continue
 
             execution_code = prepare_code(codestring_refine(code), output_file)
-            (output_dir / f"react_attempt_{step}.py").write_text(execution_code)
+            (output_dir / f"react_attempt_{step}.py").write_text(without_export(execution_code))
             execution_result = run_process(execution_code, timeout=self.timeout)
             check_stop()
             attempt["execution"] = execution_result
@@ -150,7 +151,7 @@ class ReactMethod:
 
             if execution_result.get("exit_code", 1) == 0 and output_file.exists():
                 last_successful_code = execution_code
-                (output_dir / OUTPUT_PYTHON_FILENAME).write_text(execution_code)
+                (output_dir / OUTPUT_PYTHON_FILENAME).write_text(without_export(execution_code))
                 conversation.append(
                     ("user", self.success_observation(execution_result.get("output", "")))
                 )
