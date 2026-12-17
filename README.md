@@ -57,10 +57,11 @@ Each version is a tag with the same name on this repository and on the [Hugging 
 
 | Version | Code | Dataset | Notes |
 |---|---|---|---|
+| **v1.2** | [`v1.2`](https://github.com/dimitrismallis/CADTestBench/tree/v1.2) | [`v1.2`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.2) | Fixes detailed tests in 6 samples that did not match their prompts, reported in [issue #6](https://github.com/dimitrismallis/CADTestBench/issues/6). The [changelog](https://huggingface.co/datasets/dimitrismallis/CADTestBench/blob/main/CHANGELOG.md) lists every change. |
 | **v1.1** | [`v1.1`](https://github.com/dimitrismallis/CADTestBench/tree/v1.1) | [`v1.1`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.1) | Fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2), and the tests of those prompts. The [changelog](https://huggingface.co/datasets/dimitrismallis/CADTestBench/blob/main/CHANGELOG.md) lists every change. |
 | **v1.0** | [`v1.0`](https://github.com/dimitrismallis/CADTestBench/tree/v1.0) | [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0) | The version reported in the paper. |
 
-`cadtestbench evaluate` uses the latest version, currently v1.1, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, download it and pass it with `--dataset`. For example, to reproduce the paper's table on v1.0:
+`cadtestbench evaluate` uses the latest version, currently v1.2, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, download it and pass it with `--dataset`. For example, to reproduce the paper's table on v1.0:
 
 ```bash
 hf download dimitrismallis/CADTestBench --repo-type dataset --revision v1.0 --local-dir data/v1.0
