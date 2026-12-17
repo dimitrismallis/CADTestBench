@@ -35,6 +35,22 @@ VALID_PARTITIONS = ("abstract", "detailed")
 _TABLE_NAMES = ("samples", "cadtests")
 
 
+def resolve_dataset_source(raw: Any) -> str:
+    """A ``--dataset`` value as the data source takes it: local folders become
+    absolute paths (relative ones are read from the current directory), and Hub
+    ids pass through."""
+    if isinstance(raw, Path):
+        return str(raw.expanduser().resolve())
+    s = str(raw)
+    p = Path(s).expanduser()
+    if p.is_absolute():
+        return str(p.resolve())
+    candidate = (Path.cwd() / p).resolve()
+    if candidate.is_dir():
+        return str(candidate)
+    return s
+
+
 def _import_datasets():
     try:
         import datasets  # noqa: F401

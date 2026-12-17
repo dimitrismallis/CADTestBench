@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+# Where the benchmark is read from unless --dataset says otherwise.
+default_dataset = "dimitrismallis/CADTestBench"
+
 generated_models_dir = "generated_models"
 
 eval_samples_subdir = "samples"
