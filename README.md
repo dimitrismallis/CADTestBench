@@ -57,10 +57,11 @@ Each version is a tag with the same name on this repository and on the [Hugging 
 
 | Version | Code | Dataset | Notes |
 |---|---|---|---|
+| **v1.2** | [`v1.2`](https://github.com/dimitrismallis/CADTestBench/tree/v1.2) | [`v1.2`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.2) | Fixes detailed tests in 6 samples that did not match their prompts, reported in [issue #6](https://github.com/dimitrismallis/CADTestBench/issues/6). The [changelog](https://huggingface.co/datasets/dimitrismallis/CADTestBench/blob/main/CHANGELOG.md) lists every change. |
 | **v1.1** | [`v1.1`](https://github.com/dimitrismallis/CADTestBench/tree/v1.1) | [`v1.1`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.1) | Fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2), and the tests of those prompts. The [changelog](https://huggingface.co/datasets/dimitrismallis/CADTestBench/blob/main/CHANGELOG.md) lists every change. |
 | **v1.0** | [`v1.0`](https://github.com/dimitrismallis/CADTestBench/tree/v1.0) | [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0) | The version reported in the paper. |
 
-`cadtestbench evaluate` uses the latest version, currently v1.1, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, download it and pass it with `--dataset`. For example, to reproduce the paper's table on v1.0:
+`cadtestbench evaluate` uses the latest version, currently v1.2, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, download it and pass it with `--dataset`. For example, to reproduce the paper's table on v1.0:
 
 ```bash
 hf download dimitrismallis/CADTestBench --repo-type dataset --revision v1.0 --local-dir data/v1.0
@@ -108,27 +109,27 @@ python scripts/run_all_baselines.py
 </thead>
 <tbody>
 <tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
-<tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.794</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.635</td></tr>
-<tr><td>5-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
-<tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.767</td><td align="center">0.605</td></tr>
-<tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.817</td><td align="center">0.395</td></tr>
-<tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.882</td><td align="center">0.610</td></tr>
-<tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.834</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.922</td><td align="center">0.705</td></tr>
-<tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.821</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.917</td><td align="center">0.700</td></tr>
-<tr><td>5-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
-<tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.645</td></tr>
-<tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.720</td></tr>
+<tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.798</td><td align="center">0.425</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.635</td></tr>
+<tr><td>5-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.724</td><td align="center">0.490</td><td align="center">0.210</td><td align="center">0.743</td><td align="center">0.585</td></tr>
+<tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.694</td><td align="center">0.455</td><td align="center">0.180</td><td align="center">0.767</td><td align="center">0.605</td></tr>
+<tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.753</td><td align="center">0.375</td><td align="center">0.010</td><td align="center">0.817</td><td align="center">0.395</td></tr>
+<tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.797</td><td align="center">0.445</td><td align="center">0.010</td><td align="center">0.882</td><td align="center">0.610</td></tr>
+<tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.839</td><td align="center">0.500</td><td align="center">0.010</td><td align="center">0.922</td><td align="center">0.705</td></tr>
+<tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.828</td><td align="center">0.515</td><td align="center">0.005</td><td align="center">0.917</td><td align="center">0.700</td></tr>
+<tr><td>5-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.750</td><td align="center">0.535</td><td align="center">0.110</td><td align="center">0.836</td><td align="center">0.655</td></tr>
+<tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.732</td><td align="center">0.525</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.645</td></tr>
+<tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.880</td><td align="center">0.605</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.720</td></tr>
 <tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
-<tr><td>CADTests</td><td>GPT-5.2</td><td align="center">0.020</td><td align="center">0.824</td><td align="center">0.500</td><td align="center">0.020</td><td align="center">0.923</td><td align="center">0.725</td></tr>
-<tr><td>CADTests + Log</td><td>GPT-5.2</td><td align="center">0.015</td><td align="center">0.852</td><td align="center">0.515</td><td align="center">0.020</td><td align="center">0.922</td><td align="center">0.705</td></tr>
-<tr><td>CADTests</td><td>Claude-4.6-Sonnet</td><td align="center">0.005</td><td align="center">0.881</td><td align="center">0.590</td><td align="center"><b>0.000</b></td><td align="center">0.954</td><td align="center">0.775</td></tr>
-<tr><td>CADTests + Log</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center"><b>0.897</b></td><td align="center"><b>0.625</b></td><td align="center"><b>0.000</b></td><td align="center"><b>0.964</b></td><td align="center"><b>0.825</b></td></tr>
+<tr><td>CADTests</td><td>GPT-5.2</td><td align="center">0.020</td><td align="center">0.831</td><td align="center">0.530</td><td align="center">0.020</td><td align="center">0.923</td><td align="center">0.725</td></tr>
+<tr><td>CADTests + Log</td><td>GPT-5.2</td><td align="center">0.015</td><td align="center">0.859</td><td align="center">0.545</td><td align="center">0.020</td><td align="center">0.922</td><td align="center">0.705</td></tr>
+<tr><td>CADTests</td><td>Claude-4.6-Sonnet</td><td align="center">0.005</td><td align="center">0.888</td><td align="center">0.620</td><td align="center"><b>0.000</b></td><td align="center">0.954</td><td align="center">0.775</td></tr>
+<tr><td>CADTests + Log</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center"><b>0.904</b></td><td align="center"><b>0.655</b></td><td align="center"><b>0.000</b></td><td align="center"><b>0.964</b></td><td align="center"><b>0.825</b></td></tr>
 </tbody>
 </table>
 
 Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
-Scores are on dataset v1.1. The paper reports v1.0, where detailed RS is 0.001 higher for four baselines, and abstract RS and PR are lower by up to 0.002 and 0.015. The v1.0 table is in the [README of the `v1.0` tag](https://github.com/dimitrismallis/CADTestBench/tree/v1.0#paper-baselines).
+Scores are on dataset v1.2. The paper reports v1.0, where detailed RS and PR are lower by up to 0.007 and 0.030, and abstract RS and PR are lower by up to 0.002 and 0.015. IR is the same. The v1.0 table is in the [README of the `v1.0` tag](https://github.com/dimitrismallis/CADTestBench/tree/v1.0#paper-baselines).
 
 ### Regenerate the baselines
 
