@@ -1,0 +1,20 @@
+import sys, os
+import math
+import numpy as np
+import cadquery as cq
+
+def create_cad()-> cq.Workplane:
+    import sys, os
+    import math
+    import numpy as np
+    import cadquery as cq
+    
+    def create_cad() -> cq.Workplane:
+        # Create a rectangular prism (box) of size 40x20x10 mm, centered at the origin
+        result = cq.Workplane("XY").box(40, 20, 10)
+        return result
+    
+    final_result = create_cad()
+    return final_result
+
+final_result = create_cad()

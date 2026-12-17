@@ -91,7 +91,7 @@ Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four
 
 ## Paper Baselines
 
-[`results/paper_baselines/`](results/paper_baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`gpt_generated.py`), under `results/paper_baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
+[`results/paper_baselines/`](results/paper_baselines) holds the generated models of every code-generating baseline in the paper: for each sample, the prompt (`prompt.txt`) and the generated CadQuery code (`model.py`), under `results/paper_baselines/{method}/{planner}/{split}/generated_models/{sample_id}/`.
 
 ```bash
 # one baseline, one split
@@ -176,8 +176,10 @@ Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benc
 {BASELINE_DIR}/
 └── generated_models/
     └── {sample_id}/
-        └── gpt_generated.py      # default; other names via metric kwargs
+        └── model.py      # default; other names via metric kwargs
 ```
+
+Folders from earlier versions, with `gpt_generated.py` instead, are still read.
 
 **Convention in this repo’s baselines:** implement geometry in **`create_cad()`** (returns the model, usually `cq.Workplane`), then assign **`final_result`** at module scope so the runner can load it:
 

@@ -18,6 +18,7 @@ from .common import (
     TRACE_FILENAME,
     GenerationResult,
     Interrupted,
+    without_export,
 )
 from .execution import codestring_refine, run_process
 from .llm import get_model, invoke
@@ -70,7 +71,7 @@ class SingleShotMethod:
             if content is None:
                 raise RuntimeError("API returned empty response")
             execution_code = self.prepare_code(codestring_refine(content), output_file)
-            (output_dir / OUTPUT_PYTHON_FILENAME).write_text(execution_code)
+            (output_dir / OUTPUT_PYTHON_FILENAME).write_text(without_export(execution_code))
             execution_result = run_process(execution_code, timeout=self.timeout)
         except Exception as e:
             return GenerationResult(

@@ -6,9 +6,9 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-# Per-sample files. gpt_generated.py and prompt.txt are what results/paper_baselines/ holds.
-OUTPUT_PYTHON_FILENAME = "gpt_generated.py"
-OUTPUT_STL_FILENAME = "gpt_generated.stl"
+# Per-sample files. model.py and prompt.txt are what results/paper_baselines/ holds.
+OUTPUT_PYTHON_FILENAME = "model.py"
+OUTPUT_STL_FILENAME = "model.stl"
 PROMPT_FILENAME = "prompt.txt"
 TRACE_FILENAME = "trace.json"
 
@@ -25,6 +25,13 @@ class GenerationResult:
 
 class Interrupted(Exception):
     """The run was stopped (Ctrl-C) while this sample was in progress."""
+
+
+def without_export(code: str) -> str:
+    """The code as saved: the STL export line is only needed while generating,
+    and ``cadtestbench evaluate`` ignores it."""
+    lines = [line for line in code.splitlines() if "cq.exporters.export" not in line]
+    return "\n".join(lines).rstrip() + "\n"
 
 
 @cache

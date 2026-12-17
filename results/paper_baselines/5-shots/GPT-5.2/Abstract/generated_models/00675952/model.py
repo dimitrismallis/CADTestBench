@@ -1,0 +1,35 @@
+
+import cadquery as cq
+
+import sys, os
+import math
+import numpy as np
+import cadquery as cq
+
+def create_cad()-> cq.Workplane:
+    # Trapezoid parameters (mm)
+    bottom_width = 60.0   # longer base
+    top_width = 30.0      # shorter base
+    height = 25.0         # trapezoid height in Y
+    length = 40.0         # extrusion length in Z
+
+    # Define trapezoid in the XY plane (centered about X=0)
+    # Points go counter-clockwise
+    pts = [
+        (-bottom_width / 2, 0.0),
+        ( bottom_width / 2, 0.0),
+        ( top_width / 2,    height),
+        (-top_width / 2,    height),
+    ]
+
+    result = (
+        cq.Workplane("XY")
+        .polyline(pts)
+        .close()
+        .extrude(length)
+    )
+
+    final_result = result
+    return final_result
+
+final_result = create_cad()

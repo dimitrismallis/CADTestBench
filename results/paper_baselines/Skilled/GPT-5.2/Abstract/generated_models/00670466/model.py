@@ -1,0 +1,33 @@
+
+import cadquery as cq
+
+import sys, os
+import math
+import numpy as np
+import cadquery as cq
+
+def create_cad()-> cq.Workplane:
+    # --- Parameters ---
+    base = 60.0          # length of the base (mm)
+    height = 6.0         # small height -> base angles close to 90 degrees
+    thickness = 20.0     # extrusion distance (mm)
+
+    # Isosceles triangle points (centered about X=0)
+    p1 = (-base / 2.0, 0.0)
+    p2 = ( base / 2.0, 0.0)
+    p3 = (0.0, height)
+
+    # --- Model ---
+    tri = (
+        cq.Workplane("XY")
+        .moveTo(*p1)
+        .lineTo(*p2)
+        .lineTo(*p3)
+        .close()
+        .extrude(thickness)
+    )
+
+    final_result = tri
+    return final_result
+
+final_result = create_cad()
