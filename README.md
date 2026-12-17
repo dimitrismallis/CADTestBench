@@ -288,42 +288,48 @@ pip install -e '.[baselines]'
 cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUTATIONS_DIR
 ```
 
-`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `claude-sonnet-4-6`. `MUTATIONS_DIR` is the output folder of `generate_mutations` (for example `runs/mutations/gpt-4.1`), the one that holds `generated_models/`; only mutations with `"human_eval": true` are used. A sample with no mutations file there fails before any LLM call, for example one where `generate_mutations` kept no mutation. If no sample has one, the command stops: check the folder. The input options are those of [Generate Mutations](#generate-mutations): the paper's references by default, or `--input FILE.jsonl`. Use the same input for both steps, so that the sample ids match.
+`PROVIDER` and `MODEL` work as in [Regenerate the baselines](#regenerate-the-baselines). The paper used `claude-sonnet-4-6`.
+
+**Input.** The same options as [Generate Mutations](#generate-mutations): the paper's references by default, or `--input FILE.jsonl`. Use the same input for both steps, so that the sample ids match.
+
+**Mutations.** Pass one of:
+
+- `--mutations MUTATIONS_DIR`: the output folder of `generate_mutations`, the one that holds `generated_models/` (for example `runs/mutations/gpt-4.1`). Only mutations with `"human_eval": true` are used. A sample with no mutations file there fails before any LLM call; if no sample has one, the command stops.
+- `--no-mutations`: write tests without mutations. Steps 3 and 4 below are skipped, so the tests kept are those of step 1 that pass on the reference.
 
 **Generation.** For each sample:
 
 1. The LLM reads the prompt (not the reference code) and writes tests, each a few lines of CadQuery ending in `check(condition, pass_msg, fail_msg)`.
 2. The tests run on the reference and on 5 rotated and moved copies of it. With the abstract prompts the copies are also scaled, since those prompts give no sizes (`--scale-augmentations` / `--no-scale-augmentations` to choose).
 3. The tests that pass on the reference run on each mutation and on 3 moved copies of it. A mutation is caught when any test fails on it.
-4. For up to 4 rounds, the LLM is shown the tests that fail on the reference or a copy, and the mutations no test catches, and adds, updates or deletes tests. The tests are run again after each round.
+4. For up to 4 rounds, the LLM sees the tests that fail on the reference or a copy, and the mutations no test catches, and adds, updates or deletes tests. The tests run again after each round.
 5. The tests kept are those that pass on the reference after the last round.
 
-A sample whose mutations were all set to `"human_eval": false` gets the tests of step 1 that pass on the reference, with no refinement.
-
-**Without mutations.** `--no-mutations` replaces `--mutations` and skips steps 3 and 4 for every sample: the tests kept are those of step 1 that pass on the reference. The output goes to `runs/cadtests/<MODEL>_no_mutations/`, and `results.json` has no mutation results.
-
-**Output.** `runs/cadtests/<MODEL>/<Abstract|Detailed>/generated_models/<sample_id>/` (or under `--out`) holds:
+**Output.** `runs/cadtests/<MODEL>/<Abstract|Detailed>/generated_models/<sample_id>/` holds the files below. With `--no-mutations` the model folder is `<MODEL>_no_mutations`; `--out` sets another folder.
 
 - `generated_assertions.json`: the kept tests, each with an `assertion_id`, a description, the prompt text it checks and its code;
 - `code_with_assertions_final.py`: the reference followed by the kept tests, ready to run;
-- `results.json`: each test's result on the reference and its copies (with the tests that failed there), and for each mutation, whether it was caught and by which tests;
-- `conversation.json`: the conversation with the LLM, and what each refinement round added, updated or deleted.
+- `results.json`: each test's result on the reference and its copies, and for each mutation, whether it was caught and by which tests;
+- `conversation.json`: the conversation with the LLM, and what each refinement round changed.
 
 The released benchmark adds a step that is not part of this command: each test was labelled with the requirement it checks and its type (`cadtest_type`, `requirement_id`). Later fixes to the tests are listed under [Versions](#versions).
 
+**Examples.**
+
 ```bash
-# try 3 samples, with the mutations of the previous step
 export ANTHROPIC_API_KEY=...
+
+# 3 samples, with the mutations of the previous step
 cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --mutations runs/mutations/gpt-4.1 --limit 3
+
+# 3 samples, without mutations
+cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --no-mutations --limit 3
 
 # your own programs, 4 samples at a time
 cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --mutations runs/mutations/claude-sonnet-4-6 --input my_programs.jsonl --workers 4
-
-# without mutations
-cadtestbench generate_cadtests --provider anthropic --model claude-sonnet-4-6 --no-mutations --limit 3
 ```
 
-Running the same command again skips the samples already done. Like the mutations, the tests are LLM-written code that runs on your machine.
+Running the same command again skips the samples already done. Like the mutations, the tests are LLM-written code that runs on your machine: use a container if that is a concern.
 
 ## License
 
