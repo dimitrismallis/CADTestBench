@@ -238,7 +238,7 @@ Scores are on dataset v1.2, the latest version.
 <details>
 <summary><b>Paper version (dataset v1.0)</b></summary>
 
-The table reported in the paper, scored on dataset [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0). To reproduce them, evaluate every baseline on v1.0:
+The table reported in the paper, scored on dataset [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0). To reproduce it, evaluate every baseline on v1.0:
 
 ```bash
 python scripts/run_all_baselines.py --revision v1.0
