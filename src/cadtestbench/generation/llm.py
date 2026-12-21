@@ -19,6 +19,19 @@ API_KEY_ENV = {
     "nebius": "NEBIUS_API_KEY",
 }
 
+
+
+def missing_api_key(provider: str) -> str | None:
+    """None if a key for ``provider`` is set, otherwise what to set.
+
+    Anthropic also takes a sign-in token (sent as Bearer) in ANTHROPIC_AUTH_TOKEN.
+    """
+    names = [API_KEY_ENV[provider]] + (["ANTHROPIC_AUTH_TOKEN"] if provider == "anthropic" else [])
+    if any(os.environ.get(name) for name in names):
+        return None
+    return " or ".join(names)
+
+
 # Seconds to wait before each retry of a rate-limited or failed call.
 RETRY_DELAYS = (2, 4, 8, 16, 32, 60, 60, 60)
 
@@ -52,7 +65,7 @@ def get_model(provider: str, model_name: str, **kwargs: Any):
             return ChatNebius(model=model_name, api_key=api_key, **kwargs)
     except ImportError as e:
         raise ImportError(
-            f"{e.name} is not installed. Install the baselines extra: pip install -e '.[baselines]'"
+            f"{e.name} is not installed. Install the generation extra: pip install -e '.[generation]'"
         ) from None
     raise ValueError(f"Unknown provider {provider!r}; expected one of {PROVIDERS}")
 

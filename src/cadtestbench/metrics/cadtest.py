@@ -634,6 +634,7 @@ class CADTestMetric(EvaluationMetric):
         self,
         dataset: Optional[str] = None,
         partition: Optional[str] = None,
+        revision: Optional[str] = None,
         generated_code_subdir: str = "generated_code",
         code_filename_prefix: str = "model",
         legacy_code_filename: str = "model.py",
@@ -650,6 +651,7 @@ class CADTestMetric(EvaluationMetric):
                 raise ValueError(f"{name} must be >= 0 (0 disables it), got {limit}")
         self.dataset = dataset
         self.partition = partition
+        self.revision = revision
         self.generated_code_subdir = generated_code_subdir
         self.code_filename_prefix = code_filename_prefix
         self.legacy_code_filename = legacy_code_filename
@@ -669,7 +671,7 @@ class CADTestMetric(EvaluationMetric):
                 raise ValueError(
                     "CADTestMetric requires 'partition' ('abstract' or 'detailed')."
                 )
-            self._source = HFDatasetSource(self.dataset, self.partition)
+            self._source = HFDatasetSource(self.dataset, self.partition, self.revision)
         return self._source
 
     def compute_sample_metric(self, sample_data: SampleData) -> MetricResult:

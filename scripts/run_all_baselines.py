@@ -10,6 +10,7 @@ Examples, from the project root after ``pip install -e .``:
 
     python scripts/run_all_baselines.py
     python scripts/run_all_baselines.py --jobs 2 --dataset data/hf
+    python scripts/run_all_baselines.py --revision v1.0   # the paper's table, on dataset v1.0
     python scripts/run_all_baselines.py --limit 5     # quick check, 5 samples per run
 """
 from __future__ import annotations
@@ -60,6 +61,8 @@ def run_one(folder: str, split: str, args: argparse.Namespace):
     ]
     if args.dataset:
         cmd += ["--dataset", args.dataset]
+    if args.revision:
+        cmd += ["--revision", args.revision]
     if args.eval_root:
         cmd += ["--eval-root", args.eval_root]
     if args.limit:
@@ -105,6 +108,8 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", help="Passed to `cadtestbench evaluate` "
                         "(local Parquet root or Hugging Face repo id).")
+    parser.add_argument("--revision", help="Passed to `cadtestbench evaluate`: the version of "
+                        "the Hugging Face dataset, e.g. v1.0. Default: the latest version.")
     parser.add_argument("--eval-root", help="Passed to `cadtestbench evaluate`; "
                         "where the evaluation runs are saved.")
     parser.add_argument("--limit", type=int, help="Evaluate only the first N samples of each split.")

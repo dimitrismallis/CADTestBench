@@ -1,30 +1,14 @@
-"""Shared pieces: the result of one generation, per-sample file names, skill files."""
+"""Per-sample file names and the skill files of the baselines."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
-from typing import Any
 
 # Per-sample files. model.py and prompt.txt are what results/paper_baselines/ holds.
 OUTPUT_PYTHON_FILENAME = "model.py"
 OUTPUT_STL_FILENAME = "model.stl"
 PROMPT_FILENAME = "prompt.txt"
 TRACE_FILENAME = "trace.json"
-
-
-@dataclass
-class GenerationResult:
-    """Outcome of one sample. ``success`` means the final code ran and wrote an STL."""
-
-    success: bool
-    error: str | None = None
-    generation_time: float = 0.0
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
-class Interrupted(Exception):
-    """The run was stopped (Ctrl-C) while this sample was in progress."""
 
 
 def without_export(code: str) -> str:

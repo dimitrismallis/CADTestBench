@@ -440,6 +440,7 @@ class EvaluationRunner:
         return {
             "evaluation_info": {
                 "dataset": self.dataset_loader.dataset,
+                "revision": getattr(self.dataset_loader, "revision", None),
                 "generation_dir": str(self.generation_dir),
                 "output_dir": str(self.output_dir),
                 "partition": self.partition,

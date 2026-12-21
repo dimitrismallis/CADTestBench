@@ -6,9 +6,24 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .constants import default_sample_max_memory_mb, default_sample_timeout_s
+from .constants import default_dataset, default_sample_max_memory_mb, default_sample_timeout_s
+from .data_source import resolve_dataset_source
 from .loaders import CADTestBenchLoader
 from .runner import EvaluationRunner
+
+# Generation commands and the module whose main() runs each. "generate" is the
+# first name of generate_baselines, kept so earlier commands still work.
+_GENERATION_COMMANDS = {
+    "generate_baselines": "baselines.cli",
+    "generate_mutations": "mutations.cli",
+    "generate_cadtests": "cadtests.cli",
+    "generate": "baselines.cli",
+}
+_GENERATION_HELP = {
+    "generate_baselines": "Generate models with a paper baseline",
+    "generate_mutations": "Generate mutations of reference CAD programs",
+    "generate_cadtests": "Generate CADTests for reference CAD programs",
+}
 
 _CADTEST_TOPLEVEL_KWARGS = (
     "code_filename_prefix",
@@ -19,7 +34,6 @@ _CADTEST_TOPLEVEL_KWARGS = (
     "sample_max_memory_mb",
 )
 
-_DEFAULT_HUB_DATASET = "dimitrismallis/CADTestBench"
 
 
 def _finalize_evaluate_paths(args: argparse.Namespace) -> argparse.Namespace:
@@ -48,29 +62,18 @@ def _resolve_local_path(raw: Any) -> Path:
     return (Path.cwd() / p).resolve()
 
 
-def _resolve_dataset_source(raw: Any) -> str:
-    """Resolve a dataset source string; relative local paths use ``cwd``; Hub ids pass through."""
-    if isinstance(raw, Path):
-        return str(raw.expanduser().resolve())
-    s = str(raw)
-    p = Path(s).expanduser()
-    if p.is_absolute():
-        return str(p.resolve())
-    candidate = (Path.cwd() / p).resolve()
-    if candidate.is_dir():
-        return str(candidate)
-    return s
-
 
 def _normalize_evaluate_config(args: argparse.Namespace) -> argparse.Namespace:
     """Expand shorthand: ``dataset`` + ``partition`` -> default cadtest metric."""
     metrics = getattr(args, "metrics", None)
-    dataset_raw = getattr(args, "dataset", None) or _DEFAULT_HUB_DATASET
-    dataset = _resolve_dataset_source(dataset_raw)
+    dataset_raw = getattr(args, "dataset", None) or default_dataset
+    dataset = resolve_dataset_source(dataset_raw)
     partition = getattr(args, "partition", None)
 
     if not metrics and dataset and partition:
         kwargs: Dict[str, Any] = {"dataset": dataset, "partition": partition}
+        if getattr(args, "revision", None):
+            kwargs["revision"] = args.revision
         for k in _CADTEST_TOPLEVEL_KWARGS:
             if not hasattr(args, k):
                 continue
@@ -105,6 +108,7 @@ def _create_argument_parser() -> argparse.ArgumentParser:
 Examples:
   cadtestbench evaluate results/paper_baselines/.../Abstract --partition abstract
   cadtestbench evaluate /path/to/run/Detailed --partition detailed --dataset data/hf
+  cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Abstract --partition abstract --revision v1.0
   cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
         """,
     )
@@ -128,7 +132,16 @@ Examples:
         help=(
             "CADTestBench dataset source: local Parquet root (e.g. data/hf) "
             "or Hugging Face Hub repo id. Default when omitted: "
-            f"{_DEFAULT_HUB_DATASET}."
+            f"{default_dataset}."
+        ),
+    )
+    eval_parser.add_argument(
+        "--revision",
+        type=str,
+        default=None,
+        help=(
+            "Version of the Hugging Face dataset to evaluate on: a tag such as v1.0 "
+            "(see the README's Versions). Default: the latest version."
         ),
     )
     eval_parser.add_argument(
@@ -185,12 +198,11 @@ Examples:
         ),
     )
 
-    # Handled by baselines.cli (see main); listed here for --help.
-    subparsers.add_parser(
-        "generate",
-        help="Generate models with a paper baseline (needs: pip install -e '.[baselines]')",
-        add_help=False,
-    )
+    # Handled by their own packages (see main); listed here for --help.
+    for name, help_text in _GENERATION_HELP.items():
+        subparsers.add_parser(
+            name, help=f"{help_text} (needs: pip install -e '.[generation]')", add_help=False
+        )
 
     return parser
 
@@ -259,7 +271,7 @@ def _run_evaluate(args: argparse.Namespace) -> int:
 
     partition = args.partition
 
-    dataset_loader = CADTestBenchLoader(args.dataset, partition)
+    dataset_loader = CADTestBenchLoader(args.dataset, partition, getattr(args, "revision", None))
     runner = EvaluationRunner(
         dataset_loader=dataset_loader,
         generation_dir=args.generation_dir,
@@ -303,6 +315,7 @@ def _print_run_header(
     print("-" * 72)
     print(f"  Generation dir : {args.generation_dir}")
     print(f"  Dataset        : {args.dataset}")
+    print(f"  Revision       : {getattr(args, 'revision', None) or 'latest'}")
     print(f"  Partition      : {runner.partition}")
     print(f"  Run name       : {runner.run_name}")
     print(f"  Output dir     : {runner.output_dir}")
@@ -340,10 +353,10 @@ def _print_run_summary(summary: Dict[str, Any], runner: EvaluationRunner) -> Non
 
 def main(argv: List[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["generate"]:
-        from baselines.cli import main as generate_main
+    if argv[:1] and argv[0] in _GENERATION_COMMANDS:
+        from importlib import import_module
 
-        return generate_main(argv[1:])
+        return import_module(_GENERATION_COMMANDS[argv[0]]).main(argv[1:])
 
     parser = _create_argument_parser()
     args = parser.parse_args(argv)

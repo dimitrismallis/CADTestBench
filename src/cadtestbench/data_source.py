@@ -35,6 +35,22 @@ VALID_PARTITIONS = ("abstract", "detailed")
 _TABLE_NAMES = ("samples", "cadtests")
 
 
+def resolve_dataset_source(raw: Any) -> str:
+    """A ``--dataset`` value as the data source takes it: local folders become
+    absolute paths (relative ones are read from the current directory), and Hub
+    ids pass through."""
+    if isinstance(raw, Path):
+        return str(raw.expanduser().resolve())
+    s = str(raw)
+    p = Path(s).expanduser()
+    if p.is_absolute():
+        return str(p.resolve())
+    candidate = (Path.cwd() / p).resolve()
+    if candidate.is_dir():
+        return str(candidate)
+    return s
+
+
 def _import_datasets():
     try:
         import datasets  # noqa: F401
@@ -49,7 +65,9 @@ def _import_datasets():
 class HFDatasetSource:
     """Lazy reader for the two CADTestBench Parquet tables of one partition."""
 
-    def __init__(self, source: str, partition: str):
+    def __init__(self, source: str, partition: str, revision: Optional[str] = None):
+        """``revision`` picks a version of a Hub dataset (a tag such as ``v1.0``,
+        a branch or a commit); ``None`` reads its default branch, the latest version."""
         if not source:
             raise ValueError("HFDatasetSource requires a non-empty 'source'.")
         if partition not in VALID_PARTITIONS:
@@ -60,6 +78,12 @@ class HFDatasetSource:
         self.source: str = str(source)
         self.partition: str = partition
         self._is_local: bool = self._looks_local(self.source)
+        self.revision: Optional[str] = revision or None
+        if self._is_local and self.revision:
+            raise ValueError(
+                f"revision {self.revision!r} applies to a Hugging Face repo id, but "
+                f"{self.source} is a local folder: it holds a single version."
+            )
 
         self._tables: Dict[str, List[Dict[str, Any]]] = {}
         self._sample_index: Optional[Dict[str, Dict[str, Any]]] = None
@@ -100,7 +124,7 @@ class HFDatasetSource:
             ds = datasets.Dataset.from_parquet(str(local_path))
         else:
             ds = datasets.load_dataset(
-                self.source, name=table_name, split=self.partition
+                self.source, name=table_name, split=self.partition, revision=self.revision
             )
 
         rows = ds.to_list()
