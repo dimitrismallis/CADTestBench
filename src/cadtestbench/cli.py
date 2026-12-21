@@ -72,6 +72,8 @@ def _normalize_evaluate_config(args: argparse.Namespace) -> argparse.Namespace:
 
     if not metrics and dataset and partition:
         kwargs: Dict[str, Any] = {"dataset": dataset, "partition": partition}
+        if getattr(args, "revision", None):
+            kwargs["revision"] = args.revision
         for k in _CADTEST_TOPLEVEL_KWARGS:
             if not hasattr(args, k):
                 continue
@@ -106,6 +108,7 @@ def _create_argument_parser() -> argparse.ArgumentParser:
 Examples:
   cadtestbench evaluate results/paper_baselines/.../Abstract --partition abstract
   cadtestbench evaluate /path/to/run/Detailed --partition detailed --dataset data/hf
+  cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Abstract --partition abstract --revision v1.0
   cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Detailed --partition detailed --limit 10
         """,
     )
@@ -130,6 +133,15 @@ Examples:
             "CADTestBench dataset source: local Parquet root (e.g. data/hf) "
             "or Hugging Face Hub repo id. Default when omitted: "
             f"{default_dataset}."
+        ),
+    )
+    eval_parser.add_argument(
+        "--revision",
+        type=str,
+        default=None,
+        help=(
+            "Version of the Hugging Face dataset to evaluate on: a tag such as v1.0 "
+            "(see the README's Versions). Default: the latest version."
         ),
     )
     eval_parser.add_argument(
@@ -189,7 +201,7 @@ Examples:
     # Handled by their own packages (see main); listed here for --help.
     for name, help_text in _GENERATION_HELP.items():
         subparsers.add_parser(
-            name, help=f"{help_text} (needs: pip install -e '.[baselines]')", add_help=False
+            name, help=f"{help_text} (needs: pip install -e '.[generation]')", add_help=False
         )
 
     return parser
@@ -259,7 +271,7 @@ def _run_evaluate(args: argparse.Namespace) -> int:
 
     partition = args.partition
 
-    dataset_loader = CADTestBenchLoader(args.dataset, partition)
+    dataset_loader = CADTestBenchLoader(args.dataset, partition, getattr(args, "revision", None))
     runner = EvaluationRunner(
         dataset_loader=dataset_loader,
         generation_dir=args.generation_dir,
@@ -303,6 +315,7 @@ def _print_run_header(
     print("-" * 72)
     print(f"  Generation dir : {args.generation_dir}")
     print(f"  Dataset        : {args.dataset}")
+    print(f"  Revision       : {getattr(args, 'revision', None) or 'latest'}")
     print(f"  Partition      : {runner.partition}")
     print(f"  Run name       : {runner.run_name}")
     print(f"  Output dir     : {runner.output_dir}")

@@ -22,11 +22,33 @@ This repository contains CADTestBench, the first test-based benchmark for Text-t
 
 ## News
 
-- **[Dec 2026]** We release the CADTests generation code: `cadtestbench generate_cadtests` writes CADTests for reference CAD programs from their prompt and reviewed mutations, with the paper's prompts and settings. See [Generate CADTests](#generate-cadtests).
+- **[Dec 2026]** We release the CADTests generation code: `cadtestbench generate_cadtests` writes CADTests for reference CAD programs from their prompt and mutations, with the paper's prompts and settings. See [Generate CADTests](#generate-cadtests).
 - **[Dec 2026]** We release the mutation generation code: `cadtestbench generate_mutations` asks an LLM for mutations of reference CAD programs, the first step of writing CADTests. See [Generate Mutations](#generate-mutations).
+- **[Dec 2026]** Dataset **v1.2** fixes detailed tests in 6 samples that did not match their prompts, reported in [issue #6](https://github.com/dimitrismallis/CADTestBench/issues/6). `cadtestbench evaluate` now uses v1.2, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the code that generated the text-only baselines: `cadtestbench generate_baselines` reruns 5-shots, Skilled, ReAct, CADTests and CADTests + Log with any model. See [Regenerate the baselines](#regenerate-the-baselines).
 - **[Dec 2026]** Dataset **v1.1** fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2). `cadtestbench evaluate` now uses v1.1, and the [Paper Baselines](#paper-baselines) table is re-scored on it. See [Versions](#versions).
 - **[Dec 2026]** We release the generated models of all code-generating baselines in the paper, with a script that evaluates them all. See [Paper Baselines](#paper-baselines).
+
+## Contents
+
+- [CADTestBench](#cadtestbench)
+  - [Why test-based evaluation?](#why-test-based-evaluation)
+  - [What's in the benchmark](#whats-in-the-benchmark)
+  - [The `cadtest` metrics](#the-cadtest-metrics)
+  - [Versions](#versions)
+- [Installation](#installation)
+- [Quick Start in Browser](#quick-start-in-browser)
+- [Evaluate your Text-to-CAD method with CADTestBench](#evaluate-your-text-to-cad-method-with-cadtestbench)
+  - [Program format](#program-format)
+  - [Generated models layout](#generated-models-layout)
+  - [Run the evaluation](#run-the-evaluation)
+  - [Evaluation output](#evaluation-output)
+- [Paper Baselines](#paper-baselines)
+  - [Regenerate the baselines](#regenerate-the-baselines)
+- [Generate Mutations](#generate-mutations)
+- [Generate CADTests](#generate-cadtests)
+- [License](#license)
+- [Citation](#citation)
 
 ## CADTestBench
 
@@ -53,6 +75,14 @@ Text prompts are inherently ambiguous: many valid CAD models can satisfy the sam
 - A suite of CADTests per prompt, synthesized and refined through mutation analysis
 - Per-test metadata: requirement linkage, test type, classification rationale
 
+### The `cadtest` metrics
+
+For each sample, the generated model is run and each of the sample's cadtests is checked against the resulting CadQuery object in memory, not against the exported mesh. Each split reports three metrics:
+
+- **IR — invalid ratio (lower is better).** The share of samples whose model fails to run: it raises an error, produces no model, or exceeds the per-sample time or memory limit. All cadtests of such a sample count as failed.
+- **RS — requirement score (higher is better).** Cadtests are grouped by the requirement of the prompt they check, and a requirement is met only if all of its cadtests pass. A sample scores the fraction of its requirements that are met; RS is the average over all samples, with a sample whose model fails to run scoring 0.
+- **PR — pass rate (higher is better).** The share of samples that pass every one of their cadtests.
+
 ### Versions
 
 Each version is a tag with the same name on this repository and on the [Hugging Face dataset](https://huggingface.co/datasets/dimitrismallis/CADTestBench). Later fixes to tests or prompts get a new version; earlier versions stay available under their tags.
@@ -63,11 +93,10 @@ Each version is a tag with the same name on this repository and on the [Hugging 
 | **v1.1** | [`v1.1`](https://github.com/dimitrismallis/CADTestBench/tree/v1.1) | [`v1.1`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.1) | Fixes 3 abstract tests and 3 detailed prompts reported in [issue #2](https://github.com/dimitrismallis/CADTestBench/issues/2), and the tests of those prompts. The [changelog](https://huggingface.co/datasets/dimitrismallis/CADTestBench/blob/main/CHANGELOG.md) lists every change. |
 | **v1.0** | [`v1.0`](https://github.com/dimitrismallis/CADTestBench/tree/v1.0) | [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0) | The version reported in the paper. |
 
-`cadtestbench evaluate` uses the latest version, currently v1.2, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, download it and pass it with `--dataset`. For example, to reproduce the paper's table on v1.0:
+`cadtestbench evaluate` uses the latest version, currently v1.2, and so does the code at an earlier tag. To load a specific version, pass its tag as `revision` to `load_dataset`. To evaluate on a specific version, pass its tag with `--revision`. For example, on v1.0:
 
 ```bash
-hf download dimitrismallis/CADTestBench --repo-type dataset --revision v1.0 --local-dir data/v1.0
-python scripts/run_all_baselines.py --dataset data/v1.0
+cadtestbench evaluate results/paper_baselines/React/GPT-5.2/Abstract --partition abstract --revision v1.0
 ```
 
 ## Installation
@@ -91,6 +120,77 @@ CadQuery is pinned to **`cadquery==2.8.0`** with **`cadquery-ocp==7.9.3.1.1`**. 
 Open **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** for four paper baselines (GPT-5.2 and Claude 4.6 Sonnet, abstract and detailed splits) with **preloaded** cadtest results. Browse directly in the browser.
 
 [![CADTestBench Viewer — paper baselines and per-sample cadtests](assets/CADTestBenchViewer.png)](https://cadtestbench-viewer.vercel.app/)
+
+## Evaluate your Text-to-CAD method with CADTestBench
+
+A Text-to-CAD method takes a text prompt and returns a CAD model. To evaluate yours, run it on every benchmark prompt, save each result as a CadQuery program, and score the programs with `cadtestbench evaluate`:
+
+1. **Get the prompts.** Load the benchmark from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)). Each sample has an *abstract* and a *detailed* prompt, and the two splits are evaluated separately.
+2. **Generate a program per prompt.** Give each prompt to your method and save the CadQuery program it returns as `model.py`, in the [format](#program-format) and [layout](#generated-models-layout) below.
+3. **Score the programs.** See [Run the evaluation](#run-the-evaluation).
+
+### Program format
+
+Each `model.py` must store the finished CadQuery model in a top-level variable named **`final_result`**. The evaluator runs the file and tests that variable.
+
+Your method can write programs in this format directly, or you can convert its output to it. The [paper baselines](src/baselines/methods) write it directly. They are prompted to produce programs like this:
+
+```python
+import cadquery as cq
+
+def create_cad() -> cq.Workplane:
+    # ... model code goes here ...
+    return result  # the finished CadQuery model
+
+final_result = create_cad()
+```
+
+### Generated models layout
+
+Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benchmark sample id is a folder:
+
+```
+{BASELINE_DIR}/
+└── generated_models/
+    └── {sample_id}/
+        └── model.py      # default; other names via metric kwargs
+```
+
+Folders from earlier versions, with `gpt_generated.py` instead, are still read.
+
+### Run the evaluation
+
+- **Partition** — **`--partition` is required:** `abstract` or `detailed`.
+
+```bash
+cadtestbench evaluate path/to/method --partition abstract
+```
+
+More flags: `--limit`, `--sample-ids`, `--dataset`, `--revision`, `--run-label`, `--eval-root`, `--sample-timeout`, `--sample-max-memory-mb` — see `cadtestbench evaluate --help`.
+
+- **Per-sample limits** — each sample (model + cadtests) runs in a forked child process with a 20 s time limit and a 2048 MB memory limit (resident memory, checked once a second). A sample that exceeds a limit, for example an OpenCascade operation that never returns, or whose process dies without a result, is scored as invalid with all its cadtests failed, the same as a model that raises an error. Set either flag to `0` to disable that limit; with both at `0`, or on platforms without `fork` (Windows), samples run in-process without limits.
+
+```bash
+cadtestbench evaluate path/to/method --partition detailed --limit 10
+```
+
+### Evaluation output
+
+Each run is written under `eval_root` (default `{project_root}/eval`) in a timestamped folder:
+
+```
+{eval_root}/
+└── {YYYYMMDD_HHMMSS}_…_{partition}/
+    ├── config.json                 # resolved run configuration
+    ├── evaluation_summary.json     # aggregate metrics and timing
+    └── samples/
+        └── {sample_id}/
+            ├── summary.json          # per-sample metrics and metadata
+            ├── generated.stl         # mesh from the generated model
+            └── code_with_cadtests.py # optional replay bundle (debug)
+```
+
+Inspect runs in **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** by dragging the timestamped folder (`{YYYYMMDD_HHMMSS}_…_{partition}/`, the one that contains `config.json`, `evaluation_summary.json`, and `samples/`) into the page.
 
 ## Paper Baselines
 
@@ -131,14 +231,50 @@ python scripts/run_all_baselines.py
 
 Best result in each column in bold. IR, RS and PR are defined in [The `cadtest` metrics](#the-cadtest-metrics).
 
-Scores are on dataset v1.2. The paper reports v1.0, where detailed RS and PR are lower by up to 0.007 and 0.030, and abstract RS and PR are lower by up to 0.002 and 0.015. IR is the same. The v1.0 table is in the [README of the `v1.0` tag](https://github.com/dimitrismallis/CADTestBench/tree/v1.0#paper-baselines).
+Scores are on dataset v1.2, the latest version.
+
+<details>
+<summary><b>Paper version (dataset v1.0)</b></summary>
+
+The table reported in the paper, scored on dataset [`v1.0`](https://huggingface.co/datasets/dimitrismallis/CADTestBench/tree/v1.0). The current code gives the same scores on v1.0. To reproduce them, evaluate every baseline on v1.0:
+
+```bash
+python scripts/run_all_baselines.py --revision v1.0
+```
+
+<table>
+<thead>
+<tr><th rowspan="2" align="left">Method</th><th rowspan="2" align="left">Planner</th><th colspan="3">Detailed</th><th colspan="3">Abstract</th></tr>
+<tr><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th><th>IR ↓</th><th>RS ↑</th><th>PR ↑</th></tr>
+</thead>
+<tbody>
+<tr><td colspan="8"><b><i>Train-free baselines</i></b></td></tr>
+<tr><td>CadCodeVerify</td><td>GPT-4.1</td><td align="center">0.025</td><td align="center">0.795</td><td align="center">0.410</td><td align="center">0.040</td><td align="center">0.880</td><td align="center">0.630</td></tr>
+<tr><td>5-shots</td><td>GPT-5.2</td><td align="center">0.175</td><td align="center">0.718</td><td align="center">0.465</td><td align="center">0.210</td><td align="center">0.742</td><td align="center">0.580</td></tr>
+<tr><td>Skilled</td><td>GPT-5.2</td><td align="center">0.190</td><td align="center">0.688</td><td align="center">0.430</td><td align="center">0.180</td><td align="center">0.766</td><td align="center">0.600</td></tr>
+<tr><td>ReAct</td><td>DeepSeek-V3</td><td align="center">0.035</td><td align="center">0.752</td><td align="center">0.370</td><td align="center">0.010</td><td align="center">0.816</td><td align="center">0.390</td></tr>
+<tr><td>ReAct</td><td>Qwen3-Coder-480B</td><td align="center">0.025</td><td align="center">0.793</td><td align="center">0.425</td><td align="center">0.010</td><td align="center">0.881</td><td align="center">0.605</td></tr>
+<tr><td>ReAct</td><td>GPT-5.2</td><td align="center"><b>0.000</b></td><td align="center">0.835</td><td align="center">0.480</td><td align="center">0.010</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>ReAct + Image</td><td>GPT-5.2</td><td align="center">0.025</td><td align="center">0.822</td><td align="center">0.485</td><td align="center">0.005</td><td align="center">0.916</td><td align="center">0.695</td></tr>
+<tr><td>5-shots</td><td>Claude-4.6-Sonnet</td><td align="center">0.155</td><td align="center">0.744</td><td align="center">0.510</td><td align="center">0.110</td><td align="center">0.835</td><td align="center">0.645</td></tr>
+<tr><td>Skilled</td><td>Claude-4.6-Sonnet</td><td align="center">0.185</td><td align="center">0.727</td><td align="center">0.505</td><td align="center">0.130</td><td align="center">0.810</td><td align="center">0.640</td></tr>
+<tr><td>ReAct</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center">0.874</td><td align="center">0.580</td><td align="center"><b>0.000</b></td><td align="center">0.929</td><td align="center">0.715</td></tr>
+<tr><td colspan="8"><b><i>Test-based baselines (ours)</i></b></td></tr>
+<tr><td>CADTests</td><td>GPT-5.2</td><td align="center">0.020</td><td align="center">0.824</td><td align="center">0.500</td><td align="center">0.020</td><td align="center">0.922</td><td align="center">0.720</td></tr>
+<tr><td>CADTests + Log</td><td>GPT-5.2</td><td align="center">0.015</td><td align="center">0.852</td><td align="center">0.515</td><td align="center">0.020</td><td align="center">0.921</td><td align="center">0.700</td></tr>
+<tr><td>CADTests</td><td>Claude-4.6-Sonnet</td><td align="center">0.005</td><td align="center">0.882</td><td align="center">0.590</td><td align="center"><b>0.000</b></td><td align="center">0.953</td><td align="center">0.765</td></tr>
+<tr><td>CADTests + Log</td><td>Claude-4.6-Sonnet</td><td align="center"><b>0.000</b></td><td align="center"><b>0.897</b></td><td align="center"><b>0.625</b></td><td align="center"><b>0.000</b></td><td align="center"><b>0.962</b></td><td align="center"><b>0.810</b></td></tr>
+</tbody>
+</table>
+
+</details>
 
 ### Regenerate the baselines
 
 `cadtestbench generate_baselines` reruns the baselines reported in the main paper. Its output has the same layout as `results/paper_baselines/`, so it goes straight into `cadtestbench evaluate`. ReAct + Image and CadCodeVerify need an extra rendering setup and will be included in a future release. The code is in [`src/baselines/`](src/baselines).
 
 ```bash
-pip install -e '.[baselines]'
+pip install -e '.[generation]'
 cadtestbench generate_baselines METHOD --provider PROVIDER --model MODEL --partition {abstract,detailed}
 ```
 
@@ -167,84 +303,12 @@ cadtestbench evaluate runs/React/gpt-5.2/Abstract --partition abstract
 cadtestbench generate_baselines CADTests --provider anthropic --model claude-sonnet-4-6 --partition detailed --workers 4
 ```
 
-## Evaluate Your Generated Models with CADTestBench
-
-To evaluate a Text-to-CAD method with CADTestBench, load the benchmark prompts from Hugging Face ([`dimitrismallis/CADTestBench`](https://huggingface.co/datasets/dimitrismallis/CADTestBench)), then produce your method’s outputs in the directory layout described below.
-
-### Generated models layout
-
-Pass a **method run root** as the positional `BASELINE_DIR`. Under it, each benchmark sample id is a folder:
-
-```
-{BASELINE_DIR}/
-└── generated_models/
-    └── {sample_id}/
-        └── model.py      # default; other names via metric kwargs
-```
-
-Folders from earlier versions, with `gpt_generated.py` instead, are still read.
-
-**Convention in this repo’s baselines:** implement geometry in **`create_cad()`** (returns the model, usually `cq.Workplane`), then assign **`final_result`** at module scope so the runner can load it:
-
-```python
-import cadquery as cq
-
-def create_cad() -> cq.Workplane:
-    # ... model code goes here ...
-    return result  # the finished CadQuery model
-
-final_result = create_cad()
-```
-
-### Run the evaluation
-
-- **Partition** — **`--partition` is required:** `abstract` or `detailed`.
-
-```bash
-cadtestbench evaluate path/to/method --partition abstract
-```
-
-More flags: `--limit`, `--sample-ids`, `--dataset`, `--run-label`, `--eval-root`, `--sample-timeout`, `--sample-max-memory-mb` — see `cadtestbench evaluate --help`.
-
-- **Per-sample limits** — each sample (model + cadtests) runs in a forked child process with a 20 s time limit and a 2048 MB memory limit (resident memory, checked once a second). A sample that exceeds a limit, for example an OpenCascade operation that never returns, or whose process dies without a result, is scored as invalid with all its cadtests failed, the same as a model that raises an error. Set either flag to `0` to disable that limit; with both at `0`, or on platforms without `fork` (Windows), samples run in-process without limits.
-
-```bash
-cadtestbench evaluate path/to/method --partition detailed --limit 10
-```
-
-### Evaluation output
-
-Each run is written under `eval_root` (default `{project_root}/eval`) in a timestamped folder:
-
-```
-{eval_root}/
-└── {YYYYMMDD_HHMMSS}_…_{partition}/
-    ├── config.json                 # resolved run configuration
-    ├── evaluation_summary.json     # aggregate metrics and timing
-    └── samples/
-        └── {sample_id}/
-            ├── summary.json          # per-sample metrics and metadata
-            ├── generated.stl         # mesh from the generated model
-            └── code_with_cadtests.py # optional replay bundle (debug)
-```
-
-Inspect runs in **[CADTestBench Viewer](https://cadtestbench-viewer.vercel.app/)** by dragging the timestamped folder (`{YYYYMMDD_HHMMSS}_…_{partition}/`, the one that contains `config.json`, `evaluation_summary.json`, and `samples/`) into the page.
-
-
-## The `cadtest` metrics
-
-For each sample, the generated model is run and each of the sample's cadtests is checked against the resulting CadQuery object in memory, not against the exported mesh. Each split reports three metrics:
-
-- **IR — invalid ratio (lower is better).** The share of samples whose model fails to run: it raises an error, produces no model, or exceeds the per-sample time or memory limit. All cadtests of such a sample count as failed.
-- **RS — requirement score (higher is better).** Cadtests are grouped by the requirement of the prompt they check, and a requirement is met only if all of its cadtests pass. A sample scores the fraction of its requirements that are met; RS is the average over all samples, with a sample whose model fails to run scoring 0.
-- **PR — pass rate (higher is better).** The share of samples that pass every one of their cadtests.
-
 ## Generate Mutations
 
 CADTests are written to pass on a reference model and fail on its *mutations*: variants that each break a requirement of the prompt. `cadtestbench generate_mutations` is the first step of building them: it asks an LLM for mutations of reference CadQuery programs. The second step is [Generate CADTests](#generate-cadtests). The code is in [`src/mutations/`](src/mutations).
 
 ```bash
-pip install -e '.[baselines]'
+pip install -e '.[generation]'
 cadtestbench generate_mutations --provider PROVIDER --model MODEL
 ```
 
@@ -256,17 +320,15 @@ cadtestbench generate_mutations --provider PROVIDER --model MODEL
 {"sample_id": "bracket_01", "prompt": "An L-shaped bracket ...", "code": "import cadquery as cq\n\ndef create_cad() -> cq.Workplane:\n    ...\n    return result\n\nfinal_result = create_cad()\n"}
 ```
 
-The code must define `create_cad()` and set `final_result = create_cad()`, as in [Generated models layout](#generated-models-layout). Each program is run before any LLM call: one that fails, or builds no solid, is skipped, with the reason in its `generation.json`.
+The code must define `create_cad()` and set `final_result = create_cad()`, as in [Program format](#program-format). Each program is run before any LLM call: one that fails, or builds no solid, is skipped, with the reason in its `generation.json`.
 
 **Generation.** One LLM call returns 5 to 15 mutations, each with a description and the requirement it breaks. Every mutation is run; those that fail are sent back to the LLM to be fixed, for up to 3 rounds, and those that still fail are dropped.
 
 **Output.** `runs/mutations/<MODEL>/generated_models/<sample_id>/mutations/` (or under `--out`) holds:
 
 - `generated_mutations.json`: the kept mutations;
-- `mutation_stls/`: the shape of each, to look at when reviewing;
+- `mutation_stls/`: the shape of each;
 - `mutation_conversation_history.json`: the conversation with the LLM, fix rounds included.
-
-**Review.** Every kept mutation starts with `"human_eval": true`. A mutation can run and still not break the prompt, for example when it changes a detail the prompt leaves open. Set `"human_eval": false` on those, and the next steps ignore them.
 
 ```bash
 # try 3 samples
@@ -281,10 +343,10 @@ Running the same command again skips the samples already done. The mutations are
 
 ## Generate CADTests
 
-`cadtestbench generate_cadtests` is the second step: it asks an LLM for CADTests of each reference program, keeps those that pass on the reference, and refines them until they catch the reviewed mutations. It uses the prompts and settings of the run behind the released tests. The code is in [`src/cadtests/`](src/cadtests).
+`cadtestbench generate_cadtests` is the second step: it asks an LLM for CADTests of each reference program, keeps those that pass on the reference, and refines them until they catch the mutations. It uses the prompts and settings of the run behind the released tests. The code is in [`src/cadtests/`](src/cadtests).
 
 ```bash
-pip install -e '.[baselines]'
+pip install -e '.[generation]'
 cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUTATIONS_DIR
 ```
 
@@ -294,7 +356,7 @@ cadtestbench generate_cadtests --provider PROVIDER --model MODEL --mutations MUT
 
 **Mutations.** Pass one of:
 
-- `--mutations MUTATIONS_DIR`: the output folder of `generate_mutations`, the one that holds `generated_models/` (for example `runs/mutations/gpt-4.1`). Only mutations with `"human_eval": true` are used. A sample with no mutations file there fails before any LLM call; if no sample has one, the command stops.
+- `--mutations MUTATIONS_DIR`: the output folder of `generate_mutations`, the one that holds `generated_models/` (for example `runs/mutations/gpt-4.1`). A sample with no mutations file there fails before any LLM call; if no sample has one, the command stops.
 - `--no-mutations`: write tests without mutations. Steps 3 and 4 below are skipped, so the tests kept are those of step 1 that pass on the reference.
 
 **Generation.** For each sample:

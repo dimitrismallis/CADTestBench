@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         samples, source_info = load_samples(args)
         gen = MutationGenerator(provider=args.provider, model=args.model, max_tokens=args.max_tokens)
-        summary = run_samples(
+        run_samples(
             gen,
             {s.sample_id: s for s in samples},
             out,
@@ -72,11 +72,6 @@ def main(argv: list[str] | None = None) -> int:
     except (FatalAPIError, ImportError, ValueError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    if summary["successful"]:
-        print(
-            f"Review the mutations in {out}/generated_models/*/mutations/generated_mutations.json: "
-            'set "human_eval": false on any that does not break the prompt.'
-        )
     return 0
 
 

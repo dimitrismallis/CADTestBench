@@ -42,7 +42,7 @@ dependencies = [
 [project.optional-dependencies]
 # The generation commands: `cadtestbench generate_baselines` (src/baselines),
 # `generate_mutations` (src/mutations) and `generate_cadtests` (src/cadtests).
-baselines = [
+generation = [
     "langchain-core>=1.0",
     "langchain-openai>=1.0",
     # From 1.0 an unset max_tokens means each Claude model's own maximum (0.3 capped at 1024).

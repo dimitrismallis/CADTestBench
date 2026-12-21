@@ -3,16 +3,14 @@
 Same procedure as the paper (stage 1 of building the CADTests): the LLM gets
 the design prompt and the reference code and returns 5-15 mutated programs,
 each breaking a requirement of the prompt. Every mutation is run; those that
-crash go back to the LLM to be fixed. The kept mutations
-are marked ``human_eval: true`` for review: set it to ``false`` on a mutation
-that does not really break the prompt, and later stages ignore it.
+crash go back to the LLM to be fixed.
 
 Per sample, under ``generated_models/<sample_id>/``::
 
     prompt.txt, reference_code.py                       # the input
     generation.json                                     # outcome, tokens, fix rounds
     mutations/generated_mutations.json                  # the kept mutations
-    mutations/mutation_stls/mutation_<id>.stl           # their shapes, for review
+    mutations/mutation_stls/mutation_<id>.stl           # their shapes
     mutations/mutation_conversation_history.json        # the LLM conversation, fix rounds included
 
 The prompts below are the paper's, word for word.
@@ -311,9 +309,6 @@ class MutationGenerator:
                 fixed = _parse_json_array(fix_content)
                 if not isinstance(fixed, list):
                     fixed = []
-                else:
-                    for mutation in fixed:
-                        mutation.setdefault("human_eval", True)
                 history[-1]["fix_attempt"] = {
                     "fixed_count": len(fixed),
                     "fixed_ids": [m["mutation_id"] for m in fixed],
@@ -356,9 +351,7 @@ class MutationGenerator:
         return valid, invalid
 
     def _write_mutations(self, output_dir: Path, mutations: list[dict[str, Any]]) -> None:
-        """generated_mutations.json, each mutation marked for review."""
-        for mutation in mutations:
-            mutation.setdefault("human_eval", True)
+        """generated_mutations.json: the kept mutations."""
         _save_json(output_dir / "generated_mutations.json", mutations)
 
 
@@ -373,7 +366,6 @@ def _parse_mutations(content: str) -> list[dict[str, Any]]:
             raise ValueError(
                 f"Mutation {mutation.get('mutation_id', '?')} missing fields: {missing_fields}"
             )
-        mutation.setdefault("human_eval", True)
     return mutations
 
 

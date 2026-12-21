@@ -65,7 +65,7 @@ def get_model(provider: str, model_name: str, **kwargs: Any):
             return ChatNebius(model=model_name, api_key=api_key, **kwargs)
     except ImportError as e:
         raise ImportError(
-            f"{e.name} is not installed. Install the baselines extra: pip install -e '.[baselines]'"
+            f"{e.name} is not installed. Install the generation extra: pip install -e '.[generation]'"
         ) from None
     raise ValueError(f"Unknown provider {provider!r}; expected one of {PROVIDERS}")
 

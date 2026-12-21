@@ -16,8 +16,8 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Ask an LLM for CADTests of reference CadQuery programs: tests of the design\n"
-            "prompt that pass on the reference and catch its reviewed mutations (made with\n"
-            "`cadtestbench generate_mutations`, then reviewed). With --no-mutations, the tests\n"
+            "prompt that pass on the reference and catch its mutations (made with\n"
+            "`cadtestbench generate_mutations`). With --no-mutations, the tests\n"
             "that pass on the reference, with no refinement."
         ),
         epilog=INPUT_HELP + """
@@ -38,8 +38,8 @@ Examples:
     mutations.add_argument(
         "--mutations", type=Path,
         help=(
-            "Output folder of generate_mutations, the one holding generated_models/. Only mutations "
-            "with \"human_eval\": true are used. A sample with no mutations there fails."
+            "Output folder of generate_mutations, the one holding generated_models/. "
+            "A sample with no mutations there fails."
         ),
     )
     mutations.add_argument(

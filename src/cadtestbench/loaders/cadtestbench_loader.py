@@ -24,10 +24,11 @@ class CADTestBenchSample:
 class CADTestBenchLoader:
     """Iterate samples in a CADTestBench partition (HF Parquet-backed)."""
 
-    def __init__(self, source: str, partition: str):
+    def __init__(self, source: str, partition: str, revision: Optional[str] = None):
         self.source: str = str(source)
         self.partition: str = partition
-        self._hf = HFDatasetSource(self.source, self.partition)
+        self.revision: Optional[str] = revision
+        self._hf = HFDatasetSource(self.source, self.partition, revision)
         self._samples_cache: Dict[str, CADTestBenchSample] = {}
 
     @property

@@ -7,8 +7,8 @@ the released tests used it:
    few lines ending in ``check(condition, pass_msg, fail_msg)``.
 2. The tests run on the reference and on rotated, moved (and, for abstract
    prompts, scaled) copies of it. Tests that fail on the reference are left out.
-3. The tests that pass run on each reviewed mutation (``human_eval: true``) and
-   its moved copies. A mutation is caught when any test fails or errors on it.
+3. The tests that pass run on each mutation and its moved copies. A mutation
+   is caught when any test fails or errors on it.
 4. Up to 4 refinement rounds: the LLM sees which tests failed on the reference
    and which mutations no test caught, and adds, updates or deletes tests.
    Each round is run again as in steps 2 and 3.
@@ -192,7 +192,7 @@ class CADTestGenerator:
             return result(False, "Ground truth assertion execution failed before any assertions ran.")
         passed = filter_passed_assertions(tests, set(gt_results.get("failed_assertion_ids", [])))
 
-        # 3. Run the passing tests on the reviewed mutations.
+        # 3. Run the passing tests on the mutations.
         mutation_dir = run_dir / "mutations"
         mutation_results = None
         if mutations:
@@ -526,7 +526,7 @@ def mutations_file(mutations_dir: Path, sample_id: str) -> Path | None:
 
 
 def load_mutations(mutations_dir: Path, sample_id: str) -> list[dict[str, Any]]:
-    """The reviewed mutations (``human_eval: true``) of one sample.
+    """The mutations of one sample.
 
     Raises FileNotFoundError if the sample has no mutations file, for example
     because ``generate_mutations`` kept none of its mutations.
@@ -541,7 +541,7 @@ def load_mutations(mutations_dir: Path, sample_id: str) -> list[dict[str, Any]]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         raise ValueError(f"{path}: expected a JSON list of mutations")
-    return [m for m in raw if isinstance(m, dict) and m.get("human_eval") is True]
+    return [m for m in raw if isinstance(m, dict)]
 
 
 _PASSED_RE = re.compile(r"✓ \[Assertion (\d+)\] PASSED")

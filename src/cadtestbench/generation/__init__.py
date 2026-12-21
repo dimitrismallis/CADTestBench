@@ -5,5 +5,5 @@
 - ``execution``: run generated CadQuery code in a child process.
 - ``runner``: run a generator over many samples, with workers, resume and a summary.
 
-Needs the ``baselines`` extra: ``pip install -e '.[baselines]'``.
+Needs the ``generation`` extra: ``pip install -e '.[generation]'``.
 """
